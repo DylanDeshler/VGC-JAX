@@ -7,7 +7,7 @@ update only together with a human-approved ADR that changes a protected file, an
 | file | sha256 |
 |---|---|
 | `docs/coverage/waivers.json` | `124659a06bb87f7fdb6e23e9da3657b5d5b6d1ec9e8084252b044d6e6498e055` |
-| `docs/design/contract/drawkey.md` | `4b714d94a9f38b39b97ff0efae685d4da6dfaa86cfc84e3c9765e767c1167116` |
+| `docs/design/contract/drawkey.md` | `363c51e0f6823c959efe82170b8af95730b36a7edb243824824e65044b438251` |
 | `harness/contract/canonicalisation.json` | `fd8d9786a52d701a1fee68815a08ec18d19f61ee07e9ed475d3faadb6a688302` |
 | `harness/contract/degenerate.json` | `25acbaa6712772fb81e264735620bed54eb2d7f92dd8512546922386ae313f23` |
 | `harness/contract/dontcare.json` | `dfc9d227be68409cf260408cef292a5fc66a0cc6411b0ed81b92754ee17becb4` |
@@ -20,3 +20,4 @@ update only together with a human-approved ADR that changes a protected file, an
 - 2026-10-23: initial (contract_version 1; includes the ADR-102 waivers).
 - 2026-10-23: contract_version 2 (ADR-101 option b: RUNSWITCH_INSERT_TIE; ADR-103: ext fields compared,
   switch SELECT ties keep fainted actors). Files: projection_fields.json, normalisations.json, dontcare.json, drawkey.md.
+- 2026-11-28: drawkey.md (ord occurrence counter; NOMINAL consumed by the engine), ADR-108.

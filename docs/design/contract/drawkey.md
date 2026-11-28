@@ -33,7 +33,7 @@ This file is the **only** definition of the forcing and draw-comparison contract
 | `target` | 4 | side·4 + b, or −1 |
 | `subject` | 12 | EffectId: the move for move-driven kinds, the handler's effect for handler-driven kinds |
 | `hit` | 4 | 1-based hit index; 0 if n/a |
-| `ord` | 4 | secondary index / occurrence ordinal / tie-group index / RANDOM_TARGET phase |
+| `ord` | 4 | secondary index / occurrence ordinal / tie-group index / RANDOM_TARGET phase + 3 x occurrence (ADR-108) |
 | `sub` | 8 | tie ordinal (§4); 0 otherwise |
 | `action_ord` | 2 | `step_actor`'s move-action ordinal this turn (0, then 1 for an Instruct-created action) |
 
@@ -116,7 +116,7 @@ Inline switch-ins (drags inside a move's tail, Red Card) **inherit** the enclosi
 ## 6. Don't-care kinds (PS side dropped; engine never draws)
 | Kind | Definition | Evidence |
 |---|---|---|
-| RANDOM_TARGET_NOMINAL | `randomFoe` draws for spread/side moves' nominal target | RNG §6.3 (0% state impact) |
+| RANDOM_TARGET_NOMINAL | `randomFoe` draws for spread/side moves' nominal target. Never compared; since ADR-108 the harness forces PS's value (packed as RANDOM_TARGET) and the engine consumes it without logging, because it sets `lastMoveTargetLoc` | RNG §6.3; ADR-108 |
 | RANDOM_TARGET_NOEFFECT | draws under the `getActionSpeed` frame (commit and every re-sort); resolve-time draws for randomNormal moves (execution redraws) | RF #14; `sim/battle.ts:2453-2504, 2672-2716` |
 | SELF_EFFECT_ROLL (chance undefined) | `selfDrops` unconditional roll | RNG §6.3 |
 | SECONDARY (chance undefined) | secondary with no chance | RNG inventory note |

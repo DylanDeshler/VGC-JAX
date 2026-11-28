@@ -487,6 +487,8 @@ function install(battle, prng) {
 			const mv = ctx.rtMove ? (typeof ctx.rtMove === 'string' ? battle.dex.moves.get(ctx.rtMove) : ctx.rtMove) : am;
 			actor = ref(c.actorObj); subject = mv?.id ?? null;
 			ord = ctx.inGetTarget ? 1 : ctx.inResolve ? 0 : 2;
+			// ADR-108: same-key draws in one step are numbered (Ghost Curse's retarget draws twice): ord += 3 * occurrence
+			ord += 3 * occurrence(`RT|${actor}|${subject}|${ord}`);
 			if (kind === 'RANDOM_TARGET') {
 				if (mv && !SINGLE_TARGET.has(mv.target)) kind = 'RANDOM_TARGET_NOMINAL';
 				else if (ctx.inActionSpeed || (ctx.inResolve && mv?.target === 'randomNormal')) kind = 'RANDOM_TARGET_NOEFFECT';

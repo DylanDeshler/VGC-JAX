@@ -106,6 +106,9 @@ def forced_rows(decision: dict) -> list[tuple[tuple[int, int, int], int]]:
     """[(packed key, value)] for every compared (non-don't-care) draw and every tie record of a decision."""
     rows = []
     for d in decision.get("draws", []):
+        if d["kind"] == "RANDOM_TARGET_NOMINAL":      # ADR-108: forced (the engine may consume it), never compared
+            rows.append((dk.pack(draw_key(dict(d, kind="RANDOM_TARGET"))), draw_value(dict(d, kind="RANDOM_TARGET"))))
+            continue
         if is_dontcare(d):
             continue
         rows.append((dk.pack(draw_key(d)), draw_value(d)))

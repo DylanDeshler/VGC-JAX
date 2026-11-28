@@ -275,8 +275,9 @@ def curse_modify_target(st, dex, rng, u, move, target, on):
     ghost = has_type(st, u, ids.TYPE_GHOST)
     target = jnp.where(is_c & ~ghost, u, target)
     rand = is_c & ghost & ((target < 0) | ((target != u) & (jnp.clip(target, 0, 7) // 4 == jnp.clip(u, 0, 7) // 4)))
+    # two same-phase draws: the contract's occurrence counter (ADR-108: ord = phase + 3 * occurrence) tells them apart
     _, rng = MP.get_random_target(st, dex, rng, u, move, 2, rand)
-    r2, rng = MP.get_random_target(st, dex, rng, u, move, 2, rand)
+    r2, rng = MP.get_random_target(st, dex, rng, u, move, 2 + 3, rand)
     return jnp.where(rand, r2, target), rng
 
 

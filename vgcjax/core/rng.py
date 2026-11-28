@@ -111,13 +111,17 @@ def _log(rng: Rng, c, a0, a1, value, flags, active) -> Rng:
     return rng.replace(log=log, err=err)
 
 
-def _resolve(rng: Rng, key: dk.DrawKey, natural, degenerate, degen_value, a0, a1, active):
-    """Common path: forced override, missing-key flag, logging. Returns (value, rng)."""
+def _resolve(rng: Rng, key: dk.DrawKey, natural, degenerate, degen_value, a0, a1, active, quiet=False):
+    """Common path: forced override, missing-key flag, logging. Returns (value, rng). `quiet`: a don't-care draw the
+    engine may consume (ADR-108: RANDOM_TARGET_NOMINAL): a forced value is used when present, but the draw is neither
+    logged nor flagged when absent (PS side it is never compared)."""
     c = _pack(key)
     live = jnp.asarray(active) & ~jnp.asarray(degenerate)
     hit, fval = _lookup(rng, c)
     use_forced = live & hit
     value = jnp.where(degenerate, degen_value, jnp.where(use_forced, fval, natural))
+    if quiet:
+        return value, rng
     if rng.forced is not None:
         rng = rng.replace(err=rng.err | jnp.where(live & ~hit, U32(E.ERR_FORCED_MISSING), U32(0)))
     rng = _log(rng, c, a0, a1, value, jnp.where(use_forced, LOG_USED_FORCED, 0), live)
@@ -153,7 +157,7 @@ def sample(rng: Rng, key: dk.DrawKey, n, active=True):
     return _resolve(rng, key, natural, n <= 1, jnp.zeros((), I32), n, 0, active)
 
 
-def sample_ref(rng: Rng, key: dk.DrawKey, refs, valid, active=True):
+def sample_ref(rng: Rng, key: dk.DrawKey, refs, valid, active=True, quiet=False):
     """Sample a member of `refs[valid]` (in the given order). Natural: the (hash % count)-th valid ref; forced: the
     forced value *is* the ref (engine domain, e.g. side*4+b). -> (ref, rng)"""
     refs = jnp.asarray(refs, I32)
@@ -165,7 +169,7 @@ def sample_ref(rng: Rng, key: dk.DrawKey, refs, valid, active=True):
     pick = jnp.argmax(valid & (rank == k))
     first = jnp.argmax(valid)
     natural = refs[pick]
-    return _resolve(rng, key, natural, count <= 1, refs[first], count, 0, active)
+    return _resolve(rng, key, natural, count <= 1, refs[first], count, 0, active, quiet=quiet)
 
 
 # ------------------------------------------------------------------ tie records (contract §4)

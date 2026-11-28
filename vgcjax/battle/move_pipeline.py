@@ -142,7 +142,11 @@ def get_random_target(st, dex, rng, u, move, phase, on):
     on = jnp.asarray(on)
     # adjacentAlly: sample(adjacentAllies) (one ally at most in doubles -> degenerate, no draw)
     pick, rng = R.sample_ref(rng, key, refs, ok, active=on & ~selfish & (tt != T.TARGET_ADJACENTALLY) & single)
-    foe_pick = jnp.where(jnp.any(ok), jnp.where(single, pick, refs[jnp.argmax(ok)]), refs[0])
+    # spread / side targets: the nominal (don't-care) randomFoe draw, consumed when PS's value is forced (ADR-108:
+    # it sets lastMoveTargetLoc), else the first living foe; never logged or compared
+    npick, rng = R.sample_ref(rng, key, refs, ok, active=on & ~selfish & (tt != T.TARGET_ADJACENTALLY) & ~single,
+                              quiet=True)
+    foe_pick = jnp.where(jnp.any(ok), jnp.where(single, pick, npick), refs[0])
     out = jnp.where(selfish, u, jnp.where(tt == T.TARGET_ADJACENTALLY, ally, foe_pick))
     return out, rng
 
