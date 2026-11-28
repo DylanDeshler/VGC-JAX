@@ -375,6 +375,20 @@ def future_ignore_immunity(st, ign):
     return jnp.where(fget(st, F_RUNNING) != 0, 0, ign)
 
 
+def future_restore(st, on):
+    """futuremove.onEnd right after trySpreadMoveHit (data/conditions.ts:420-425): the parked ability / item of an
+    inactive source come back before anything else (resolveFaints / a forced-switch request may end the step before
+    the walk resumes). Called at the hit's end (battle/move_pipeline.py move_end)."""
+    if not FUT:
+        return st
+    on = jnp.asarray(on)
+    u = jnp.clip(fget(st, F_U), 0, 7)
+    m = st.mons
+    rest = on & (fget(st, F_MASK) != 0)
+    m = m.replace(ability=mset(m.ability, u, fget(st, F_AB), rest), item=mset(m.item, u, fget(st, F_ITEM), rest))
+    return fset(st.replace(mons=m), {F_MASK: (fget(st, F_MASK) != 0) & ~rest})
+
+
 def future_resume(st, dex, rng, on):
     """Back in futuremove.onEnd after trySpreadMoveHit (data/conditions.ts:420-425): the parked ability / item return
     (Life Orb's AfterMoveSecondarySelf ran at the hit's end: battle/move_pipeline.py move_end, future_lifeorb);

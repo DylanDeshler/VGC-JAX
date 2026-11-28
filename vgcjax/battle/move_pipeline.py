@@ -1775,6 +1775,7 @@ def move_end(st, dex, rng, cfg):
     st, rng, stole = BR.magician(st, dex, rng, u, move, targets, kept, result & ~sup)
     from vgcjax.effects import batch9b as B9B                          # a Future Sight hit: Life Orb regardless
     st, rng = IT.life_orb_recoil(st, dex, rng, u, -1, move, (result & ~sup & ~stole) | B9B.future_lifeorb(st, end))
+    st = B9B.future_restore(st, end)              # futuremove.onEnd: the parked ability / item return at once
     from vgcjax.effects import batch8b as B8B                           # Shell Bell (priority -1)
     st, rng = B8B.shell_bell(st, dex, rng, u, ex.total, result & ~sup & ~stole)
     # PS :600-605: runEvent('EmergencyExit', pokemon) after AfterMoveSecondarySelf (not vs itself, not Status)
