@@ -112,8 +112,12 @@ if mid("rest") > 0:
         st, rng, res = STS.set_status(st, dex, rng, t, ids.COND_SLP, True, source=hc.source,
                                       source_effect=meff("rest"), move_status=0)
         ok = RS.truthy(res)
-        st = STS.set_status_field(st, t, CO.slot_of("slp", "time"), 3, ok)
-        st = STS.set_status_field(st, t, CO.slot_of("slp", "startTime"), 3, ok)
+        # setStatus's runEvent('AfterSetStatus'): Lum Berry eats (cures the sleep) before Rest's own heal
+        from vgcjax.effects import berries as BE
+        st, rng = BE.lum_eat(st, dex, rng, t, ok)
+        slp = ok & (mget(st.mons.status, t) == ids.COND_SLP)
+        st = STS.set_status_field(st, t, CO.slot_of("slp", "time"), 3, slp)
+        st = STS.set_status_field(st, t, CO.slot_of("slp", "startTime"), 3, slp)
         st, _ = MP.battle_heal(st, t, mget(st.mons.maxhp, t).astype(I32), ok)
         return hc.ret(res, ~ok), st, rng
 
