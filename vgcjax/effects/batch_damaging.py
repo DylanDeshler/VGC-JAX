@@ -227,6 +227,9 @@ if mid("bugbite") > 0:
             if has("confusion"):
                 from vgcjax.effects import batch9c as B9C                # Persim Berry onEat: the same removal
                 st, rng, _ = CO.remove_volatile(st, dex, rng, u, CO.cid("confusion"), lum | (go & B9C.is_persim(it)))
+        if iid("leppaberry") > 0:                            # Leppa Berry onEat on the user (data/items.ts:3383-3389)
+            from vgcjax.effects import batch8b as B8B
+            st = B8B.leppa_eat(st, u, go & (it == iid("leppaberry")))
         return hc, st, rng
 
 
