@@ -107,7 +107,10 @@ def forced_rows(decision: dict) -> list[tuple[tuple[int, int, int], int]]:
     rows = []
     for d in decision.get("draws", []):
         if d["kind"] == "RANDOM_TARGET_NOMINAL":      # ADR-108: forced (the engine may consume it), never compared
-            rows.append((dk.pack(draw_key(dict(d, kind="RANDOM_TARGET"))), draw_value(dict(d, kind="RANDOM_TARGET"))))
+            try:
+                rows.append((dk.pack(draw_key(dict(d, kind="RANDOM_TARGET"))), draw_value(dict(d, kind="RANDOM_TARGET"))))
+            except HarnessError:                          # e.g. subject 'recharge': no engine counterpart, not needed
+                pass
             continue
         if is_dontcare(d):
             continue
