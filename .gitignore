@@ -15,3 +15,7 @@ node_modules/
 reports/conformance/*/results.jsonl
 reports/*.log
 reports/regress/
+
+# training outputs (train/pilot_ppo.py)
+runs/
+*.msgpack
