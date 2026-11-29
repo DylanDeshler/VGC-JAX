@@ -583,7 +583,37 @@ def modified_type_bp(st, dex, u, target, move, source_effect=-1):
 
 def get_damage(st, dex, rng, cfg, u, move, targets, spread, hit_no, on, mtype=None, bp=None, subbed=None):
     """PS getDamage for each target slot at once (09 J5): returns (st, (tags[3], vals[3]), rng). Struggle is typeless
-    via its onModifyMove."""
+    via its onModifyMove. The event chain is damage_parts; the formula is damage.get_damage_core per target."""
+    st, rng, P = damage_parts(st, dex, rng, cfg, u, move, targets, spread, hit_no, on, mtype, bp, subbed)
+    is_struggle, eff, pdb = P["is_struggle"], P["eff"], P["pdb"]
+
+    def one(ds, db, dt, dmx, dg, dci, cd, r, fm, wm, bpp, ap, dp, sp, bp1, fx1, em, bpx):
+        return D.get_damage_core(dex, move, **P["atk"], def_stats5=ds, def_boosts7=db, def_types=dt, def_maxhp=dmx,
+                                 def_grounded=dg, def_crit_immune=dci, crit_draw=cd, roll=r, spread=spread,
+                                 pbond_hit2=P["pb2"],
+                                 canary_crit=cfg.flags.canary_crit_2048, final_m4096=fm, mtype=P["mtype"], bp=bp1,
+                                 fixed=fx1, weather_m4096=wm, bp_post=bpp, atk_post=ap, def_post=dp,
+                                 stab_post=jnp.where(is_struggle, 4096, sp), no_burn=P["no_burn"],
+                                 ignore_immunity=P["scr"], type_mod=em, bypass_protect=bpx)
+    dmg, kind, crit = jax.vmap(one)(P["stats_t"], P["boosts_t"], P["def_types"], P["maxhp_t"], P["grounded"],
+                                    P["crit_immune"], P["crit_draw"], P["roll"], P["final"], P["wmod"], P["bp_post"],
+                                    P["att"], P["dfn"], P["stab_post"], P["bp"], P["fixed"],
+                                    jnp.where(is_struggle, 0, eff), pdb)
+    # [C] modifyDamage messages (data/mods/champions/scripts.ts:266-284): effectiveness then crit, per target; the
+    # caller emits them (emit_damage_msgs) in PS order around the Substitute step
+    formula = P["rolls_damage"] & (kind == D.DMG_NUMBER)
+    tm = jnp.clip(jnp.where(is_struggle, 0, eff), -6, 6)
+    res = RS.where(kind == D.DMG_NUMBER, RS.R(RS.NUM, dmg), RS.where(kind == D.DMG_FALSE, RS.R(RS.BOOL, 0),
+                                                                     RS.where(kind == D.DMG_UNDEFINED, RS.R(RS.UNDEF),
+                                                                              RS.R(RS.NUM, 0))))
+    return st, res, rng, crit, (formula, tm, crit, P["berry_eat"], formula & pdb, u, P["fickle"])
+
+
+def damage_parts(st, dex, rng, cfg, u, move, targets, spread, hit_no, on, mtype=None, bp=None, subbed=None):
+    """getDamage's event chain for each target slot (PS: sim/battle-actions.ts:1639-1762; [C] scripts.ts:196-288):
+    everything the formula (damage.get_damage_core) consumes, plus the ModifyAtk / ModifyDef-family modifiers
+    ('atk_m4096' / 'def_m4096': the 4096-scale event.modifier of the runEvent fold) that the fast calculator
+    (vgcjax/agent/fastcalc.py) re-applies to other stat values. Returns (st, rng, parts dict of [T] arrays)."""
     m = st.mons
     targets = jnp.asarray(targets, I32)
     on = jnp.asarray(on)
@@ -666,14 +696,19 @@ def get_damage(st, dex, rng, cfg, u, move, targets, spread, hit_no, on, mtype=No
                   extra=dict(crit=will_crit_t, type_mod=jnp.where(is_struggle, 0, eff), fickle=fickle))
     bp_post, _, rng = MOD.run("BasePower", ctx, rng, jnp.maximum(bp, 1).astype(I32), base + 1, reach)
     atk_ev = jnp.where(dex.move_category[move] == T.CAT_PHYSICAL, 0, 2)
+    att_raw, dfn_raw = att, dfn
+    atk_m4096 = jnp.full(NT, 4096, I32)
+    def_m4096 = jnp.full(NT, 4096, I32)
     for k, hook in ((0, "ModifyAtk"), (2, "ModifySpA")):
         ctx = MOD.Ctx(st, dex, tgt=uu, src=targets, move=move, mtype=mtype_ev, extra={})
-        v, _, rng = MOD.run(hook, ctx, rng, att, base + 2, reach & (atk_ev == k))
+        v, mk, rng = MOD.run(hook, ctx, rng, att, base + 2, reach & (atk_ev == k))
         att = jnp.where(atk_ev == k, v, att)
+        atk_m4096 = jnp.where(atk_ev == k, mk, atk_m4096)
     for k, hook in enumerate(STAT_HOOKS):
         ctx = MOD.Ctx(st, dex, tgt=targets, src=uu, move=move, mtype=mtype_ev, extra={})
-        v, _, rng = MOD.run(hook, ctx, rng, dfn, base + 3, reach & (def_idx == k))
+        v, mk, rng = MOD.run(hook, ctx, rng, dfn, base + 3, reach & (def_idx == k))
         dfn = jnp.where(def_idx == k, v, dfn)
+        def_m4096 = jnp.where(def_idx == k, mk, def_m4096)
     u_types = mget(m.types, u)
     stab0 = jnp.where(jnp.any(u_types == mtype) | (dex.move_force_stab[move] == 1), 6144, 4096)
     ctx = MOD.Ctx(st, dex, tgt=uu, src=targets, move=move, mtype=mtype_ev, extra={})
@@ -690,26 +725,14 @@ def get_damage(st, dex, rng, cfg, u, move, targets, spread, hit_no, on, mtype=No
     pb2 = parental_bond(st, dex, u, move, st.exec.spread_hit) & (jnp.asarray(hit_no) > 1)
 
     pdb = BF.protect_bypassed(st, dex, u, move, targets)        # [C] modifyDamage: Piercing Drill x0.25
-
-    def one(ds, db, dt, dmx, dg, dci, cd, r, fm, wm, bpp, ap, dp, sp, bp1, fx1, em, bpx):
-        return D.get_damage_core(dex, move, **atk, def_stats5=ds, def_boosts7=db, def_types=dt, def_maxhp=dmx,
-                                 def_grounded=dg, def_crit_immune=dci, crit_draw=cd, roll=r, spread=spread,
-                                 pbond_hit2=pb2,
-                                 canary_crit=cfg.flags.canary_crit_2048, final_m4096=fm, mtype=mtype, bp=bp1, fixed=fx1,
-                                 weather_m4096=wm, bp_post=bpp, atk_post=ap, def_post=dp,
-                                 stab_post=jnp.where(is_struggle, 4096, sp), no_burn=no_burn, ignore_immunity=scr,
-                                 type_mod=em, bypass_protect=bpx)
-    dmg, kind, crit = jax.vmap(one)(stats_t, boosts_t, def_types, mget(m.maxhp, targets), grounded, crit_immune,
-                                    crit_draw, roll, final, wmod, bp_post, att, dfn, stab_post, bp, fixed,
-                                    jnp.where(is_struggle, 0, eff), pdb)
-    # [C] modifyDamage messages (data/mods/champions/scripts.ts:266-284): effectiveness then crit, per target; the
-    # caller emits them (emit_damage_msgs) in PS order around the Substitute step
-    formula = rolls_damage & (kind == D.DMG_NUMBER)
-    tm = jnp.clip(jnp.where(is_struggle, 0, eff), -6, 6)
-    res = RS.where(kind == D.DMG_NUMBER, RS.R(RS.NUM, dmg), RS.where(kind == D.DMG_FALSE, RS.R(RS.BOOL, 0),
-                                                                     RS.where(kind == D.DMG_UNDEFINED, RS.R(RS.UNDEF),
-                                                                              RS.R(RS.NUM, 0))))
-    return st, res, rng, crit, (formula, tm, crit, berry_eat, formula & pdb, u, fickle)
+    P = dict(atk=atk, stats_t=stats_t, boosts_t=boosts_t, def_types=def_types, maxhp_t=mget(m.maxhp, targets),
+             grounded=grounded, crit_immune=crit_immune, crit_draw=crit_draw, roll=roll, final=final, wmod=wmod,
+             bp_post=bp_post, att=att, dfn=dfn, stab_post=stab_post, bp=bp, fixed=fixed, eff=eff, pdb=pdb,
+             is_struggle=is_struggle, pb2=pb2, mtype=mtype, no_burn=no_burn, scr=scr, rolls_damage=rolls_damage,
+             berry_eat=berry_eat, fickle=fickle, att_raw=att_raw, dfn_raw=dfn_raw, atk_m4096=atk_m4096,
+             def_m4096=def_m4096, will_crit=will_crit_t, zero_off=t_unaware & is_at,
+             zero_def=jnp.broadcast_to(u_unaware, (NT,)) & (targets != u) & is_at, reach=reach)
+    return st, rng, P
 
 
 def emit_damage_msgs(st, msgs, targets, j, on, berry=True):
