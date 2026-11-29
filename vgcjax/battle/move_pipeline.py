@@ -1085,6 +1085,8 @@ def spread_move_hit(st, dex, rng, cfg, u, move, targets, tvalid, spread, hit_no,
     # data/moves.ts:5763-5771)
     from vgcjax.effects import batch9c as B9C_kr                      # King's Rock onModifyMove: +{10, flinch}
     kr, kr_k = B9C_kr.kings_rock(st, dex, u, move, sf)
+    from vgcjax.effects import batch9b as B9B_kr
+    kr = kr & ~B9B_kr.future_running(st)          # futuremove's hitMove (new Move(moveData)): no ModifyMove event
     nsec = nsec + kr.astype(nsec.dtype)
     kr_at = [kr & (kr_k == k) for k in range(2)]
     kr_oks = []

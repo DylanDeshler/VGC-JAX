@@ -115,9 +115,14 @@ if mid("rest") > 0:
         # setStatus's runEvent('AfterSetStatus'): Lum Berry eats (cures the sleep) before Rest's own heal
         from vgcjax.effects import berries as BE
         st, rng = BE.lum_eat(st, dex, rng, t, ok)
-        slp = ok & (mget(st.mons.status, t) == ids.COND_SLP)
-        st = STS.set_status_field(st, t, CO.slot_of("slp", "time"), 3, slp)
-        st = STS.set_status_field(st, t, CO.slot_of("slp", "startTime"), 3, slp)
+        # statusState.time / startTime = 3 land on whatever statusState is current: after a Lum Berry cure that is
+        # the fresh state of status '' (hidden while the status is '', but a later faint's 'fnt' keeps and shows it)
+        cured = ok & (mget(st.mons.status, t) != ids.COND_SLP)
+        m = st.mons
+        st = st.replace(mons=m.replace(status_state=mset(m.status_state, t, jnp.zeros(4, jnp.int16).at[3].set(
+            jnp.int16(ids.COND_SLP << 8)), cured)))
+        st = STS.set_status_field(st, t, CO.slot_of("slp", "time"), 3, ok)
+        st = STS.set_status_field(st, t, CO.slot_of("slp", "startTime"), 3, ok)
         st, _ = MP.battle_heal(st, t, mget(st.mons.maxhp, t).astype(I32), ok)
         return hc.ret(res, ~ok), st, rng
 

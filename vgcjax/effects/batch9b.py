@@ -387,6 +387,14 @@ def future_done(st, move_done):
     return fset(st, {F_RUNNING: run & ~d}), d
 
 
+def future_running(st):
+    """A futuremove hit is executing (futuremove.onEnd's trySpreadMoveHit of new Move(moveData), data/conditions.ts:
+    400-425): no ModifyMove ran, so no King's Rock / Stench-style secondaries."""
+    if not FUT:
+        return jnp.zeros((), bool)
+    return fget(st, F_RUNNING) != 0
+
+
 def future_ignore_immunity(st, ign):
     """moveData.ignoreImmunity false (data/moves.ts:6419): the hit's type immunity applies (Dark targets)."""
     if not FUT:

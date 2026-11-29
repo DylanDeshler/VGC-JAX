@@ -417,6 +417,12 @@ def end_turn(st, dex, cfg, on) -> S.State:
             st, _ = DS.disable_moves(st, dex, None, r, ev_on)
             from vgcjax.effects import moves_b1 as MB1
             st = MB1.disable_moves(st, dex, r, ev_on)                    # Throat Chop
+            # ... but the field's handlers are still found (findEventHandlers :1106): Gravity onDisableMove
+            from vgcjax.effects import batch8b as B8B
+            m = st.mons
+            fdis = B8B.gravity_disable(st, dex, r, mget(m.move_disabled, r), go & mget(m.fainted, r))
+            st = st.replace(mons=m.replace(move_disabled=mset(m.move_disabled, r, fdis.astype(m.move_disabled.dtype),
+                                                              go & mget(m.fainted, r))))
             for h in move_handlers:          # each registered move handler once per active mon that knows the move
                 knows = jnp.any(C.eff_move(mget(st.mons.move_ids, r)) == h.effect)
                 hc = H.HookCtx.make(r, -1, h.effect)
