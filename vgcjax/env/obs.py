@@ -1,7 +1,12 @@
 """Observations (08 §4, ADR-022): information-state only, canonical frame (index 0 = observer, 1 = opponent).
 
 Hidden from the observer about the opponent: SP spread and exact stats, exact HP (PS Champions percentage rule only),
-unrevealed brought mons and bench order, PP, RNG. Under open team sheets the opponent's six sets are public.
+unrevealed brought mons and bench order, PP, RNG. Under open team sheets (default) the opponent's six sets are public.
+Under EngineConfig.closed_sheets (Bo1) the opponent's sheet rows show species and gender (team preview) and only the
+items / abilities / moves revealed by PublicEvents (State.events.rev, vgcjax/battle/revealed.py; moves in reveal
+order, never the sheet's slot order); natures stay hidden; a 12th sheet column holds the known bits (1 item, 2
+ability, 4 << j move j; own rows 63). The opponent's brought-mon rows then show the revealed sheet item (0 once a
+public item loss was seen) and ability instead of the current ones, and can_mega = 0 (a held mega stone is hidden).
 `events` holds the last 16 PublicEvents (03 §4.7, vgcjax/battle/events.py) in the observer's frame: refs become
 side_rel * 6 + sheet index (brought order is hidden), [spread] slot bits are side-swapped for player 1.
 """
@@ -23,7 +28,8 @@ class Obs:
     meta: jax.Array        # i16[8]: phase, turn, turns_to_cap, mega_available, must_act slot0/1, mid_turn, opp_mega_used
     field: jax.Array       # i16[4 + 2*NPW]: weather, weather turns left, terrain, terrain turns left, pw bits/durations
     side: jax.Array        # i16[2, 3 + NSC]: mons left, fainted count, mega used, side-condition durations
-    sheet: jax.Array       # i16[2, 6, 11]: species, item, ability, nature, gender, moves[4], brought(0 unk/1 yes/2 no), revealed
+    sheet: jax.Array       # i16[2, 6, 11 (+1 known bits if closed_sheets)]: species, item, ability, nature, gender,
+                           #   moves[4], brought(0 unk/1 yes/2 no), revealed
     own: jax.Array         # i16[6, 18]: (self only, by sheet idx) stats[5], sp[6], hp, maxhp, pp[4], brought_pos
     mon: jax.Array         # i16[2, 4, 22]: per brought mon of each side (opponent: zeros until revealed)
     events: jax.Array      # i16[16, 8]: last public events [t, kind, actor, target, move, v1, v2, flags]
@@ -65,6 +71,10 @@ def observe(st: S.State, player, cfg, masks) -> Obs:
     side_v = jnp.stack(side_rows).astype(I16)
     team = st.team
     revealed = m.previously_switched_in > 0          # has been on the field
+    closed = cfg.closed_sheets
+    from vgcjax.battle import revealed as RV
+    rv = RV.revealed(st) if closed else None
+    known = RV.known_bits(rv) if closed else None    # [2, 6]
     sheet_rows = []
     for k, s in enumerate((p, o)):
         brought_sheet = sd.brought_sheet_idx[s].astype(I32)        # [4]
@@ -76,9 +86,18 @@ def observe(st: S.State, player, cfg, masks) -> Obs:
             # self knows the brought set; for the opponent only revealed mons are known to be brought
             brought_code = jnp.where(k == 0, jnp.where(in_brought, 1, 2),
                                      jnp.where(rev, 1, jnp.where(meta.phase == S.PREVIEW, 0, 0)))
-            rows.append(jnp.concatenate([jnp.stack([team.species[s, i], team.item[s, i], team.ability[s, i],
-                                                    team.nature[s, i], team.gender[s, i]]).astype(I32),
-                                         team.moves[s, i].astype(I32), jnp.stack([brought_code, rev.astype(I32)])]))
+            if closed and k == 1:                    # Bo1: only what PublicEvents revealed
+                head = jnp.stack([team.species[s, i].astype(I32), rv.item[s, i].astype(I32),
+                                  rv.ability[s, i].astype(I32), jnp.asarray(0, I32), team.gender[s, i].astype(I32)])
+                mv = rv.moves[s, i].astype(I32)
+            else:
+                head = jnp.stack([team.species[s, i], team.item[s, i], team.ability[s, i], team.nature[s, i],
+                                  team.gender[s, i]]).astype(I32)
+                mv = team.moves[s, i].astype(I32)
+            tail = [brought_code, rev.astype(I32)]
+            if closed:
+                tail.append(known[s, i] if k == 1 else jnp.asarray(63, I32))
+            rows.append(jnp.concatenate([head, mv, jnp.stack(tail)]))
         sheet_rows.append(jnp.stack(rows))
     sheet_v = jnp.stack(sheet_rows).astype(I16)
     own_rows = []
@@ -98,15 +117,21 @@ def observe(st: S.State, player, cfg, masks) -> Obs:
             pos = jnp.where(sd.active[s, 0] == b, 0, jnp.where(sd.active[s, 1] == b, 1, -1))
             pct, colour = hp_public(m.hp[s, b], m.maxhp[s, b])
             hp = jnp.where(k == 0, m.hp[s, b].astype(I32), pct)
+            item, ability, can_mega = m.item[s, b].astype(I32), m.ability[s, b].astype(I32), m.can_mega[s, b]
+            if closed and k == 1:
+                sh = jnp.maximum(sd.brought_sheet_idx[s, b].astype(I32), 0)
+                item = jnp.where((rv.taint[s, sh] & RV.T_GONE) != 0, 0, rv.item[s, sh].astype(I32))
+                ability = rv.ability[s, sh].astype(I32)
+                can_mega = jnp.zeros((), bool)
             row = jnp.concatenate([jnp.stack([jnp.asarray(1, I32), sd.brought_sheet_idx[s, b].astype(I32), pos,
                                               hp, jnp.where(k == 0, 0, colour),
                                               jnp.where(k == 0, m.maxhp[s, b].astype(I32), 100),
                                               m.status[s, b].astype(I32), m.fainted[s, b].astype(I32),
-                                              m.species[s, b].astype(I32), m.item[s, b].astype(I32),
-                                              m.ability[s, b].astype(I32), m.last_move[s, b].astype(I32),
+                                              m.species[s, b].astype(I32), item,
+                                              ability, m.last_move[s, b].astype(I32),
                                               m.active_turns[s, b].astype(I32)]),
                                    m.boosts[s, b].astype(I32),
-                                   jnp.stack([m.can_mega[s, b].astype(I32), m.is_active[s, b].astype(I32)])])
+                                   jnp.stack([can_mega.astype(I32), m.is_active[s, b].astype(I32)])])
             rows.append(jnp.where(vis, row, 0))
         rows = jnp.stack(rows)
         if k == 1:

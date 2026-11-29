@@ -36,6 +36,9 @@ class EngineConfig:
                                         # 2 / 3 / 4); outcomes do not depend on it (engine-vs-engine test)
     events: bool = True                 # 03 §4.7 PublicEvents (obs.events); off compiles every emit out (train
                                         # builds whose policy ignores events; ~15% fewer kernels per step)
+    closed_sheets: bool = False         # Bo1 observations (08 §4): the opponent's sheet shows species (+ gender) from
+                                        # team preview and each item / ability / move only once a PublicEvent revealed
+                                        # it (State.events.rev, vgcjax/battle/revealed.py; needs events=True)
 
     def replace(self, **kw) -> "EngineConfig":
         return dataclasses.replace(self, **kw)

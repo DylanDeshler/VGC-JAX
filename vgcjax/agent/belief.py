@@ -59,6 +59,7 @@ class Belief:
     logw: jax.Array           # f32[6, K] skeleton log-weights (-inf = ruled out)
     sp: jax.Array             # f32[6, 6, 33] per-stat SP marginals
     off_prior: jax.Array      # bool[6] evidence fell outside the prior's support for this mon
+    overflow: jax.Array       # bool an observation was dropped (agent/tracker.py static update budget, lost records)
 
 
 def init(pri: Priors, species) -> Belief:
@@ -66,7 +67,8 @@ def init(pri: Priors, species) -> Belief:
     K = pri.skel_w.shape[1]
     valid = jnp.arange(K)[None, :] < pri.skel_n[species][:, None]
     logw = jnp.where(valid, jnp.log(jnp.maximum(pri.skel_w[species], 1e-12)), -jnp.inf)
-    return Belief(species=species, logw=logw, sp=pri.sp_marg[species], off_prior=jnp.zeros(6, bool))
+    return Belief(species=species, logw=logw, sp=pri.sp_marg[species], off_prior=jnp.zeros(6, bool),
+                  overflow=jnp.zeros((), bool))
 
 
 def _renorm(logw):
@@ -142,11 +144,12 @@ def def_stat(dex, move):
     return jnp.where(ovr > 0, ovr, jnp.where(dex.move_category[move] == ids.CAT_PHYSICAL, DEF, SPD))
 
 # ------------------------------------------------------------------ hypothetical boards
-def _hyp_state(st, dex, pri: Priors, species, opp_ref, k, sp6, nature=None):
+def _hyp_state(st, dex, pri: Priors, species, opp_ref, k, sp6, nature=None, item_ovr=-1, ability_ovr=-1):
     """The real board with the opponent mon `opp_ref` replaced by skeleton k (item, ability, nature) and SP spread
-    sp6 (hp kept at the same fraction of the new max hp: the public percentage)."""
-    item = pri.skel_item[species, k]
-    ab = pri.skel_ability[species, k]
+    sp6 (hp kept at the same fraction of the new max hp: the public percentage). item_ovr / ability_ovr >= 0 replace
+    the skeleton's (a publicly lost item: 0; a mega / forme ability)."""
+    item = jnp.where(jnp.asarray(item_ovr) >= 0, item_ovr, pri.skel_item[species, k])
+    ab = jnp.where(jnp.asarray(ability_ovr) >= 0, ability_ovr, pri.skel_ability[species, k])
     nat = pri.skel_nature[species, k] if nature is None else nature
     frac_num, frac_den = mget(st.mons.hp, opp_ref).astype(I32), jnp.maximum(mget(st.mons.maxhp, opp_ref).astype(I32), 1)
     st = CA.set_item(CA.set_ability(st, opp_ref, ab), opp_ref, item)
@@ -165,44 +168,49 @@ def _sp_vec(b: Belief, slot, stat, v):
     return modes.at[stat].set(v)
 
 
-def damage_taken(b: Belief, pri: Priors, st, dex, cfg, slot, opp_ref, our_ref, move, crit, observed):
+def damage_taken(b: Belief, pri: Priors, st, dex, cfg, slot, opp_ref, our_ref, move, crit, observed, spread=False,
+                 item_ovr=-1, ability_ovr=-1):
     """The opponent mon (sheet `slot`, battle ref `opp_ref`) hit our mon `our_ref` with `move` (crit known from the
-    '-crit' line) for exactly `observed` hp. Grid: skeleton K x attacking-stat SP (Atk / SpA by the move's category)."""
+    '-crit' line, spread modifier from '[spread]') for exactly `observed` hp. Grid: skeleton K x attacking-stat SP
+    (Atk / SpA by the move's category). `st` must hold only public opponent data (agent/tracker.py public_board)."""
     species = b.species[slot]
     stat = off_stat(dex, move)                     # Body Press: Def; Foul Play reads ours (likelihood flat in v)
     K = pri.skel_w.shape[1]
 
     def lik(k, v):
         sp6 = _sp_vec(b, slot, stat, v)
-        h = _hyp_state(st, dex, pri, species, opp_ref, k, sp6)
-        vals, _ = CA.damage_rolls(h, dex, cfg, move, crit, u=opp_ref, t=our_ref)
+        h = _hyp_state(st, dex, pri, species, opp_ref, k, sp6, item_ovr=item_ovr, ability_ovr=ability_ovr)
+        vals, _ = CA.damage_rolls(h, dex, cfg, move, crit, u=opp_ref, t=our_ref, spread=spread)
         return jnp.mean((vals == observed).astype(F32))
     L = jax.vmap(lambda k: jax.vmap(lambda v: lik(k, v))(jnp.arange(NSP)))(jnp.arange(K))
     return _apply_joint(b, slot, L, stat)
 
 
-def damage_dealt(b: Belief, pri: Priors, st, dex, cfg, slot, opp_ref, our_ref, move, crit, pct_before, pct_after):
+def damage_dealt(b: Belief, pri: Priors, st, dex, cfg, slot, opp_ref, our_ref, move, crit, pct_before, pct_after,
+                 spread=False, item_ovr=-1, ability_ovr=-1):
     """Our mon hit the opponent mon for a public HP% change pct_before -> pct_after. Grid: skeleton K x HP-SP x
-    defensive-stat SP (Def / SpD by category; Psyshock-style moves are not special-cased yet)."""
+    defensive-stat SP (Def / SpD by category, or the move's overrideDefensiveStat). The (skeleton, HP-SP) grid runs
+    in sequential chunks of 16 (lax.map batch_size), so one vmapped batch is 16 x 33 x 16 damage calcs (the size of
+    a whole damage_taken update), not K x 33 x 33 x 16."""
     species = b.species[slot]
     dstat = def_stat(dex, move)                    # Psyshock / Psystrike: Def
     K = pri.skel_w.shape[1]
 
     def lik(k, h, d):
         sp6 = _sp_vec(b, slot, dstat, d).at[HP].set(h)
-        hs = _hyp_state(st, dex, pri, species, opp_ref, k, sp6)
+        hs = _hyp_state(st, dex, pri, species, opp_ref, k, sp6, item_ovr=item_ovr, ability_ovr=ability_ovr)
         mx = mget(hs.mons.maxhp, opp_ref).astype(I32)
         hp0 = (pct_before * mx + 99) // 100                             # an HP consistent with the shown percentage
-        vals, _ = CA.damage_rolls(hs, dex, cfg, move, crit, u=our_ref, t=opp_ref)
+        vals, _ = CA.damage_rolls(hs, dex, cfg, move, crit, u=our_ref, t=opp_ref, spread=spread)
         after = jnp.maximum(hp0 - vals, 0)
         pct, _ = EV.hp_public(after, mx)
         return jnp.mean((jnp.abs(pct.astype(I32) - pct_after) <= 1).astype(F32))
-    L = jax.vmap(lambda k: jax.vmap(lambda h: jax.vmap(lambda d: lik(k, h, d))(jnp.arange(NSP)))(jnp.arange(NSP)))(
-        jnp.arange(K))                                                  # [K, hp, def]
+    L = jax.lax.map(lambda i: jax.vmap(lambda d: lik(i // NSP, i % NSP, d))(jnp.arange(NSP)), jnp.arange(K * NSP),
+                    batch_size=16).reshape(K, NSP, NSP)                 # [K, hp, def]
     return _apply_joint(b, slot, None, HP, L, dstat)
 
 
-def speed_order(b: Belief, pri: Priors, st, dex, slot, opp_ref, our_ref, opp_first):
+def speed_order(b: Belief, pri: Priors, st, dex, slot, opp_ref, our_ref, opp_first, item_ovr=-1, ability_ovr=-1):
     """Within one priority bracket the opponent mon moved before (opp_first) or after our mon, with no unseen speed
     effects (the caller checks Trick Room / Quick Claw-type cases). Opponent speed per skeleton x Spe-SP via the
     engine's action speed (item: Choice Scarf / Iron Ball, abilities, boosts, paralysis all from the hypothesis)."""
@@ -211,7 +219,8 @@ def speed_order(b: Belief, pri: Priors, st, dex, slot, opp_ref, our_ref, opp_fir
     ours = C.action_speed(st, dex, our_ref)
 
     def lik(k, v):
-        h = _hyp_state(st, dex, pri, species, opp_ref, k, _sp_vec(b, slot, SPE, v))
+        h = _hyp_state(st, dex, pri, species, opp_ref, k, _sp_vec(b, slot, SPE, v), item_ovr=item_ovr,
+                       ability_ovr=ability_ovr)
         spd = C.action_speed(h, dex, opp_ref)
         return jnp.where(opp_first, spd >= ours, spd <= ours).astype(F32)   # ties: either order possible
     L = jax.vmap(lambda k: jax.vmap(lambda v: lik(k, v))(jnp.arange(NSP)))(jnp.arange(K))
