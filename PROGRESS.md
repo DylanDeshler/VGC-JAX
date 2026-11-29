@@ -1,4 +1,21 @@
 # PROGRESS
+## Current status (2026-11-29)
+- Engine: Reg M-C ladder coverage 99.9% (refreshed Smogon chaos + replay sheets). Verification: regress 32,738 battles
+  99.93%; batches 8/9 + ADR corpora (traces/wx/r6, per-file 60) 3948/3960, then the 12 failures fixed (Encore
+  changeAction satellites, substitute hp halves, Soundproof AllyTryHitSide, King's Rock vs Future Sight, Rest after
+  Lum, Gravity DisableMove on fainted actives, Counter satellite draw order) -> the 9 affected corpora 540/540 clean
+  (r7i box, merged integrate code incl. the agent stack).
+- Agent stack (vgcjax/agent, train/): Bo1 set priors (data/priors/set_priors_bo1.npz, tools/belief/build_priors.py);
+  belief filter (belief.py) with exact engine likelihoods; belief_step event glue (tracker.py); closed team sheet
+  observations (EngineConfig.closed_sheets, battle/revealed.py); fastcalc (exact, 9.5x / ~170x faster belief
+  updates, slow fallback for HP / speed-dependent effects); tools.py (DamageCalc, SpeedSieve, StatPrior: 10/10 exact).
+- Pilot: train/pilot_ppo.py (flax + optax PPO self-play, 6.07M-param entity transformer, hall-of-fame league, team
+  mix, eval vs random / heuristic, checkpoints + resume). Mock env 300 updates: 1.00 vs random, 0.75 vs heuristic;
+  real env shape-checked (train/check_real_shapes.py). Not yet run on the real engine (needs a GPU box).
+- Next: new regulation (datagen + coverage refresh); first real-engine pilot run on GPU; wire belief features +
+  closed_sheets into the pilot; open issues: Lightning Rod / weather speed ties after Transform / Imposter, Berserk
+  after Skill Swap, Perish Song target, impl_random legal mask, unify 8b attacked_by / 9a dmg_by trackers.
+
 ## Milestone / task
 M0 — Foundations (O, E) — done except M0.6 launchd agents and M0.7 pool-B sampler (infrastructure; not blocking)
 - M0.1 repo layout — done (research/dex/raw *copied*, not moved, to data/raw/ so research/ stays reproducible)
@@ -423,9 +440,8 @@ none yet (no engine)
 none
 
 ## Pending escalations
-- (2026-11-26) lastMoveTargetLoc vs RANDOM_TARGET_NOMINAL (don't-care, contract §6): PS stores the nominal random
-  target's loc; the engine does not draw it. Options: engine consumes the forced value / projection excludes the field.
-  Protected contract -> human decision.
+- (2026-11-26) lastMoveTargetLoc vs RANDOM_TARGET_NOMINAL: RESOLVED by ADR-108 (human-approved: occurrence counter,
+  engine consumes the forced nominal draw).
 - (2026-10-24) ADR-106 proposed: kernel count grows linearly with content (~192k now, budget 10k); table-driven
   handler families recommended; the ADR-104 budget needs revisiting with the human.
 - (2026-10-24) ADR-105 proposed: canonicalise fractional randomChance numerators to ceil in draw-arg comparison.
