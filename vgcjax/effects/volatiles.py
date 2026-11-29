@@ -157,7 +157,7 @@ def partially_trapped(st, r):
 
 # ------------------------------------------------------------------ substitute (data/moves.ts substitute.condition)
 if "substitute" in ids.CONDITIONS:
-    CO.fields("substitute", ("hp", "int"))
+    CO.fields("substitute", ("hp", "half"))       # 2 * hp: Metal Burst can leave x.5 (damage * 1.5)
     _SUB = CO.cid("substitute")
 
     @handler(ids.HOOK_START, CO.eff("substitute"), ps="data/moves.ts substitute.condition.onStart")
@@ -170,7 +170,8 @@ if "substitute" in ids.CONDITIONS:
         st_eff = C.eff_move(getattr(ids, "MOVE_SHEDTAIL", -999)) if getattr(ids, "MOVE_SHEDTAIL", -1) > 0 else -2
         st = EV.emit(st, True, EV.EV_START, actor=r, move=CO.eff("substitute"),
                      v1=jnp.where(hc.effect == st_eff, hc.effect, -1))
-        st = CO.set_vol_field(st, r, _SUB, CO.slot_of("substitute", "hp"), mget(st.mons.maxhp, r).astype(I32) // 4, True)
+        st = CO.set_vol_field(st, r, _SUB, CO.slot_of("substitute", "hp"),
+                              2 * (mget(st.mons.maxhp, r).astype(I32) // 4), True)
         if "partiallytrapped" in ids.CONDITIONS:
             pt = CO.has_volatile(st, r, _PT)
             st = EV.emit(st, pt, EV.EV_END, actor=r, move=CO.vol_state(st, r, _PT)[PT_MOVE].astype(I32), v1=-1)

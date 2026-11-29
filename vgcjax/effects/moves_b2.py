@@ -224,10 +224,23 @@ if mid("encore") > 0 and has("encore"):
         # resolve-time draws carry step_tag COMMIT (contract §3.1: insertChoice / changeAction resolve)
         tag0 = st.scratch.step_tag
         st = st.replace(scratch=st.scratch.replace(step_tag=jnp.asarray(ids.STEP_COMMIT, tag0.dtype)))
-        tgt, rng = MP.get_random_target(st, dex, rng, r, move, 0, change)
+        # resolveAction(move) resolves its satellites first (PS sim/battle-queue.ts:205-209, 236-246): a
+        # beforeTurnMove (Counter / Mirror Coat, order 5) or priorityChargeMove (Focus Punch, order 107), each with
+        # no targetLoc -> getRandomTarget, and its own getActionSpeed; insertChoice splices them in before the move
+        from vgcjax.effects import batch7c as B7C
+        from vgcjax.effects import batch_utility as BU
+        spd0 = C_.action_speed(st, dex, r)
+        btm = change & B7C.has_before_turn(move)
+        pcc = change & BU.has_priority_charge(move)
+        st = Q.add_entry(st, btm, kind=S.Q_BEFORE_TURN_MOVE, side=r // 4, b=r % 4, speed=spd0, move_id=move)
+        st = Q.add_entry(st, pcc, kind=S.Q_PRIORITY_CHARGE, side=r // 4, b=r % 4, speed=spd0, move_id=move)
+        _, rng = MP.get_random_target(st, dex, rng, r, move, 0, btm | pcc)
+        sat = (btm | pcc).astype(I32)
+        # the move's own draw is the second same-key draw of the step when a satellite drew (ADR-108 occurrence)
+        tgt, rng = MP.get_random_target(st, dex, rng, r, move, 3 * sat, change)
         tside = jnp.clip(tgt, 0, 7) // 4
         tloc = jnp.where(tgt < 0, 0, jnp.where(tside == r // 4, -(MP.position(st, tgt) + 1), MP.position(st, tgt) + 1))
-        st = C_.mul_tick(st, 2, change)                 # updateSpeed + resolveAction's getActionSpeed (ModifySpe x2)
+        st = C_.mul_tick(st, 2 + sat, change)           # updateSpeed + getActionSpeed per resolved action (ModifySpe)
         st, frac, rng = Q.frac_priority(st, dex, rng, r, move, change)
         prio = 10 * Q.move_priority(st, dex, r, move) + frac
         st = st.replace(scratch=st.scratch.replace(step_tag=tag0))

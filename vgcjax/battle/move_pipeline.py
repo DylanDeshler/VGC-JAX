@@ -768,6 +768,7 @@ def spread_move_hit(st, dex, rng, cfg, u, move, targets, tvalid, spread, hit_no,
     st = BP.normal_gem(st, dex, u, move, st.exec.mtype, targets, tv, on & ~jnp.asarray(side_mode))
     from vgcjax.effects import volatiles as VO
     subbed = tv & VO.sub_blocks(st, dex, u, move, targets) & ~jnp.asarray(side_mode)
+    from vgcjax.effects import batch9a as B9A
 
     # 1. getSpreadDamage
     st, res, rng, crit_t, dmsgs = get_damage(st, dex, rng, cfg, u, move, targets, spread, hit_no, tv,
@@ -789,9 +790,11 @@ def spread_move_hit(st, dex, rng, cfg, u, move, targets, tvalid, spread, hit_no,
             st = EV.emit(st, fail, EV.EV_FAIL, actor=u)
             st = EV.attr_last_move(st, fail, EV.F_STILL)
             hit = sj & num[j]
-            shp = CO.vol_state(st, t, c_sub)[hp_slot].astype(I32)
-            d = jnp.minimum(vals[j], shp)
-            nh = shp - d
+            # the substitute's hp is stored doubled (PS keeps Metal Burst's unfloored damage * 1.5 there)
+            shp2 = CO.vol_state(st, t, c_sub)[hp_slot].astype(I32)
+            d2 = jnp.minimum(2 * vals[j] + B9A.metal_burst_half(st, u, move).astype(I32), shp2)
+            d = d2 // 2
+            nh = shp2 - d2
             broken = hit & (nh <= 0)
             st = EV.emit(st, broken & (dex.move_ohko[move] > 0), EV.EV_OHKO)
             st = CO.set_vol_field(st, t, c_sub, hp_slot, nh, hit & ~broken)
@@ -1436,6 +1439,9 @@ def move_begin_front(st, dex, rng, cfg, side, b, move_slot, move_id, target_loc,
     #      one hit on targets[0] without the trySpreadMoveHit steps and the hit-loop tails (Exec.side)
     st, mb_side = AR.magic_bounce_side(st, dex, u, move, targets[0], pre_on & pre_ok & side_field &
                                        (tt == T.TARGET_FOESIDE))            # runEvent('TryHitSide') null
+    from vgcjax.effects import batch9b as B9B
+    st = B9B.soundproof_ally_try_hit_side(st, dex, targets[0], move, pre_on & pre_ok & side_field & ~mb_side &
+                                          (tt != T.TARGET_ALL))
     side_on = pre_on & pre_ok & side_field & ~mb_side
     on_ts = go_um & has_t & ~side_field & pre_ok
     # ---- trySpreadMoveHit steps 0-4

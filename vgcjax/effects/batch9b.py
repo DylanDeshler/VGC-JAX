@@ -114,6 +114,25 @@ if mid("healbell") > 0:
         return hc.ret(RS.R(RS.BOOL, ok.astype(I32))), st, rng
 
 
+def soundproof_ally_try_hit_side(st, dex, target, move, on):
+    """Soundproof onAllyTryHitSide (data/abilities.ts:4444-4448): runEvent('TryHitSide', target) of a side move
+    (sim/battle-actions.ts:905; Heal Bell's allyTeam: target = the user) -> a sound move -> '-immune' holder
+    '[from] ability: Soundproof' for each active, unfainted ally of the target holding it (not the target itself;
+    breakable: the Mold Breaker-masked ability). It returns nothing: the move goes on."""
+    if _ab("soundproof") <= 0:
+        return st
+    w, b = ids.MF_SOUND
+    snd = jnp.asarray(on) & (((dex.move_flags[move, w] >> b) & 1) == 1)
+    t = jnp.clip(jnp.asarray(target, I32), 0, 7)
+    side = t // 4
+    for p in range(2):
+        bb = st.sides.active[side, p].astype(I32)
+        r = side * 4 + jnp.maximum(bb, 0)
+        hold = snd & (bb >= 0) & (r != t) & ~mget(st.mons.fainted, r) & _has_ab(st, r, "soundproof")
+        st = EV.emit(st, hold, EV.EV_IMMUNE, actor=r, v1=aeff("soundproof"))
+    return st
+
+
 # ================================================================== Acupressure (data/moves.ts:137-167)
 if mid("acupressure") > 0:
     @handler(ids.HOOK_HIT, meff("acupressure"), ps="data/moves.ts:146-162 acupressure.onHit")

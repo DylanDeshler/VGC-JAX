@@ -278,6 +278,15 @@ def metal_burst_damage(st, u, move, fixed):
     return jnp.where(move == mid("metalburst"), v, fixed)
 
 
+def metal_burst_half(st, u, move):
+    """Metal Burst's damageCallback returns lastDamagedBy.damage * 1.5 unfloored: an odd damage leaves .5, which
+    substitute.condition.onTryPrimaryHit subtracts from the substitute's hp as is (data/moves.ts:18347-18350)."""
+    if not MB:
+        return jnp.zeros((), bool)
+    ex, d, _, _ = last_damaged_by(st, u)
+    return (jnp.asarray(move) == mid("metalburst")) & ex & (d > 0) & (d % 2 == 1)
+
+
 if MB:
     @handler(ids.HOOK_TRY, meff("metalburst"), ps="data/moves.ts:11673-11676 metalburst.onTry")
     def metalburst_try(hc, st, dex, rng):
