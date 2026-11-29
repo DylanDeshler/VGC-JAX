@@ -1,0 +1,310 @@
+"""Entity-token transformer policy for doubles (flax.linen). Input: one player's Obs (vgcjax/env/obs.py) + an optional
+per-opponent-sheet-slot belief feature vector. Output: preview logits, factorised doubles action, value.
+
+Tokens (41 + nothing else, fixed order):
+  0      CLS (learned): read by the value head and every action query
+  1      meta    phase embedding + symlog(meta)
+  2      field   weather / terrain embeddings (condition ids) + symlog(rest)
+  3-4    side    own, opponent (symlog side conditions)
+  5-16   sheet   own 6 then opponent 6: species / item / ability / nature / gender / move (sum of 4) embeddings, brought
+                 code, revealed, a sheet-slot embedding (side*6 + i, shared with mon / event refs); own sheets add
+                 symlog(own[6,18]) (exact stats, SPs, HP, PP); opponent sheets add Dense(belief[6, belief_dim])
+                 (zeros until vgcjax/agent/belief.py features are wired in; belief_dim = 0 drops the input)
+  17-24  mon     own 4 (brought order b) then opponent 4: species / item / ability / last-move / status embeddings,
+                 field-slot embedding, sheet-slot embedding, HP fraction, symlog(boosts and the rest)
+  25-40  events  last 16 public events: kind / move / actor-ref / target-ref embeddings, symlog(age, v1, v2, flags)
+Embedding vocabularies are vgcjax.data.ids sizes x `vocab_headroom`, rounded up to 64, so new content (ids appended
+by datagen) needs no architecture change, only a fine-tune of the new rows.
+
+Encoder: depth x pre-RMSNorm blocks (bias-free multi-head self-attention, SwiGLU MLP), final RMSNorm.
+Heads:
+  value     MLP(h_CLS) -> scalar
+  preview   360 ordered (lead-left, lead-right, back, back) choices of sheet indices: logit(o) = sum_p s[o_p, p]
+            + <u_o0, v_o1> + <w_o0 + w_o1, z_o2 + z_o3>, all from own sheet tokens; masked by masks_preview
+  slot A    query q_A = MLP([h_CLS, h_active-mon(slot 0), slot embedding]); move logits from MLP([q, move embedding,
+            h_sheet(active)]) -> 6 (3 targets x Mega) per move slot (action 6m + 2t + mega), switch logits by pointer
+            <q, h_own-mon_b> (action 24 + b), pass from Dense(q). Masked by slot[0] & (exists b: slot[1][b] & pair_ok)
+  slot B    the same head on q_B + Embed29(a) (conditioned on A's sampled action), masked by slot[1] & pair_ok[a, :]
+"""
+from __future__ import annotations
+
+import math
+
+import flax.linen as nn
+import jax
+import jax.numpy as jnp
+import numpy as np
+
+from vgcjax.data import ids
+from vgcjax.env import actions as A
+
+NA = A.NA
+PREV = np.asarray(A.PREVIEW_ORDERS, np.int32)        # [360, 4]
+NEG = -1e9
+
+
+def vocab(n, headroom):
+    return int(math.ceil(n * headroom / 64.0) * 64)
+
+
+def symlog(x):
+    x = x.astype(jnp.float32)
+    return jnp.sign(x) * jnp.log1p(jnp.abs(x))
+
+
+class RMSNorm(nn.Module):
+    eps: float = 1e-6
+
+    @nn.compact
+    def __call__(self, x):
+        g = self.param("scale", nn.initializers.ones, (x.shape[-1],))
+        x32 = x.astype(jnp.float32)
+        return (x32 * jax.lax.rsqrt(jnp.mean(x32 ** 2, -1, keepdims=True) + self.eps) * g).astype(x.dtype)
+
+
+class Block(nn.Module):
+    d: int
+    heads: int
+    mlp_ratio: float
+    dtype: jnp.dtype
+
+    @nn.compact
+    def __call__(self, x):
+        T, d = x.shape[-2], self.d
+        hd = d // self.heads
+        h = RMSNorm()(x)
+        qkv = nn.Dense(3 * d, use_bias=False, dtype=self.dtype, name="qkv")(h)
+        q, k, v = jnp.split(qkv.reshape(x.shape[:-1] + (3, self.heads, hd)), 3, axis=-3)
+        q, k, v = q[..., 0, :, :], k[..., 0, :, :], v[..., 0, :, :]               # [..., T, H, hd]
+        att = jnp.einsum("...qhd,...khd->...hqk", q, k).astype(jnp.float32) / math.sqrt(hd)
+        att = jax.nn.softmax(att, axis=-1).astype(self.dtype)
+        o = jnp.einsum("...hqk,...khd->...qhd", att, v).reshape(x.shape[:-1] + (d,))
+        x = x + nn.Dense(d, use_bias=False, dtype=self.dtype, name="proj")(o)
+        h = RMSNorm()(x)
+        hid = int(self.mlp_ratio * d * 2 / 3 / 8) * 8
+        ab = nn.Dense(2 * hid, use_bias=False, dtype=self.dtype, name="w12")(h)
+        a, b = jnp.split(ab, 2, axis=-1)
+        x = x + nn.Dense(d, use_bias=False, dtype=self.dtype, name="w3")(nn.silu(a) * b)
+        return x
+
+
+class Policy(nn.Module):
+    d_model: int = 256
+    depth: int = 6
+    n_heads: int = 8
+    mlp_ratio: float = 4.0
+    belief_dim: int = 0
+    vocab_headroom: float = 1.5
+    dtype: str = "float32"
+
+    def setup(self):
+        dt = jnp.dtype(self.dtype)
+        d = self.d_model
+        hr = self.vocab_headroom
+        E = lambda n, name: nn.Embed(vocab(n, hr), d, embedding_init=nn.initializers.normal(0.02), name=name)  # noqa
+        self.e_species = E(len(ids.SPECIES), "e_species")
+        self.e_move = E(len(ids.MOVES), "e_move")
+        self.e_item = E(len(ids.ITEMS), "e_item")
+        self.e_ability = E(len(ids.ABILITIES), "e_ability")
+        self.e_cond = E(len(ids.CONDITIONS), "e_cond")          # status / weather / terrain ids
+        self.e_nature = nn.Embed(64, d, embedding_init=nn.initializers.normal(0.02))
+        self.e_small = nn.Embed(64, d, embedding_init=nn.initializers.normal(0.02))  # gender/brought/revealed/phase
+        self.e_ref = nn.Embed(16, d, embedding_init=nn.initializers.normal(0.02))    # sheet slot side*6+i (+1 = none)
+        self.e_tok = nn.Embed(8, d, embedding_init=nn.initializers.normal(0.02))     # token type
+        self.e_evkind = nn.Embed(64, d, embedding_init=nn.initializers.normal(0.02))
+        self.e_fslot = nn.Embed(4, d, embedding_init=nn.initializers.normal(0.02))   # field position -1/0/1
+        self.cls = self.param("cls", nn.initializers.normal(0.02), (d,))
+        self.l_meta = nn.Dense(d, dtype=dt)
+        self.l_field = nn.Dense(d, dtype=dt)
+        self.l_side = nn.Dense(d, dtype=dt)
+        self.l_sheet = nn.Dense(d, dtype=dt)
+        self.l_own = nn.Dense(d, dtype=dt)
+        self.l_belief = nn.Dense(d, dtype=dt) if self.belief_dim > 0 else None
+        self.l_mon = nn.Dense(d, dtype=dt)
+        self.l_event = nn.Dense(d, dtype=dt)
+        self.blocks = [Block(d, self.n_heads, self.mlp_ratio, dt, name=f"block{i}") for i in range(self.depth)]
+        self.norm = RMSNorm()
+        # heads
+        self.v1 = nn.Dense(d, dtype=dt)
+        self.v2 = nn.Dense(1, kernel_init=nn.initializers.zeros)
+        self.q1 = nn.Dense(d, dtype=dt)
+        self.q2 = nn.Dense(d, dtype=dt)
+        self.e_slot = nn.Embed(2, d, embedding_init=nn.initializers.normal(0.02))
+        self.e_act = nn.Embed(NA, d, embedding_init=nn.initializers.normal(0.02))
+        self.mv1 = nn.Dense(d, dtype=dt)
+        self.mv2 = nn.Dense(6, kernel_init=nn.initializers.zeros)
+        self.sw_q = nn.Dense(d, use_bias=False, dtype=dt)
+        self.sw_k = nn.Dense(d, use_bias=False, dtype=dt)
+        self.pass_l = nn.Dense(1, kernel_init=nn.initializers.zeros)
+        self.pv_s = nn.Dense(4, kernel_init=nn.initializers.zeros)
+        self.pv_uv = nn.Dense(4 * 32, kernel_init=nn.initializers.normal(0.01))
+
+    # ---------------------------------------------------------------- encoder
+    def encode(self, obs, belief=None):
+        """obs: one player's Obs (no batch dims; vmap outside). Returns tokens [41, d]."""
+        i32 = lambda x: x.astype(jnp.int32)  # noqa: E731
+        d = self.d_model
+        meta = obs.meta
+        t_meta = self.e_small(jnp.clip(i32(meta[0]), 0, 7) + 16) + self.l_meta(symlog(meta))
+        f = obs.field
+        t_field = self.e_cond(jnp.clip(i32(f[0]), 0, None)) + self.e_cond(jnp.clip(i32(f[2]), 0, None)) \
+            + self.l_field(symlog(f))
+        t_side = self.l_side(symlog(obs.side))                                                      # [2,d]
+        sh = obs.sheet                                                                              # [2,6,11]
+        ref = jnp.arange(12).reshape(2, 6)
+        t_sheet = (self.e_species(i32(sh[..., 0])) + self.e_item(i32(sh[..., 1])) + self.e_ability(i32(sh[..., 2]))
+                   + self.e_nature(jnp.clip(i32(sh[..., 3]), 0, 63)) + self.e_small(jnp.clip(i32(sh[..., 4]), 0, 3))
+                   + jnp.sum(self.e_move(i32(sh[..., 5:9])), axis=-2)
+                   + self.e_small(jnp.clip(i32(sh[..., 9]), 0, 3) + 4) + self.e_small(jnp.clip(i32(sh[..., 10]), 0, 1) + 8)
+                   + self.e_ref(ref + 1) + self.l_sheet(symlog(sh[..., 9:])))
+        own = obs.own.astype(jnp.float32)
+        hpf = own[:, 11] / jnp.maximum(own[:, 12], 1.0)
+        t_sheet = t_sheet.at[0].add(self.l_own(jnp.concatenate([symlog(own), hpf[:, None]], -1)))
+        if self.l_belief is not None:
+            if belief is None:
+                belief = jnp.zeros((6, self.belief_dim), jnp.float32)
+            t_sheet = t_sheet.at[1].add(self.l_belief(belief.astype(jnp.float32)))
+        mon = obs.mon                                                                               # [2,4,22]
+        side_idx = jnp.arange(2)[:, None]
+        present = mon[..., 0] > 0
+        mref = jnp.where(present, side_idx * 6 + jnp.clip(i32(mon[..., 1]), 0, 5) + 1, 0)
+        mf = mon.astype(jnp.float32)
+        mhp = mf[..., 3] / jnp.maximum(mf[..., 5], 1.0)
+        t_mon = (self.e_species(i32(mon[..., 8])) + self.e_item(i32(mon[..., 9])) + self.e_ability(i32(mon[..., 10]))
+                 + self.e_move(jnp.clip(i32(mon[..., 11]), 0, None)) + self.e_cond(jnp.clip(i32(mon[..., 6]), 0, None))
+                 + self.e_fslot(jnp.clip(i32(mon[..., 2]) + 1, 0, 3)) + self.e_ref(mref)
+                 + self.l_mon(jnp.concatenate([symlog(mon), mhp[..., None], mf[..., 13:20] / 6.0], -1)))
+        t_mon = t_mon * present[..., None]
+        ev = obs.events                                                                             # [16,8]
+        age = jnp.where(ev[:, 1] > 0, meta[1].astype(jnp.float32) - ev[:, 0], 0.0)
+        t_ev = (self.e_evkind(jnp.clip(i32(ev[:, 1]), 0, 63)) + self.e_move(jnp.clip(i32(ev[:, 4]), 0, None))
+                + self.e_ref(jnp.clip(i32(ev[:, 2]) + 1, 0, 15)) + 0.5 * self.e_ref(jnp.clip(i32(ev[:, 3]) + 1, 0, 15))
+                + self.l_event(jnp.concatenate([symlog(age)[:, None], symlog(ev[:, 5:8])], -1)))
+        toks = jnp.concatenate([self.cls[None], t_meta[None], t_field[None], t_side, t_sheet.reshape(12, d),
+                                t_mon.reshape(8, d), t_ev], 0)
+        types = np.array([0, 1, 2, 3, 3] + [4] * 12 + [5] * 8 + [6] * 16)
+        x = (toks + self.e_tok(jnp.asarray(types))).astype(jnp.dtype(self.dtype))
+        for blk in self.blocks:
+            x = blk(x)
+        return self.norm(x).astype(jnp.float32)
+
+    # ---------------------------------------------------------------- heads
+    def value(self, h):
+        return self.v2(nn.gelu(self.v1(h[0])))[0]
+
+    def preview_logits(self, h, obs):
+        hs = h[5:11]                                                                                # own sheets [6,d]
+        s = self.pv_s(hs)                                                                           # [6,4]
+        u, v, w, z = jnp.split(self.pv_uv(hs), 4, axis=-1)                                          # [6,32] each
+        o = jnp.asarray(PREV)
+        lg = (s[o[:, 0], 0] + s[o[:, 1], 1] + s[o[:, 2], 2] + s[o[:, 3], 3]
+              + jnp.sum(u[o[:, 0]] * v[o[:, 1]], -1) + jnp.sum((w[o[:, 0]] + w[o[:, 1]]) * (z[o[:, 2]] + z[o[:, 3]]), -1))
+        return lg
+
+    def slot_queries(self, h, obs):
+        """q[2, d] for field slots 0 / 1 and the per-slot active mon's move ids [2,4] + its sheet token [2,d]."""
+        mon = obs.mon[0]                                                                            # own [4,22]
+        pos = mon[:, 2].astype(jnp.int32)
+        own_mon_h = h[17:21]
+        qs, mids, shs = [], [], []
+        for k in range(2):
+            sel = ((pos == k) & (mon[:, 0] > 0)).astype(jnp.float32)                                # [4]
+            hm = sel @ own_mon_h
+            sheet_i = jnp.clip(jnp.sum(sel * mon[:, 1].astype(jnp.float32)).astype(jnp.int32), 0, 5)
+            qs.append(self.q2(nn.gelu(self.q1(jnp.concatenate([h[0], hm, self.e_slot(jnp.asarray(k))])))))
+            mids.append(obs.sheet[0, sheet_i, 5:9].astype(jnp.int32))
+            shs.append(h[5 + sheet_i] * jnp.any(sel > 0))
+        return jnp.stack(qs), jnp.stack(mids), jnp.stack(shs)
+
+    def slot_logits(self, q, mids, hsheet, h):
+        """29 logits for one slot from query q [d]."""
+        me = self.e_move(mids)                                                                      # [4,d]
+        f = nn.gelu(self.mv1(jnp.concatenate([jnp.broadcast_to(q, (4, q.shape[-1])), me,
+                                              jnp.broadcast_to(hsheet, (4, q.shape[-1]))], -1)))
+        lm = self.mv2(f).reshape(24)                                                                # 6m + 2t + mega
+        sw = self.sw_k(h[17:21]) @ self.sw_q(q) / math.sqrt(self.d_model)                          # [4]
+        return jnp.concatenate([lm, sw, self.pass_l(q)])
+
+    def __call__(self, obs, belief=None):
+        """Init helper: all heads on one obs."""
+        h = self.encode(obs, belief)
+        q, mids, hs = self.slot_queries(h, obs)
+        return (self.value(h), self.preview_logits(h, obs), self.slot_logits(q[0], mids[0], hs[0], h),
+                self.slot_logits(q[1] + self.e_act(jnp.asarray(0)), mids[1], hs[1], h))
+
+    def heads(self, obs, belief=None):
+        """(h, value, preview logits [360], slot-A logits [29], (q, mids, hs) for slot B)."""
+        h = self.encode(obs, belief)
+        q, mids, hs = self.slot_queries(h, obs)
+        return h, self.value(h), self.preview_logits(h, obs), self.slot_logits(q[0], mids[0], hs[0], h), (q, mids, hs)
+
+    def slot_b_logits(self, h, qmh, a):
+        q, mids, hs = qmh
+        return self.slot_logits(q[1] + self.e_act(a), mids[1], hs[1], h)
+
+
+# -------------------------------------------------------------------------------------------------------------------
+# distribution helpers (single obs; vmap outside)
+
+def _masked_logp(logits, mask):
+    mask = jnp.where(jnp.any(mask), mask, True)            # no legal action (CONT / DONE): uniform, env ignores it
+    lg = jnp.where(mask, logits, NEG)
+    return jax.nn.log_softmax(lg), mask
+
+
+def _entropy(logp, mask):
+    p = jnp.exp(logp)
+    return -jnp.sum(jnp.where(mask, p * logp, 0.0))
+
+
+def _kl_uniform(logp, mask):
+    """Forward KL(U || pi) over legal actions = -mean_legal log pi - log n (zero-avoiding)."""
+    n = jnp.maximum(jnp.sum(mask), 1)
+    return -jnp.sum(jnp.where(mask, logp, 0.0)) / n - jnp.log(n.astype(jnp.float32))
+
+
+def slot_a_mask(obs):
+    return obs.masks_slot[0] & jnp.any(obs.masks_slot[1][None, :] & obs.masks_pair, axis=1)
+
+
+def act(model, params, obs, key, belief=None, greedy=False):
+    """Sample one player's action. Returns (env action i32, logp, value)."""
+    h, v, lp_prev, la, qmh = model.apply(params, obs, belief, method=Policy.heads)
+    k1, k2, k3 = jax.random.split(key, 3)
+    is_prev = obs.meta[0] == 0
+    lpp, _ = _masked_logp(lp_prev, obs.masks_preview)
+    lpa, _ = _masked_logp(la, slot_a_mask(obs))
+    pick = (lambda k, lp: jnp.argmax(lp)) if greedy else (lambda k, lp: jax.random.categorical(k, lp))
+    p_idx = pick(k1, lpp)
+    a = pick(k2, lpa)
+    lb = model.apply(params, h, qmh, a, method=Policy.slot_b_logits)
+    lpb, _ = _masked_logp(lb, obs.masks_slot[1] & obs.masks_pair[a])
+    b = pick(k3, lpb)
+    action = jnp.where(is_prev, p_idx, a * NA + b).astype(jnp.int32)
+    logp = jnp.where(is_prev, lpp[p_idx], lpa[a] + lpb[b])
+    return action, logp, v
+
+
+def evaluate(model, params, obs, action, belief=None):
+    """(logp, entropy, kl_to_uniform, value) of a stored env action."""
+    h, v, lp_prev, la, qmh = model.apply(params, obs, belief, method=Policy.heads)
+    is_prev = obs.meta[0] == 0
+    lpp, mp = _masked_logp(lp_prev, obs.masks_preview)
+    lpa, ma = _masked_logp(la, slot_a_mask(obs))
+    a = jnp.clip(action // NA, 0, NA - 1)
+    b = jnp.clip(action % NA, 0, NA - 1)
+    lb = model.apply(params, h, qmh, a, method=Policy.slot_b_logits)
+    lpb, mb = _masked_logp(lb, obs.masks_slot[1] & obs.masks_pair[a])
+    p_idx = jnp.clip(action, 0, 359)
+    logp = jnp.where(is_prev, lpp[p_idx], lpa[a] + lpb[b])
+    ent = jnp.where(is_prev, _entropy(lpp, mp), _entropy(lpa, ma) + _entropy(lpb, mb))
+    klu = jnp.where(is_prev, _kl_uniform(lpp, mp), _kl_uniform(lpa, ma) + _kl_uniform(lpb, mb))
+    return logp, ent, klu, v
+
+
+def value_only(model, params, obs, belief=None):
+    return model.apply(params, obs, belief, method=lambda m, o, b: m.value(m.encode(o, b)))
+
+
+def count_params(params):
+    return int(sum(np.prod(x.shape) for x in jax.tree_util.tree_leaves(params)))
