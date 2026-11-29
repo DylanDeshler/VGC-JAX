@@ -295,6 +295,46 @@ class Events:
     alias: jax.Array               # i8[8] PS pokemon.illusion (Illusion): the ref protocol lines show for this mon
                                    #       (-1 = itself); only PublicEvents read it (effects/batch_forme.py)
     fin: jax.Array                 # i32 records [0, fin) already have `alias` applied (events.flush_alias)
+    rev: jax.Array                 # i32[REV_N] Bo1 public reveals, a packed Revealed (one leaf: whole-state selects
+                                   #   stay one op; EngineConfig.closed_sheets; vgcjax/battle/revealed.py)
+
+
+@struct.dataclass
+class Revealed:
+    """What a Bo1 (closed team sheet) player has seen of each sheet set, by [side, sheet index], folded from the
+    PublicEvents each step (vgcjax/battle/revealed.py update; only maintained when EngineConfig.closed_sheets)."""
+    item: jax.Array                # i16[2, 6] the sheet item once revealed (0 = unknown)
+    ability: jax.Array             # i16[2, 6] the sheet ability once revealed (0 = unknown)
+    moves: jax.Array               # i16[2, 6, 4] revealed moves in reveal order (0 = none)
+    taint: jax.Array               # i8[2, 6] bits: 1 item / 2 ability / 4 moves no longer the sheet's (Trick, Skill
+                                   #   Swap, Transform, Mega ...: later reveals ignored); 8 item gone (public)
+    prev: jax.Array                # i32[3] last MOVE record this turn (actor, move, target), -1 = none
+    cursor: jax.Array              # i32 absolute index of the next PublicEvents record to fold
+    overflow: jax.Array            # bool records lost to the ring before folding, or a fifth distinct move
+
+
+_REV_LAYOUT = (("item", (2, 6), I16), ("ability", (2, 6), I16), ("moves", (2, 6, 4), I16), ("taint", (2, 6), I8),
+               ("prev", (3,), I32), ("cursor", (), I32), ("overflow", (), bool))
+REV_N = sum(int(np.prod(sh)) for _, sh, _ in _REV_LAYOUT)
+
+
+def pack_revealed(rv: Revealed):
+    """Revealed -> i32[REV_N] (Events.rev)."""
+    return jnp.concatenate([jnp.ravel(getattr(rv, k)).astype(I32) for k, _, _ in _REV_LAYOUT])
+
+
+def unpack_revealed(x) -> Revealed:
+    out, o = {}, 0
+    for k, sh, dt in _REV_LAYOUT:
+        n = int(np.prod(sh))
+        out[k] = x[o:o + n].reshape(sh).astype(dt)
+        o += n
+    return Revealed(**out)
+
+
+def empty_revealed() -> Revealed:
+    return Revealed(item=_z((2, 6), I16), ability=_z((2, 6), I16), moves=_z((2, 6, 4), I16), taint=_z((2, 6), I8),
+                    prev=_z(3, I32, -1), cursor=_z((), I32), overflow=_z((), bool))
 
 
 @struct.dataclass
@@ -428,5 +468,5 @@ def empty_state(team: Team) -> State:
     return State(meta=meta, team=team, sides=sides, mons=empty_mons(), field=field, queue=empty_queue(),
                  scratch=empty_scratch(), events=Events(buf=_z((NE, 8), I16), count=_z((), I32), step_start=_z((), I32),
                                                        last_move=_z((), I32, -1), alias=_z(8, I8, -1),
-                                                       fin=_z((), I32)),
+                                                       fin=_z((), I32), rev=pack_revealed(empty_revealed())),
                  exec=empty_exec())

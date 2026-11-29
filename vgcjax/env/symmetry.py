@@ -33,4 +33,8 @@ def swap_sides(st: S.State) -> S.State:
     swapped = ((slots & 3) << 2) | ((slots >> 2) & 3)
     b = b.at[:, 2].set(_flip_ref(b[:, 2])).at[:, 3].set(_flip_ref(b[:, 3]))
     b = b.at[:, 5].set(jnp.where(is_move, swapped, slots).astype(b.dtype))
-    return st.replace(team=team, sides=sides, mons=mons, meta=meta, queue=q, scratch=sc, events=ev.replace(buf=b))
+    rv = S.unpack_revealed(ev.rev)
+    rv = rv.replace(item=rv.item[::-1], ability=rv.ability[::-1], moves=rv.moves[::-1], taint=rv.taint[::-1],
+                    prev=rv.prev.at[0].set(_flip_ref(rv.prev[0])).at[2].set(_flip_ref(rv.prev[2])))
+    return st.replace(team=team, sides=sides, mons=mons, meta=meta, queue=q, scratch=sc,
+                      events=ev.replace(buf=b, rev=S.pack_revealed(rv)))

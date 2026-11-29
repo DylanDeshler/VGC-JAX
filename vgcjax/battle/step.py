@@ -599,6 +599,8 @@ def run_until_decision(st, dex, rng, cfg):
 def step(st: S.State, actions, key, cfg, dex, forced: R.ForcedOutcomes | None = None):
     """actions: i32[2] (PREVIEW: 0..359; MOVE/SWITCH: joint index slot0*29 + slot1; ignored in CONT).
     Returns (st', rng)."""
+    if cfg.closed_sheets and not cfg.events:
+        raise ValueError("EngineConfig.closed_sheets needs events=True (reveals are folded from PublicEvents)")
     with EV.enabled(cfg.events):
         return _step(st, actions, key, cfg, dex, forced)
 
@@ -621,6 +623,9 @@ def _step(st: S.State, actions, key, cfg, dex, forced):
                                                          st.meta.phase).astype(I8)))
     st, rng = run_until_decision(st, dex, rng, cfg)
     st = EV.flush_alias(st)
+    if cfg.closed_sheets:                                # Bo1 reveals (08 §4; battle/revealed.py)
+        from vgcjax.battle import revealed as RV
+        st = RV.update(st, dex)
     meta = st.meta
     st = st.replace(meta=meta.replace(step_counter=meta.step_counter + 1, error_flags=meta.error_flags | rng.err))
     return st, rng
