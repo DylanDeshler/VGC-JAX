@@ -95,7 +95,7 @@ def decode_move_slot(st, dex, side, slot, a):
     return (a < 24), (a >= 24) & (a < 28), move_slot, move_id, loc, mega & (~struggle | shown) & ~lk, a - 24
 
 
-def resolve_loc(st, dex, u, move_id, loc, rng=None, on=True):
+def resolve_loc(st, dex, u, move_id, loc, rng=None, on=True, ord_=0):
     """PS resolveAction (sim/battle-queue.ts:268-272): an action without a target location gets
     getLocOf(getRandomTarget()). Self-type targets -> own location; adjacentAlly -> the ally if alive; everything else
     -> a random living foe: a don't-care draw (contract §6) the engine consumes quietly when PS's value is forced
@@ -111,7 +111,7 @@ def resolve_loc(st, dex, u, move_id, loc, rng=None, on=True):
     foe_loc = jnp.where(fok[0], 1, jnp.where(fok[1], 2, 1))
     if rng is not None:
         need = jnp.asarray(on) & (loc == 0) & ~selfish & (tt != ids.TARGET_ADJACENTALLY)
-        key = C.dkey(st, ids.DK_RANDOM_TARGET, actor=u, subject=C.eff_move(move_id), ord=0)
+        key = C.dkey(st, ids.DK_RANDOM_TARGET, actor=u, subject=C.eff_move(move_id), ord=ord_)
         pick, rng = R.sample_ref(rng, key, foes, fok, active=need, quiet=True)
         foe_loc = jnp.where(jnp.any(fok), MP.position(st, jnp.clip(pick, 0, 7)) + 1, foe_loc)
     new = jnp.where(selfish, self_loc, jnp.where(tt == ids.TARGET_ADJACENTALLY,
@@ -150,7 +150,11 @@ def commit_move(st, dex, rng, actions, on):
             st = Q.add_entry(st, btm, kind=S.Q_BEFORE_TURN_MOVE, side=side, b=b, speed=spd, move_id=mid)
             st = C.mul_tick(st, (occ & is_move & mega).astype(I32) + (occ & (is_move | is_switch)).astype(I32) +
                             pcc.astype(I32) + btm.astype(I32))
-            loc, rng = resolve_loc(st, dex, u, mid, loc, rng, occ & is_move)
+            # the beforeTurnMove satellite is resolved first with the action's (missing) targetLoc: its own nominal
+            # getRandomTarget (ord 0); the move's draw is then the second same-key draw (ADR-108: ord 3)
+            _, rng = resolve_loc(st, dex, u, mid, loc, rng, btm)
+            sat_drew = pcc | (btm & (loc == 0))
+            loc, rng = resolve_loc(st, dex, u, mid, loc, rng, occ & is_move, ord_=jnp.where(sat_drew, 3, 0))
             st, frac, rng = Q.frac_priority(st, dex, rng, u, mid, occ & is_move)
             prio = 10 * Q.move_priority(st, dex, u, mid) + frac
             orig = MP.at_loc(st, u, loc)
