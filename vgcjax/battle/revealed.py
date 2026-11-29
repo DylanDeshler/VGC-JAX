@@ -26,7 +26,7 @@ Record -> reveal (PS protocol line; vgcjax/battle/events.py encodings):
            an ability must be one the sheet species can have (dex.species_abilities), else it is ignored
   move     MOVE X move, except Struggle, a move right after X's own previous MOVE line of the turn (a called move:
            Metronome, Sleep Talk, Copycat ...) and a reflection (same move back at the previous user: Magic Bounce /
-           Magic Coat)
+           Magic Coat; status moves only)
 Taints (later reveals of that kind are ignored for the sheet slot: what is shown is no longer the sheet's):
   item     ITEM with any other [from] (Trick / Switcheroo v1 = -1, Pickpocket / Magician steals)
   ability  MEGA; TRANSFORM; MOVE Skill Swap / Entrainment / Worry Seed / Simple Beam / Role Play / Doodle (user and
@@ -95,7 +95,7 @@ ABILITY_MOVES = ("skillswap", "entrainment", "worryseed", "simplebeam", "rolepla
 CONTACT_ABILITY = ("mummy", "wanderingspirit", "lingeringaroma")
 
 
-def decode(rec, prev):
+def decode(rec, prev, dex):
     """One record -> reveals (ref, value) for item / ability / ability2 / move, taints (ref, bits) x3, gone / ungone
     refs, and the new `prev` (last MOVE of the turn). rec: i32[8] [t, kind, actor, target, move, v1, v2, flags]."""
     kind, a, t, mv, v1, fl = rec[1], rec[2], rec[3], rec[4], rec[5], rec[7]
@@ -119,7 +119,8 @@ def decode(rec, prev):
     # moves
     same_turn = prev[0] >= 0
     called = same_turn & (prev[0] == a)
-    reflect = same_turn & (mv == prev[1]) & (prev[2] == a) & (t == prev[0])
+    status = dex.move_category[jnp.clip(mv, 0, dex.move_category.shape[0] - 1)] == ids.CAT_STATUS
+    reflect = same_turn & (mv == prev[1]) & (prev[2] == a) & (t == prev[0]) & status     # only status moves bounce
     move = jnp.where(is_(EV.EV_MOVE) & (mv > 0) & (mv != ids.MOVE_STRUGGLE) & ~called & ~reflect, mv, 0)
     prev2 = jnp.where(is_(EV.EV_MOVE), jnp.stack([a, mv, t]), jnp.where(is_(EV.EV_TURN), -1, prev))
     # taints
@@ -160,7 +161,7 @@ def legal_ability(dex, species, ab, from_ability_line):
 
 def fold(rev: S.Revealed, rec, st: S.State, dex) -> S.Revealed:
     """Fold one record (i32[8]) into `rev`."""
-    d = decode(rec, rev.prev)
+    d = decode(rec, rev.prev, dex)
     taint = rev.taint.astype(I32)
     item, ability, moves, over = rev.item, rev.ability, rev.moves, rev.overflow
     # item
