@@ -121,6 +121,9 @@ class MockEnv:
             act = ms.active[s]
             bench = alive[s] & (jnp.arange(4) != act[0]) & (jnp.arange(4) != act[1])
             rows = []
+            needs = [(act[k] < 0) | ~alive[s, jnp.maximum(act[k], 0)] for k in range(2)]
+            # PS forces a switch when able: pass only if there are fewer bench mons than slots to fill
+            can_pass = jnp.sum(bench.astype(I32)) < needs[0].astype(I32) + needs[1].astype(I32)
             for k in range(2):
                 b = jnp.maximum(act[k], 0)
                 present = (act[k] >= 0) & alive[s, b]
@@ -135,12 +138,15 @@ class MockEnv:
                 move_mask = jnp.concatenate([mvo, bench, jnp.zeros(1, bool)])
                 move_mask = jnp.where(jnp.any(move_mask), move_mask, pass_only)
                 need = (act[k] < 0) | ~alive[s, b]
-                sw_mask = jnp.where(need & jnp.any(bench), jnp.concatenate([jnp.zeros(24, bool), bench, jnp.ones(1, bool)]),
+                sw_mask = jnp.where(need & jnp.any(bench), jnp.concatenate([jnp.zeros(24, bool), bench, can_pass[None]]),
                                     pass_only)
                 rows.append(jnp.where(ms.phase == S.MOVE, jnp.where(present, move_mask, pass_only),
                                       jnp.where(ms.phase == S.SWITCH, sw_mask, jnp.ones(NA, bool))))
             slot.append(jnp.stack(rows))
             pr = ~(is_mega[:, None] & is_mega[None, :]) & ~(is_sw[:, None] & is_sw[None, :] & (sw_b[:, None] == sw_b[None, :]))
+            # SWITCH phase: not both slots passing while a needed switch is possible (PS fills as many as it can)
+            stall = (ms.phase == S.SWITCH) & jnp.any(bench) & (needs[0] | needs[1])
+            pr = pr & ~(stall & (jnp.arange(NA)[:, None] == 28) & (jnp.arange(NA)[None, :] == 28))
             pair.append(jnp.where(ms.phase == S.DONE, True, pr))
             prev.append(jnp.where(ms.phase == S.PREVIEW, jnp.asarray(A.CANONICAL), True))
         return {"slot": jnp.stack(slot), "pair_ok": jnp.stack(pair), "preview": jnp.stack(prev)}

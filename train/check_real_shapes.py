@@ -42,7 +42,8 @@ def main():
     carry = jax.eval_shape(tr._init_carry, jax.random.PRNGKey(1), ts)
     ts2, carry2, metrics = jax.eval_shape(tr._train_step, ts, carry)
     print("train_step metrics:", sorted(metrics))
-    ev = jax.eval_shape(tr._evaluate, ts.params, ts.params, jax.random.PRNGKey(2), jnp.asarray(1), a.num_envs, 2)
+    ev = jax.eval_shape(lambda p, q, k, o: tr._evaluate(p, q, k, o, a.num_envs, 2), ts.params, ts.params,
+                        jax.random.PRNGKey(2), jnp.asarray(1))   # n_envs / n_steps static
     print("evaluate:", sorted(ev))
     rss = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / (1 << 30)
     print(f"check_real_shapes ok: {time.time() - t0:.1f}s, peak rss {rss:.1f} GB")
