@@ -8,6 +8,11 @@ the policy, bots and trainer cannot tell them apart.
 
   RealEnv  vgcjax.env.autoreset.AutoResetEnv with team sampling replaced by train.teams.sample_pair (meta / mutated /
            generated mix). Compiling its step needs ~44 GB on CPU: use it on a GPU box only (eval_shape is fine).
+           Bo1 mode (priors given; needs EngineConfig(closed_sheets=True, events=True)): each player keeps a belief
+           about the opponent's sheet (vgcjax/agent/belief.py), updated every decision by agent/tracker.belief_step
+           from the public events (fastcalc likelihoods, no slow fallback rows: under vmap they would all run), and
+           StepOut.obs / final_obs are BObs (Obs + BeliefObs, train/belief_obs.py). The decision state the actions
+           were chosen at is kept across CONT micro-steps (belief_step's state_before).
   MockEnv  a cheap stand-in with the same shapes and real ids (teams from the same MixBank) for testing the trainer on
            a laptop. Dynamics: preview picks 4 + leads exactly like the engine's 360 orders; each turn every active mon
            uses a move (damage = base power from the real dex tables x a random roll, so 'pick high-power moves at
@@ -23,6 +28,8 @@ import jax.numpy as jnp
 import numpy as np
 from flax import struct
 
+from vgcjax.agent import belief as BL
+from vgcjax.agent import tracker as TR
 from vgcjax.battle import events as EV
 from vgcjax.battle import state as S
 from vgcjax.env import actions as A
@@ -30,6 +37,7 @@ from vgcjax.env.api import StepOut
 from vgcjax.env.autoreset import AutoResetEnv, EnvState, EpisodeStats
 from vgcjax.env.obs import Obs
 
+from train import belief_obs as BO
 from train import teams as TM
 
 I16, I32, F32 = jnp.int16, jnp.int32, jnp.float32
@@ -44,14 +52,71 @@ def _tables():
 
 
 # --------------------------------------------------------------------------------------------------------------------
-class RealEnv(AutoResetEnv):
-    """The engine, with the trainer's team mix. cfg: vgcjax.config.EngineConfig; dex: vgcjax.core.dex.load_dex."""
+@struct.dataclass
+class BEnvState:
+    env: EnvState
+    dec: S.State          # the last decision state (state_before of the next belief update)
+    bel: BL.Belief        # stacked [2]: player p's belief about side 1 - p
 
-    def __init__(self, cfg, dex, mix: TM.MixBank, weights=(0.5, 0.25, 0.25), mut_ops=2):
+
+class RealEnv(AutoResetEnv):
+    """The engine, with the trainer's team mix. cfg: vgcjax.config.EngineConfig; dex: vgcjax.core.dex.load_dex.
+    pri (vgcjax.agent.belief.Priors) switches on Bo1 beliefs (module docstring); n_taken / n_dealt / n_speed are
+    belief_step's static per-decision update budgets (0 disables that kind: reveals are always applied)."""
+
+    def __init__(self, cfg, dex, mix: TM.MixBank, weights=(0.5, 0.25, 0.25), mut_ops=2, pri=None, n_taken=1,
+                 n_dealt=1, n_speed=1):
         super().__init__(cfg, dex, mix.bank)
         self.mix, self.weights, self.mut_ops = mix, tuple(weights), int(mut_ops)
         self.move_bp = jnp.asarray(_tables()[0])
         self.name = "real"
+        self.pri, self.budget = pri, (int(n_taken), int(n_dealt), int(n_speed))
+        if pri is not None and not (cfg.closed_sheets and cfg.events):
+            raise ValueError("Bo1 beliefs need EngineConfig(closed_sheets=True, events=True)")
+
+    # ---- Bo1 beliefs
+    def _init_beliefs(self, st):
+        sp = st.team.species.astype(I32)
+        return jax.vmap(lambda p: BL.init(self.pri, sp[1 - p]))(jnp.arange(2))
+
+    def _bobs(self, obs, bel):
+        return BO.BObs(obs=obs, bel=jax.vmap(lambda b: BO.belief_obs(b, self.pri))(bel))
+
+    def _update_beliefs(self, bel, st0, st1):
+        nt, nd, ns = self.budget
+        ev = EV.new_this_step(st1)
+        return jax.vmap(lambda b, p: TR.belief_step(b, self.pri, st0, st1, ev, p, self.cfg, self.dex, n_taken=nt,
+                                                    n_dealt=nd, n_speed=ns, fast=True, fallback=False))(
+            bel, jnp.arange(2))
+
+    def step(self, es, actions, key):
+        if self.pri is None:
+            return super().step(es, actions, key)
+        from vgcjax.env import api
+        inner, cfg, dex = es.env, self.cfg, self.dex
+        k_step, k_reset = jax.random.split(key)
+        was_preview = inner.state.meta.phase == S.PREVIEW
+        st, out = api.step(inner.state, actions, k_step, cfg, dex)
+        bel = self._update_beliefs(es.bel, es.dec, st)
+        decided = st.meta.phase != S.CONT
+        dec = jax.tree_util.tree_map(lambda a, b: jnp.where(decided, a, b), st, es.dec)
+        done = out.terminated | out.truncated
+        pa = jnp.where(was_preview, jnp.asarray(actions, I32), inner.preview_actions)
+        sh = out.shaping
+        stats = EpisodeStats(done=done, winner=st.meta.winner, turns=st.meta.turn, steps=inner.steps + 1,
+                             end_reason=st.meta.ended_reason, team_ids=inner.team_ids,
+                             opp_policy_id=inner.opp_policy_id, preview_actions=pa,
+                             megas=st.sides.mega_used.astype(jnp.int8), remaining=st.sides.pokemon_left,
+                             hp_frac=sh[:, 0], error_flags=st.meta.error_flags)
+        cont = BEnvState(env=EnvState(state=st, team_ids=inner.team_ids, opp_policy_id=inner.opp_policy_id,
+                                      steps=inner.steps + 1, preview_actions=pa), dec=dec, bel=bel)
+        f_env = self._fresh(k_reset, inner.opp_policy_id)
+        fresh = BEnvState(env=f_env, dec=f_env.state, bel=self._init_beliefs(f_env.state))
+        nxt = jax.tree_util.tree_map(lambda a, b: jnp.where(done, a, b), fresh, cont)
+        out_new = api.make_stepout(nxt.env.state, cfg, dex)
+        out_new = out_new.replace(obs=self._bobs(out_new.obs, nxt.bel), final_obs=self._bobs(out.obs, bel),
+                                  reward=out.reward, terminated=out.terminated, truncated=out.truncated)
+        return nxt, out_new, stats
 
     def _fresh(self, key, opp_policy_id):
         from vgcjax.env import api
@@ -62,7 +127,12 @@ class RealEnv(AutoResetEnv):
                         preview_actions=jnp.full(2, -1, I32))
 
     def reset(self, key):
-        return super().reset(key, 0)
+        es, out = super().reset(key, 0)
+        if self.pri is None:
+            return es, out
+        bel = self._init_beliefs(es.state)
+        ob = self._bobs(out.obs, bel)
+        return BEnvState(env=es, dec=es.state, bel=bel), out.replace(obs=ob, final_obs=ob)
 
 
 # --------------------------------------------------------------------------------------------------------------------
@@ -86,8 +156,11 @@ class MockState:
 
 
 class MockEnv:
-    def __init__(self, mix: TM.MixBank, weights=(0.5, 0.25, 0.25), mut_ops=2, max_turns=20):
+    def __init__(self, mix: TM.MixBank, weights=(0.5, 0.25, 0.25), mut_ops=2, max_turns=20, pri=None):
+        """pri: Bo1 mode like RealEnv: closed-sheet rows (+ known-bits column) and BObs with the static prior belief
+        (the mock has no real events to update it with: it exercises shapes and the policy's belief path)."""
         self.mix, self.weights, self.mut_ops, self.max_turns = mix, tuple(weights), int(mut_ops), max_turns
+        self.pri = pri
         bp, base = _tables()
         self.move_bp = jnp.asarray(bp)
         self.base = jnp.asarray(base)
@@ -190,6 +263,11 @@ class MockEnv:
                                                          1).astype(I32), t.moves[s].astype(I32),
                                                jnp.stack([code, rev.astype(I32)], 1)], 1))
         sheet = jnp.stack(sheet_rows).astype(I16)
+        if self.pri is not None:          # closed sheets: opponent rows keep species + gender; known-bits column
+            keep = jnp.zeros(11, bool).at[0].set(True).at[4].set(True).at[9].set(True).at[10].set(True)
+            sheet = sheet.at[1].set(jnp.where(keep[None, :], sheet[1], 0))
+            known = jnp.stack([jnp.full(6, 63), jnp.zeros(6)]).astype(I16)[..., None]
+            sheet = jnp.concatenate([sheet, known], -1)
         base = self.base[t.species[p].astype(I32)]                                          # [6,6]
         inb = jnp.any(ms.brought[p][None, :] == jnp.arange(6)[:, None], axis=1) & started
         bidx = jnp.argmax(ms.brought[p][None, :] == jnp.arange(6)[:, None], axis=1)
@@ -226,8 +304,11 @@ class MockEnv:
             return jnp.where(r >= 0, (side_ ^ p) * 6 + ms.brought[side_, jnp.clip(r % 4, 0, 3)], -1)
         ev = ev.at[:, 2].set(conv(ev[:, 2])).at[:, 3].set(conv(ev[:, 3]))
         ev = jnp.where(ev[:, 1:2] == EV.EV_NONE, 0, ev).astype(I16)
-        return Obs(meta=meta, field=field, side=side.astype(I16), sheet=sheet, own=own, mon=mon, events=ev,
-                   masks_slot=mk["slot"][p], masks_pair=mk["pair_ok"][p], masks_preview=mk["preview"][p])
+        ob = Obs(meta=meta, field=field, side=side.astype(I16), sheet=sheet, own=own, mon=mon, events=ev,
+                 masks_slot=mk["slot"][p], masks_pair=mk["pair_ok"][p], masks_preview=mk["preview"][p])
+        if self.pri is None:
+            return ob
+        return BO.BObs(obs=ob, bel=BO.prior_obs(self.pri, t.species[o].astype(I32)))
 
     def outcome(self, ms):
         sh = self.shaping(ms)

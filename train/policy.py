@@ -1,5 +1,6 @@
-"""Entity-token transformer policy for doubles (flax.linen). Input: one player's Obs (vgcjax/env/obs.py) + an optional
-per-opponent-sheet-slot belief feature vector. Output: preview logits, factorised doubles action, value.
+"""Entity-token transformer policy for doubles (flax.linen). Input: one player's Obs (vgcjax/env/obs.py), or a BObs
+(train/belief_obs.py: Obs + the Bo1 belief about the opponent's sheet). Output: preview logits, factorised doubles
+action, value.
 
 Tokens (41 + nothing else, fixed order):
   0      CLS (learned): read by the value head and every action query
@@ -8,8 +9,9 @@ Tokens (41 + nothing else, fixed order):
   3-4    side    own, opponent (symlog side conditions)
   5-16   sheet   own 6 then opponent 6: species / item / ability / nature / gender / move (sum of 4) embeddings, brought
                  code, revealed, a sheet-slot embedding (side*6 + i, shared with mon / event refs); own sheets add
-                 symlog(own[6,18]) (exact stats, SPs, HP, PP); opponent sheets add Dense(belief[6, belief_dim])
-                 (zeros until vgcjax/agent/belief.py features are wired in; belief_dim = 0 drops the input)
+                 symlog(own[6,18]) (exact stats, SPs, HP, PP). use_belief: opponent sheets add the belief-weighted
+                 embedding sum_k p_k (item + ability + nature + sum of 4 moves of skeleton k), with the same tables as
+                 the revealed ids, plus Dense(SP posterior mean / std, flags) (train/belief_obs.py BeliefObs)
   17-24  mon     own 4 (brought order b) then opponent 4: species / item / ability / last-move / status embeddings,
                  field-slot embedding, sheet-slot embedding, HP fraction, symlog(boosts and the rest)
   25-40  events  last 16 public events: kind / move / actor-ref / target-ref embeddings, symlog(age, v1, v2, flags)
@@ -35,6 +37,7 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 
+from train import belief_obs as BO
 from vgcjax.data import ids
 from vgcjax.env import actions as A
 
@@ -93,7 +96,7 @@ class Policy(nn.Module):
     depth: int = 6
     n_heads: int = 8
     mlp_ratio: float = 4.0
-    belief_dim: int = 0
+    use_belief: bool = False
     vocab_headroom: float = 1.5
     dtype: str = "float32"
 
@@ -119,7 +122,8 @@ class Policy(nn.Module):
         self.l_side = nn.Dense(d, dtype=dt)
         self.l_sheet = nn.Dense(d, dtype=dt)
         self.l_own = nn.Dense(d, dtype=dt)
-        self.l_belief = nn.Dense(d, dtype=dt) if self.belief_dim > 0 else None
+        self.l_belief = nn.Dense(d, dtype=dt) if self.use_belief else None
+        self.g_belief = self.param("g_belief", nn.initializers.ones, (d,)) if self.use_belief else None
         self.l_mon = nn.Dense(d, dtype=dt)
         self.l_event = nn.Dense(d, dtype=dt)
         self.blocks = [Block(d, self.n_heads, self.mlp_ratio, dt, name=f"block{i}") for i in range(self.depth)]
@@ -141,7 +145,8 @@ class Policy(nn.Module):
 
     # ---------------------------------------------------------------- encoder
     def encode(self, obs, belief=None):
-        """obs: one player's Obs (no batch dims; vmap outside). Returns tokens [41, d]."""
+        """obs: one player's Obs or BObs (no batch dims; vmap outside). Returns tokens [41, d]."""
+        obs, belief = BO.unwrap(obs, belief)
         i32 = lambda x: x.astype(jnp.int32)  # noqa: E731
         d = self.d_model
         meta = obs.meta
@@ -160,10 +165,8 @@ class Policy(nn.Module):
         own = obs.own.astype(jnp.float32)
         hpf = own[:, 11] / jnp.maximum(own[:, 12], 1.0)
         t_sheet = t_sheet.at[0].add(self.l_own(jnp.concatenate([symlog(own), hpf[:, None]], -1)))
-        if self.l_belief is not None:
-            if belief is None:
-                belief = jnp.zeros((6, self.belief_dim), jnp.float32)
-            t_sheet = t_sheet.at[1].add(self.l_belief(belief.astype(jnp.float32)))
+        if self.l_belief is not None and belief is not None:
+            t_sheet = t_sheet.at[1].add(self.belief_tokens(belief))
         mon = obs.mon                                                                               # [2,4,22]
         side_idx = jnp.arange(2)[:, None]
         present = mon[..., 0] > 0
@@ -187,6 +190,15 @@ class Policy(nn.Module):
         for blk in self.blocks:
             x = blk(x)
         return self.norm(x).astype(jnp.float32)
+
+    def belief_tokens(self, bel):
+        """[6, d] additive belief features for the opponent's sheet tokens."""
+        i32 = lambda x: jnp.clip(x.astype(jnp.int32), 0, None)  # noqa: E731
+        ek = (self.e_item(i32(bel.item)) + self.e_ability(i32(bel.ability))
+              + self.e_nature(jnp.clip(i32(bel.nature), 0, 63)) + jnp.sum(self.e_move(i32(bel.moves)), axis=-2))
+        mix = jnp.einsum("sk,skd->sd", bel.p.astype(jnp.float32), ek.astype(jnp.float32))       # [6,d]
+        num = jnp.concatenate([bel.sp_mean, bel.sp_std, bel.flags], -1).astype(jnp.float32)    # [6,14]
+        return self.g_belief * mix + self.l_belief(num)
 
     # ---------------------------------------------------------------- heads
     def value(self, h):

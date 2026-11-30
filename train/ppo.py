@@ -31,7 +31,7 @@ import numpy as np
 import optax
 from flax import struct
 
-from train import bots, policy as P
+from train import belief_obs as BO, bots, policy as P
 
 F32, I32 = jnp.float32, jnp.int32
 tmap = jax.tree_util.tree_map
@@ -63,7 +63,6 @@ class PPOConfig:
     league_decay: float = 0.99      # EMA decay of the per-slot win / game counts (per update)
     train_both_seats: bool = True
     seat_random: bool = True
-    belief_dim: int = 0
 
 
 @struct.dataclass
@@ -308,6 +307,13 @@ class Trainer:
         ts = TrainState(params=params, opt_state=opt_state, hof=hof, hof_update=hof_update, hof_wins=hw, hof_games=hg,
                         update=upd_n, key=key)
         carry = carry.replace(opp_slot=self._sample_opps(k_opp, ts))
+        # Bo1 belief diagnostics: posterior sharpness (max skeleton probability over the opponent's sheet slots;
+        # rises as reveals / damage / speed evidence arrive), off-prior and dropped-update rates
+        if isinstance(traj["obs"], BO.BObs):
+            bel = traj["obs"].bel
+            metrics["belief/maxp"] = jnp.mean(jnp.max(bel.p, axis=-1))
+            metrics["belief/off_prior"] = jnp.mean(bel.flags[..., 0])
+            metrics["belief/overflow"] = jnp.mean(bel.flags[..., 1])
         # action statistics (all decisions of the trainable seats)
         act = traj["action"]
         prev = traj["obs"].meta[..., 0] == 0

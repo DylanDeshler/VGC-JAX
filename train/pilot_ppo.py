@@ -5,9 +5,15 @@ device: env steps, policy sampling, league opponents, GAE and the minibatch epoc
 
 Policy (train/policy.py, ~5.9M params at the default size): an entity-token transformer over one player's Obs: CLS,
 meta, field, 2 side tokens, 12 team-sheet tokens (own + opponent; learned species / move / item / ability / nature
-embeddings sized from vgcjax.data.ids with headroom, own exact stats / SPs / HP / PP, an optional per-opponent-sheet
-belief feature vector of width --belief_dim, zeros until vgcjax/agent/belief.py's features are wired in), 8 brought-mon
-tokens and the last 16 public events. Pre-RMSNorm encoder (SwiGLU, depth --depth, width --d_model, --n_heads heads).
+embeddings sized from vgcjax.data.ids with headroom, own exact stats / SPs / HP / PP), 8 brought-mon tokens and the
+last 16 public events.
+Bo1 (--bo1, default on): closed team sheets (EngineConfig.closed_sheets: the opponent's item / ability / moves appear
+only once revealed) and a per-player belief about the opponent's sheet (vgcjax/agent/belief.py: K skeletons x
+per-stat SP marginals, set priors --priors), updated every decision from the public events (agent/tracker.py;
+static budgets --belief_taken / --belief_dealt / --belief_speed exact-engine damage / speed likelihoods per decision
+via agent/fastcalc.py). The policy adds the belief-weighted embeddings of each skeleton's item / ability / nature /
+moves (same tables as revealed ids) and the SP posterior mean / std to the opponent's sheet tokens. --bo1=False:
+open team sheets, no belief. Pre-RMSNorm encoder (SwiGLU, depth --depth, width --d_model, --n_heads heads).
 Heads: team preview over the 360 ordered bring-4 choices (structured low-rank logits, masked to the engine's
 canonical subset); factorised doubles action: slot A over 29 actions (masked, and to actions with a legal partner),
 then slot B conditioned on A's sampled action (embedding added to its query; masked by pair_ok[a, :]); value.
@@ -31,6 +37,8 @@ Recipes (--recipe; any setting can still be overridden; settings left at their s
               d_model 256, depth 6, 8 heads, real env
   jaxcalibur  ppo + Jaxcalibur's regularisers: entropy 0.003 and KL(U || pi) 0.01 (coefficients are my guess; the
               blog gives none), gamma 1, lambda 0.95
+  smoke       a short real-engine run for a GPU: 256 envs, small league, evals every 50 updates
+  cpu_smoke   real engine with a tiny batch / model for a big-memory CPU box (compile + end-to-end correctness)
   mock        laptop smoke test on the mock env: 64 envs x 32 steps, d_model 64, depth 2, 4 heads, lr 1e-3, small league
 Evaluation every --eval_every updates (first-episode results of --eval_envs battles, seats alternating, learner
 samples): win rate vs a random-legal bot, vs a highest-base-power heuristic bot, vs the oldest and the newest
@@ -67,6 +75,12 @@ stage = 'impl' # dex stage (vgcjax.core.dex.STAGES): teams with unsupported cont
 max_turns = 40 # turn cap (tiebreak terminal)
 events = True # PublicEvents in obs (the policy reads them)
 micro_steps = 2 # EngineConfig.micro_steps
+# Bo1 closed team sheets + belief
+bo1 = True # closed sheets + belief input (False: open team sheets, no belief)
+priors = 'data/priors/set_priors_bo1.npz'
+belief_taken = 1 # per-decision budget of damage-taken updates (0 = off)
+belief_dealt = 1 # damage-dealt updates
+belief_speed = 1 # speed-order updates
 # teams
 meta_teams = 'data/teams/real_sheets_mc_v1.jsonl'
 gen_teams = 'data/teams/bank_core.npz'
@@ -110,7 +124,6 @@ d_model = -1
 depth = -1
 n_heads = -1
 mlp_ratio = 4.0
-belief_dim = 0 # per-opponent-sheet belief features (zeros placeholder until vgcjax/agent/belief.py is wired in)
 vocab_headroom = 1.5
 dtype = 'float32' # 'bfloat16' for the encoder on GPU
 # evaluation / logging / checkpoints
@@ -134,6 +147,13 @@ _BIG = dict(env='real', num_envs=4096, num_steps=32, update_epochs=2, num_miniba
 RECIPES = {
     'ppo': dict(_BIG, ent_coef=0.01, klu_coef=0.0),
     'jaxcalibur': dict(_BIG, ent_coef=0.003, klu_coef=0.01),
+    # short real-engine check: compiles everything (train_step + evaluate) and runs a few hundred updates
+    'smoke': dict(_BIG, num_envs=256, num_opp_groups=4, hof_size=4, hof_every=20, eval_every=50, eval_envs=128,
+                  log_interval=5, save_every=50, keep_ckpt_every=100, ent_coef=0.01, klu_coef=0.0),
+    # the same on a CPU box (tiny batch: the point is the compile and a correct end-to-end run, not learning)
+    'cpu_smoke': dict(_BIG, num_envs=16, num_steps=8, num_minibatches=2, d_model=64, depth=2, n_heads=4,
+                      num_opp_groups=2, hof_size=2, hof_every=2, eval_every=3, eval_envs=16, log_interval=1,
+                      save_every=3, keep_ckpt_every=3, ent_coef=0.01, klu_coef=0.0),
     'mock': dict(env='mock', num_envs=64, num_steps=32, update_epochs=2, num_minibatches=4, lr=1e-3, d_model=64, depth=2,
                  n_heads=4, num_opp_groups=4, hof_size=4, hof_every=20, eval_every=50, eval_envs=128, log_interval=10,
                  save_every=50, keep_ckpt_every=100, ent_coef=0.01, klu_coef=0.0),
@@ -164,25 +184,30 @@ tmap = jax.tree_util.tree_map
 # env + teams
 weights = tuple(float(x) for x in team_weights.split(','))
 mix = TM.build_mix(stage, meta_teams, gen_teams, max_meta=max_meta_teams)
+pri = None
+if bo1:
+    from vgcjax.agent import belief as BL
+    pri = BL.load_priors(priors)
 if env == 'real':
     from vgcjax.config import EngineConfig
     from vgcjax.core.dex import load_dex
-    ecfg = EngineConfig(stage=stage, max_turns=max_turns, events=events, micro_steps=micro_steps)
-    the_env = E.RealEnv(ecfg, load_dex(stage), mix, weights, mut_ops)
+    ecfg = EngineConfig(stage=stage, max_turns=max_turns, events=events or bo1, micro_steps=micro_steps,
+                        closed_sheets=bo1)
+    the_env = E.RealEnv(ecfg, load_dex(stage), mix, weights, mut_ops, pri=pri, n_taken=belief_taken,
+                        n_dealt=belief_dealt, n_speed=belief_speed)
 else:
-    the_env = E.MockEnv(mix, weights, mut_ops)
+    the_env = E.MockEnv(mix, weights, mut_ops, pri=pri)
 if not eval_steps:
     eval_steps = 4 * max_turns if env == 'real' else 80
 
-model = P.Policy(d_model=d_model, depth=depth, n_heads=n_heads, mlp_ratio=mlp_ratio, belief_dim=belief_dim,
+model = P.Policy(d_model=d_model, depth=depth, n_heads=n_heads, mlp_ratio=mlp_ratio, use_belief=bo1,
                  vocab_headroom=vocab_headroom, dtype=dtype)
 pcfg = PPO.PPOConfig(num_envs=num_envs, num_steps=num_steps, update_epochs=update_epochs, num_minibatches=num_minibatches,
                      gamma=gamma, gae_lambda=gae_lambda, clip_eps=clip_eps, vf_coef=vf_coef, vf_clip=vf_clip,
                      ent_coef=ent_coef, klu_coef=klu_coef, max_grad_norm=max_grad_norm, shaping_coef=shaping_coef,
                      bootstrap_truncation=bootstrap_truncation, num_opp_groups=num_opp_groups, latest_frac=latest_frac,
                      hof_size=hof_size, hof_every=hof_every, league_sampling=league_sampling, pfsp_power=pfsp_power,
-                     league_decay=league_decay, train_both_seats=train_both_seats, seat_random=seat_random,
-                     belief_dim=belief_dim)
+                     league_decay=league_decay, train_both_seats=train_both_seats, seat_random=seat_random)
 opt_steps_per_update = update_epochs * num_minibatches
 
 

@@ -278,8 +278,12 @@ def _slot_info(st0, rv0, b, ref, dex):
 
 
 def belief_step(b: BL.Belief, pri: BL.Priors, st0: S.State, st1: S.State, events, player, cfg, dex,
-                n_taken=2, n_dealt=1, n_speed=2) -> BL.Belief:
-    """Fold one decision's public information (see module docstring). events = EV.new_this_step(st1)."""
+                n_taken=2, n_dealt=1, n_speed=2, fast=False, fallback=True) -> BL.Belief:
+    """Fold one decision's public information (see module docstring). events = EV.new_this_step(st1).
+    fast: damage likelihoods via fastcalc (belief.damage_*_fast); fallback=False additionally skips the exact slow
+    rows for HP-reading effects (RL rollouts under vmap, where every fallback branch would otherwise run)."""
+    taken_fn = (lambda *a, **k: BL.damage_taken_fast(*a, fallback=fallback, **k)) if fast else BL.damage_taken
+    dealt_fn = (lambda *a, **k: BL.damage_dealt_fast(*a, fallback=fallback, **k)) if fast else BL.damage_dealt
     if not cfg.closed_sheets:
         raise ValueError("belief_step reads State.events.rev: needs EngineConfig(closed_sheets=True)")
     recs, valid = events
@@ -303,7 +307,7 @@ def belief_step(b: BL.Belief, pri: BL.Priors, st0: S.State, st1: S.State, events
         ok = (row[0] == 1) & ~lost & (c["hpchg"][jnp.clip(ours, 0, 7)] == 1) & (hp1 > 0) & (observed > 0) & usable & \
             (mget(m0.maxhp, ours) == mget(m1.maxhp, ours))
         h = _with_pct(board, opp, att_pct)
-        return lax.cond(ok, lambda b: BL.damage_taken(b, pri, h, dex, cfg, sh, opp, ours, move, crit == 1, observed,
+        return lax.cond(ok, lambda b: taken_fn(b, pri, h, dex, cfg, sh, opp, ours, move, crit == 1, observed,
                                                       spread=spread == 1, item_ovr=iov, ability_ovr=aov),
                         lambda b: b, b)
 
@@ -313,7 +317,7 @@ def belief_step(b: BL.Belief, pri: BL.Priors, st0: S.State, st1: S.State, events
         sh, iov, aov, usable = _slot_info(st0, rv0, b, opp, dex)
         ok = (row[0] == 1) & ~lost & usable & (pb > 0)
         h = _with_pct(board, opp, pb)
-        return lax.cond(ok, lambda b: BL.damage_dealt(b, pri, h, dex, cfg, sh, opp, ours, move, crit == 1, pb, pa,
+        return lax.cond(ok, lambda b: dealt_fn(b, pri, h, dex, cfg, sh, opp, ours, move, crit == 1, pb, pa,
                                                       spread=spread == 1, item_ovr=iov, ability_ovr=aov),
                         lambda b: b, b)
 

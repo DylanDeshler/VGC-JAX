@@ -273,11 +273,12 @@ def _opp_stats(st, dex, opp_ref, nat, sp6):
                          dex.nature_plus[nat], dex.nature_minus[nat])
 
 
-def taken_damage_grid(b: Belief, pri: Priors, st, dex, cfg, slot, opp_ref, our_ref, moves, crit):
+def taken_damage_grid(b: Belief, pri: Priors, st, dex, cfg, slot, opp_ref, our_ref, moves, crit, spread=False, item_ovr=-1, ability_ovr=-1, fallback=True):
     """Damage of the opponent mon into our mon: i32[K, J, 33, 16] over skeleton k, moves[k, j] (i32[K, J]),
     the move's attacking-stat SP (off_stat; other stats at the belief mode) and the 16 rolls, via fastcalc: one event
     chain per (k, j) at the mode spread, the formula over the 33 values. A (k, j) whose chain fails
-    fastcalc.self_check is recomputed with the engine per point (nothing on this grid changes an HP)."""
+    fastcalc.self_check is recomputed with the engine per point (nothing on this grid changes an HP); fallback=False
+    keeps the fast values there (RL rollouts: under vmap every fallback branch would run)."""
     species = b.species[slot]
     K, J = moves.shape
     modes = jnp.argmax(b.sp[slot], axis=-1).astype(I32)
@@ -287,8 +288,8 @@ def taken_damage_grid(b: Belief, pri: Priors, st, dex, cfg, slot, opp_ref, our_r
     def per(kj):
         k, mv = kj // J, moves.reshape(-1)[kj]
         stat = off_stat(dex, mv)
-        h = _hyp_state(st, dex, pri, species, opp_ref, k, modes)
-        P = FC.parts(h, dex, cfg, mv, crit, u=opp_ref, t=our_ref)
+        h = _hyp_state(st, dex, pri, species, opp_ref, k, modes, item_ovr=item_ovr, ability_ovr=ability_ovr)
+        P = FC.parts(h, dex, cfg, mv, crit, u=opp_ref, t=our_ref, spread=spread)
         nat = pri.skel_nature[species, k]
 
         def f(v):
@@ -304,17 +305,21 @@ def taken_damage_grid(b: Belief, pri: Priors, st, dex, cfg, slot, opp_ref, our_r
         stat = off_stat(dex, mv)
 
         def f(v):
-            h = _hyp_state(st, dex, pri, species, opp_ref, k, modes.at[stat].set(v))
-            return CA.damage_rolls(h, dex, cfg, mv, crit, u=opp_ref, t=our_ref)[0]
+            h = _hyp_state(st, dex, pri, species, opp_ref, k, modes.at[stat].set(v), item_ovr=item_ovr,
+                           ability_ovr=ability_ovr)
+            return CA.damage_rolls(h, dex, cfg, mv, crit, u=opp_ref, t=our_ref, spread=spread)[0]
         return jax.vmap(f)(jnp.arange(NSP))
+    if not fallback:
+        return G.reshape(K, J, NSP, 16)
     return _row_fallback(G, mode, [slow_row]).reshape(K, J, NSP, 16)
 
 
-def dealt_damage_grid(b: Belief, pri: Priors, st, dex, cfg, slot, opp_ref, our_ref, move, crit):
+def dealt_damage_grid(b: Belief, pri: Priors, st, dex, cfg, slot, opp_ref, our_ref, move, crit, spread=False, item_ovr=-1, ability_ovr=-1, fallback=True):
     """Damage of our `move` into the opponent mon: (dmg i32[K, 33 hp-SP, 33 def-SP, 16], maxhp i32[33 hp-SP]) via
     fastcalc (one event chain per skeleton at the mode spread). A skeleton whose chain reads the opponent's HP
     (Multiscale; Hard Press / Super Fang / Endeavor) gets one chain per HP-SP value instead (exact: on this grid the
-    HP is a function of the HP-SP alone); a failed fastcalc.self_check gets the engine per point."""
+    HP is a function of the HP-SP alone); a failed fastcalc.self_check gets the engine per point. fallback=False keeps
+    the mode-spread chain for every row (approximate only for HP-reading effects and self_check failures)."""
     species = b.species[slot]
     dstat = def_stat(dex, move)
     K = pri.skel_w.shape[1]
@@ -328,8 +333,8 @@ def dealt_damage_grid(b: Belief, pri: Priors, st, dex, cfg, slot, opp_ref, our_r
         return jax.vmap(f)(jnp.arange(NSP))
 
     def per_k(k):
-        h = _hyp_state(st, dex, pri, species, opp_ref, k, modes)
-        P = FC.parts(h, dex, cfg, move, crit, u=our_ref, t=opp_ref)
+        h = _hyp_state(st, dex, pri, species, opp_ref, k, modes, item_ovr=item_ovr, ability_ovr=ability_ovr)
+        P = FC.parts(h, dex, cfg, move, crit, u=our_ref, t=opp_ref, spread=spread)
         nat = pri.skel_nature[species, k]
         G = jax.vmap(lambda hsp: row_over_d(P, nat, hsp))(jnp.arange(NSP))
         dep = FC.hp_dependent(h, our_ref, opp_ref, move, vary_target_hp=True)
@@ -342,47 +347,54 @@ def dealt_damage_grid(b: Belief, pri: Priors, st, dex, cfg, slot, opp_ref, our_r
         nat = pri.skel_nature[species, k]
 
         def g(hsp):
-            h = _hyp_state(st, dex, pri, species, opp_ref, k, modes.at[HP].set(hsp))
-            return row_over_d(FC.parts(h, dex, cfg, move, crit, u=our_ref, t=opp_ref), nat, hsp)
+            h = _hyp_state(st, dex, pri, species, opp_ref, k, modes.at[HP].set(hsp), item_ovr=item_ovr,
+                           ability_ovr=ability_ovr)
+            return row_over_d(FC.parts(h, dex, cfg, move, crit, u=our_ref, t=opp_ref, spread=spread), nat, hsp)
         return jax.vmap(g)(jnp.arange(NSP))
 
     def slow_row(k):                       # lax.map over HP-SP: an engine batch of 33 x 16, not 33 x 33 x 16
         def g(hsp):
             def f(d):
-                hs = _hyp_state(st, dex, pri, species, opp_ref, k, modes.at[dstat].set(d).at[HP].set(hsp))
-                return CA.damage_rolls(hs, dex, cfg, move, crit, u=our_ref, t=opp_ref)[0]
+                hs = _hyp_state(st, dex, pri, species, opp_ref, k, modes.at[dstat].set(d).at[HP].set(hsp),
+                                item_ovr=item_ovr, ability_ovr=ability_ovr)
+                return CA.damage_rolls(hs, dex, cfg, move, crit, u=our_ref, t=opp_ref, spread=spread)[0]
             return jax.vmap(f)(jnp.arange(NSP))
         return jax.lax.map(g, jnp.arange(NSP))
-    G = _row_fallback(G, mode, [per_hp_row, slow_row])
+    if fallback:
+        G = _row_fallback(G, mode, [per_hp_row, slow_row])
     mx = jax.vmap(lambda hsp: _opp_stats(st, dex, opp_ref, 0, modes.at[HP].set(hsp))[0])(jnp.arange(NSP))
     return G, mx.astype(I32)
 
 
-def damage_taken_lik_fast(b: Belief, pri: Priors, st, dex, cfg, slot, opp_ref, our_ref, move, crit, observed):
-    """damage_taken_lik via taken_damage_grid (identical values)."""
+def damage_taken_lik_fast(b: Belief, pri: Priors, st, dex, cfg, slot, opp_ref, our_ref, move, crit, observed, spread=False, item_ovr=-1, ability_ovr=-1, fallback=True):
+    """damage_taken_lik via taken_damage_grid (identical values with fallback)."""
     K = pri.skel_w.shape[1]
-    G = taken_damage_grid(b, pri, st, dex, cfg, slot, opp_ref, our_ref, jnp.full((K, 1), move, I32), crit)
+    G = taken_damage_grid(b, pri, st, dex, cfg, slot, opp_ref, our_ref, jnp.full((K, 1), move, I32), crit,
+                          spread=spread, item_ovr=item_ovr, ability_ovr=ability_ovr, fallback=fallback)
     return jnp.mean((G[:, 0] == observed).astype(F32), axis=-1)
 
 
 def damage_dealt_lik_fast(b: Belief, pri: Priors, st, dex, cfg, slot, opp_ref, our_ref, move, crit, pct_before,
-                          pct_after):
-    """damage_dealt_lik via dealt_damage_grid (identical values)."""
-    G, mx = dealt_damage_grid(b, pri, st, dex, cfg, slot, opp_ref, our_ref, move, crit)
+                          pct_after, spread=False, item_ovr=-1, ability_ovr=-1, fallback=True):
+    """damage_dealt_lik via dealt_damage_grid (identical values with fallback)."""
+    G, mx = dealt_damage_grid(b, pri, st, dex, cfg, slot, opp_ref, our_ref, move, crit, spread=spread,
+                              item_ovr=item_ovr, ability_ovr=ability_ovr, fallback=fallback)
     return jax.vmap(lambda Gk: jax.vmap(lambda Gh, m: jax.vmap(lambda v: _dealt_obs(v, m, pct_before, pct_after))(Gh))(
         Gk, mx))(G)
 
 
-def damage_taken_fast(b: Belief, pri: Priors, st, dex, cfg, slot, opp_ref, our_ref, move, crit, observed):
-    """damage_taken with the fastcalc likelihood (identical result)."""
-    L = damage_taken_lik_fast(b, pri, st, dex, cfg, slot, opp_ref, our_ref, move, crit, observed)
+def damage_taken_fast(b: Belief, pri: Priors, st, dex, cfg, slot, opp_ref, our_ref, move, crit, observed, spread=False, item_ovr=-1, ability_ovr=-1, fallback=True):
+    """damage_taken with the fastcalc likelihood (identical result with fallback)."""
+    L = damage_taken_lik_fast(b, pri, st, dex, cfg, slot, opp_ref, our_ref, move, crit, observed, spread=spread,
+                              item_ovr=item_ovr, ability_ovr=ability_ovr, fallback=fallback)
     return _apply_joint(b, slot, L, off_stat(dex, move))
 
 
 def damage_dealt_fast(b: Belief, pri: Priors, st, dex, cfg, slot, opp_ref, our_ref, move, crit, pct_before,
-                      pct_after):
-    """damage_dealt with the fastcalc likelihood (identical result)."""
-    L = damage_dealt_lik_fast(b, pri, st, dex, cfg, slot, opp_ref, our_ref, move, crit, pct_before, pct_after)
+                      pct_after, spread=False, item_ovr=-1, ability_ovr=-1, fallback=True):
+    """damage_dealt with the fastcalc likelihood (identical result with fallback)."""
+    L = damage_dealt_lik_fast(b, pri, st, dex, cfg, slot, opp_ref, our_ref, move, crit, pct_before, pct_after,
+                              spread=spread, item_ovr=item_ovr, ability_ovr=ability_ovr, fallback=fallback)
     return _apply_joint(b, slot, None, HP, L, def_stat(dex, move))
 
 
