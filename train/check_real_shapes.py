@@ -39,8 +39,8 @@ def main():
     env = E.RealEnv(EngineConfig(stage=a.stage, max_turns=40, events=True, closed_sheets=bool(a.bo1)),
                     load_dex(a.stage), mix, pri=pri)
     model = P.Policy(use_belief=bool(a.bo1))
-    cfg = PPO.PPOConfig(num_envs=a.num_envs, num_steps=a.num_steps, num_minibatches=2, num_opp_groups=2, hof_size=2)
-    tr = PPO.Trainer(cfg, env, model, PPO.make_optimizer(3e-4, 1.0))
+    cfg = PPO.PPOConfig(num_envs=a.num_envs, num_steps=a.num_steps, minibatch_size=8, num_opp_groups=2, hof_size=4)
+    tr = PPO.Trainer(cfg, env, model)
     _, out = jax.eval_shape(env.reset, jax.random.PRNGKey(0))
     print("real obs:", jax.tree_util.tree_map(lambda s: (s.shape, str(s.dtype)), out.obs))
     obs1 = jax.tree_util.tree_map(lambda s: jax.ShapeDtypeStruct(s.shape[1:], s.dtype), out.obs)
