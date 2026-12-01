@@ -47,28 +47,24 @@ def _flat(arr):
     return arr.reshape((8,) + arr.shape[2:])
 
 
-def _onehot(r, tail):
-    """bool [..., 8, 1*tail]: row i selected where r == i."""
-    h = lax.eq(lax.broadcast_in_dim(r, r.shape + (8,), tuple(range(r.ndim))), lax.broadcast(_IOTA8, r.shape)
-               if r.ndim else jnp.asarray(_IOTA8))
-    return h.reshape(h.shape + (1,) * tail)
-
-
 def mget(arr, ref):
     """arr[side, b, ...] for ref = side*4 + b (ref < 0 reads ref 0; callers mask). Lean lax forms (ADR-107 backends):
-    GPU (select): one-hot select + 8-row reduction; elsewhere: one dynamic slice (gather for vector refs)."""
+    GPU (select): one-hot select against a constant zero + 8-row reduction; elsewhere: one dynamic slice (gather for
+    vector refs)."""
     flat = _flat(arr)
     r = _ref(ref)
     if not _use_select():
         if r.ndim == 0:
             return lax.dynamic_index_in_dim(flat, r, 0, keepdims=False)
         return flat[r]
-    tail = flat.ndim - 1
-    h = _onehot(r, tail)                                                    # [..., 8, 1...]
-    src = flat if r.ndim == 0 else lax.broadcast(flat, r.shape)
+    full = r.shape + flat.shape                                              # [..., 8, tail...]
+    nr = r.ndim
+    h = lax.eq(lax.broadcast_in_dim(r, full, tuple(range(nr))),
+               lax.broadcast_in_dim(jnp.asarray(_IOTA8), full, (nr,)))
+    src = flat if nr == 0 else lax.broadcast_in_dim(flat, full, tuple(range(nr, len(full))))
     if arr.dtype == jnp.bool_:
-        return jnp.any(h & src, axis=r.ndim)
-    return jnp.sum(jnp.where(h, src, jnp.zeros((), arr.dtype)), axis=r.ndim, dtype=arr.dtype)
+        return lax.reduce_or(lax.bitwise_and(h, src), (nr,))
+    return lax.reduce_sum(lax.select(h, src, np.zeros(full, arr.dtype)), (nr,))
 
 
 def mset(arr, ref, val, mask=True):

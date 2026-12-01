@@ -252,9 +252,10 @@ def _draw_ties(st, rng, perm, group, valid, canon, sub, on):
     first_live = jnp.full(K, K, I32).at[group].min(jnp.where(live, pos, K))
     is_start = live & (pos == first_live[group]) & (gsize[group] >= 2)
     starts = jnp.nonzero(is_start, size=G_TIES, fill_value=-1)[0]
-    new_perm = perm
     M = max(K, 2)
-    for g in range(G_TIES):
+
+    def group_body(g, carry):                 # tie groups in order (one traced draw; groups touch disjoint slots)
+        new_perm, rng = carry
         start = starts[g]
         act = start >= 0
         mem = act & (group == group[jnp.maximum(start, 0)]) & live
@@ -263,9 +264,10 @@ def _draw_ties(st, rng, perm, group, valid, canon, sub, on):
         nm = jnp.sum(mem.astype(I32))
         key = C.tkey(st, ids.DK_SPEED_TIE_HANDLER_MUL, sub, g)
         torder, rng = R.tie_order(rng, key, jnp.arange(M), jnp.arange(M) < nm, active=on & act)
-        exec_pos = canon_pos[jnp.clip(torder, 0, K - 1)]
+        exec_pos = canon_pos[jnp.clip(torder[:K], 0, K - 1)]
         slots = jnp.nonzero(mem, size=K, fill_value=0)[0]
-        for j in range(K):
-            ok = act & (j < nm)
-            new_perm = new_perm.at[slots[j]].set(jnp.where(ok, perm[exec_pos[j]], new_perm[slots[j]]))
-    return new_perm, rng
+        ok = act & (jnp.arange(K) < nm)
+        # slots[j] <- perm[exec_pos[j]] for the group's members (distinct slots); others dropped (index K)
+        new_perm = new_perm.at[jnp.where(ok, slots, K)].set(perm[exec_pos], mode="drop")
+        return new_perm, rng
+    return jax.lax.fori_loop(0, G_TIES, group_body, (perm, rng))
