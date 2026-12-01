@@ -20,7 +20,7 @@ def remove_side_condition(st, dex, rng, side, c, on):
     on = jnp.asarray(on) & CO.has_side(st, side, c)
     hc = HookCtx.make(-1, -1, -1).replace(holder=8 + jnp.asarray(side, I32))
     hc, st, rng = CO.single_event(ids.HOOK_END, ids.COND_BASE + jnp.asarray(c, I32) - 1, st, dex, rng, hc, on,
-                                  prefix=ids.PFX_SIDE)
+                                  prefix=ids.PFX_SIDE, effect_range=CO.narrow(CO.SIDE_RANGE, c))
     st = CO.set_side(st, side, c, False, jnp.zeros(4, I16), on)
     return st, rng
 
@@ -34,7 +34,7 @@ def remove_slot_condition(st, dex, rng, side, pos, c, on):
     bits = sd.slot_cond_bits[side, pos]
     on = jnp.asarray(on) & (((bits >> k.astype(U32)) & 1) == 1)
     hc = HookCtx.make(-1, -1, -1)
-    hc, st, rng = CO.single_event(ids.HOOK_END, ids.COND_BASE + jnp.asarray(c, I32) - 1, st, dex, rng, hc, on)
+    hc, st, rng = CO.single_event(ids.HOOK_END, ids.COND_BASE + jnp.asarray(c, I32) - 1, st, dex, rng, hc, on, effect_range=CO.narrow(CO.SLOT_RANGE, c))
     sd = st.sides
     nb = sd.slot_cond_bits[side, pos] & ~(U32(1) << k.astype(U32))
     sd = sd.replace(slot_cond_bits=sd.slot_cond_bits.at[side, pos].set(jnp.where(on, nb, sd.slot_cond_bits[side, pos])),
@@ -48,7 +48,7 @@ def remove_pseudo_weather(st, dex, rng, c, on):
     on = jnp.asarray(on) & CO.has_pseudo(st, c)
     hc = HookCtx.make(-1, -1, -1).replace(holder=10)
     hc, st, rng = CO.single_event(ids.HOOK_END, ids.COND_BASE + jnp.asarray(c, I32) - 1, st, dex, rng, hc, on,
-                                  prefix=ids.PFX_FIELD)
+                                  prefix=ids.PFX_FIELD, effect_range=CO.narrow(CO.PW_RANGE, c))
     return CO.set_pseudo(st, c, False, jnp.zeros(3, I16), on), rng
 
 
@@ -58,7 +58,7 @@ def clear_weather(st, dex, rng, on):
     on = jnp.asarray(on) & (f.weather > 0)
     hc = HookCtx.make(-1, -1, -1).replace(holder=10)
     hc, st, rng = CO.single_event(ids.HOOK_END, ids.COND_BASE + f.weather.astype(I32) - 1, st, dex, rng, hc, on,
-                                  prefix=ids.PFX_FIELD)
+                                  prefix=ids.PFX_FIELD, effect_range=CO.WEATHER_RANGE)
     f = st.field
     return st.replace(field=f.replace(weather=jnp.where(on, 0, f.weather).astype(f.weather.dtype),
                                       weather_state=jnp.where(on, jnp.zeros(3, I16), f.weather_state))), rng
@@ -70,7 +70,7 @@ def clear_terrain(st, dex, rng, on):
     on = jnp.asarray(on) & (f.terrain > 0)
     hc = HookCtx.make(-1, -1, -1).replace(holder=10)
     hc, st, rng = CO.single_event(ids.HOOK_END, ids.COND_BASE + f.terrain.astype(I32) - 1, st, dex, rng, hc, on,
-                                  prefix=ids.PFX_FIELD)
+                                  prefix=ids.PFX_FIELD, effect_range=CO.TERRAIN_RANGE)
     f = st.field
     return st.replace(field=f.replace(terrain=jnp.where(on, 0, f.terrain).astype(f.terrain.dtype),
                                       terrain_state=jnp.where(on, jnp.zeros(3, I16), f.terrain_state))), rng
@@ -90,7 +90,7 @@ def add_slot_condition(st, dex, rng, side, pos, c, on, source=-1, source_effect=
     present = ((sd.slot_cond_bits[side, pos] >> k.astype(U32)) & 1) == 1
     restart = on & present
     hc = HookCtx.make(-1, source, source_effect).replace(holder=8 + side)
-    hc, st, rng = CO.single_event(ids.HOOK_RESTART, e, st, dex, rng, hc, restart, prefix=ids.PFX_ON)
+    hc, st, rng = CO.single_event(ids.HOOK_RESTART, e, st, dex, rng, hc, restart, prefix=ids.PFX_ON, effect_range=CO.narrow(CO.SLOT_RANGE, c))
     has_restart = CO.handler_present(dex, e, ids.HOOK_RESTART, ids.PFX_ON)
     r_restart = RS.where(has_restart, (hc.ret_t, hc.ret_v), RS.R(RS.BOOL, 0))
     add = on & ~present
@@ -103,7 +103,7 @@ def add_slot_condition(st, dex, rng, side, pos, c, on, source=-1, source_effect=
     st = CO.next_effect_order(st.replace(sides=sd), add)
     b = st.sides.active[side, pos].astype(I32)
     hc3 = HookCtx.make(jnp.where(b >= 0, side * 4 + jnp.maximum(b, 0), -1), source, source_effect)
-    hc3, st, rng = CO.single_event(ids.HOOK_START, e, st, dex, rng, hc3, add, prefix=ids.PFX_ON)
+    hc3, st, rng = CO.single_event(ids.HOOK_START, e, st, dex, rng, hc3, add, prefix=ids.PFX_ON, effect_range=CO.narrow(CO.SLOT_RANGE, c))
     started = (hc3.ret_t == RS.UNDEF) | RS.truthy((hc3.ret_t, hc3.ret_v))
     st, rng = remove_slot_condition(st, dex, rng, side, pos, c, add & ~started)
     res = RS.where(restart, r_restart, RS.where(add & started, RS.R(RS.BOOL, 1), RS.R(RS.BOOL, 0)))
@@ -121,18 +121,18 @@ def add_side_condition(st, dex, rng, side, c, on, source=-1, source_effect=-1):
     present = CO.has_side(st, side, c)
     hc = HookCtx.make(-1, source, source_effect).replace(holder=8 + side)
     restart = on & present
-    hc, st, rng = CO.single_event(ids.HOOK_RESTART, e, st, dex, rng, hc, restart, prefix=ids.PFX_SIDE)
+    hc, st, rng = CO.single_event(ids.HOOK_RESTART, e, st, dex, rng, hc, restart, prefix=ids.PFX_SIDE, effect_range=CO.narrow(CO.SIDE_RANGE, c))
     has_restart = CO.handler_present(dex, e, ids.HOOK_RESTART, ids.PFX_SIDE)
     r_restart = RS.where(has_restart, (hc.ret_t, hc.ret_v), RS.R(RS.BOOL, 0))
     add = on & ~present
     dur = dex.cond_duration[c].astype(I32)
     hc2 = HookCtx.make(-1, source, source_effect).replace(holder=8 + side)
-    hc2, st, rng = CO.single_event(CO.DURATION_CALLBACK, e, st, dex, rng, hc2, add)
+    hc2, st, rng = CO.single_event(CO.DURATION_CALLBACK, e, st, dex, rng, hc2, add, effect_range=CO.narrow(CO.SIDE_RANGE, c))
     dur = jnp.where(hc2.ret_t == RS.NUM, hc2.ret_v, dur)
     st = CO.set_side(st, side, c, True, jnp.zeros(4, I16).at[0].set(dur.astype(I16)), add)
     st = CO.next_effect_order(st, add)
     hc3 = HookCtx.make(-1, source, source_effect).replace(holder=8 + side)
-    hc3, st, rng = CO.single_event(ids.HOOK_START, e, st, dex, rng, hc3, add, prefix=ids.PFX_SIDE)
+    hc3, st, rng = CO.single_event(ids.HOOK_START, e, st, dex, rng, hc3, add, prefix=ids.PFX_SIDE, effect_range=CO.narrow(CO.SIDE_RANGE, c))
     started = (hc3.ret_t == RS.UNDEF) | RS.truthy((hc3.ret_t, hc3.ret_v))
     st = CO.set_side(st, side, c, False, jnp.zeros(4, I16), add & ~started)
     res = RS.where(restart, r_restart, RS.where(add & started, RS.R(RS.BOOL, 1), RS.R(RS.BOOL, 0)))
@@ -150,17 +150,17 @@ def add_pseudo_weather(st, dex, rng, c, on, source=-1, source_effect=-1):
     present = CO.has_pseudo(st, c)
     restart = on & present
     hc = HookCtx.make(-1, source, source_effect).replace(holder=10)
-    hc, st, rng = CO.single_event(ids.HOOK_RESTART, e, st, dex, rng, hc, restart, prefix=ids.PFX_FIELD)
+    hc, st, rng = CO.single_event(ids.HOOK_RESTART, e, st, dex, rng, hc, restart, prefix=ids.PFX_FIELD, effect_range=CO.narrow(CO.PW_RANGE, c))
     has_restart = CO.handler_present(dex, e, ids.HOOK_RESTART, ids.PFX_FIELD)
     r_restart = RS.where(has_restart, CO.event_result(hc), RS.R(RS.BOOL, 0))
     add = on & ~present
     dur = dex.cond_duration[c].astype(I32)
     hc2 = HookCtx.make(-1, source, source_effect).replace(holder=10)
-    hc2, st, rng = CO.single_event(CO.DURATION_CALLBACK, e, st, dex, rng, hc2, add)
+    hc2, st, rng = CO.single_event(CO.DURATION_CALLBACK, e, st, dex, rng, hc2, add, effect_range=CO.narrow(CO.PW_RANGE, c))
     dur = jnp.where(hc2.ret_t == RS.NUM, hc2.ret_v, dur)
     st = CO.set_pseudo(st, c, True, jnp.zeros(3, I16).at[0].set(dur.astype(I16)), add)
     hc3 = HookCtx.make(-1, source, source_effect).replace(holder=10)
-    hc3, st, rng = CO.single_event(ids.HOOK_START, e, st, dex, rng, hc3, add, prefix=ids.PFX_FIELD)
+    hc3, st, rng = CO.single_event(ids.HOOK_START, e, st, dex, rng, hc3, add, prefix=ids.PFX_FIELD, effect_range=CO.narrow(CO.PW_RANGE, c))
     started = (hc3.ret_t == RS.UNDEF) | RS.truthy((hc3.ret_t, hc3.ret_v))
     st = CO.set_pseudo(st, c, False, jnp.zeros(3, I16), add & ~started)
     res = RS.where(restart, r_restart, RS.where(add & started, RS.R(RS.BOOL, 1), RS.R(RS.BOOL, 0)))

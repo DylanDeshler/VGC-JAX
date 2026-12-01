@@ -84,14 +84,14 @@ def set_terrain(st, dex, rng, c, on, source=-1, source_effect=-1):
     prev_t, prev_s = f.terrain, f.terrain_state
     dur = dex.cond_duration[c].astype(I32)
     hc = HookCtx.make(-1, source, source_effect).replace(holder=10)
-    hc, st, rng = CO.single_event(CO.DURATION_CALLBACK, e, st, dex, rng, hc, go)
+    hc, st, rng = CO.single_event(CO.DURATION_CALLBACK, e, st, dex, rng, hc, go, effect_range=CO.TERRAIN_RANGE)
     dur = jnp.where(hc.ret_t == RS.NUM, hc.ret_v, dur)
     f = st.field
     st = st.replace(field=f.replace(terrain=jnp.where(go, c, f.terrain).astype(f.terrain.dtype),
                                     terrain_state=jnp.where(go, jnp.zeros(3, I16).at[0].set(dur.astype(I16)),
                                                             f.terrain_state)))
     hc = HookCtx.make(-1, source, source_effect).replace(holder=10)
-    hc, st, rng = CO.single_event(ids.HOOK_START, e, st, dex, rng, hc, go, prefix=ids.PFX_FIELD)
+    hc, st, rng = CO.single_event(ids.HOOK_START, e, st, dex, rng, hc, go, prefix=ids.PFX_FIELD, effect_range=CO.TERRAIN_RANGE)
     started = (hc.ret_t == RS.UNDEF) | RS.truthy((hc.ret_t, hc.ret_v))
     f = st.field
     st = st.replace(field=f.replace(terrain=jnp.where(go & ~started, prev_t, f.terrain),

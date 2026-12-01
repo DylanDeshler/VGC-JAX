@@ -7,6 +7,7 @@ fields (abilityState keys shown by the projection) are declared with `fields` an
 """
 from __future__ import annotations
 
+import jax
 import jax.numpy as jnp
 
 from vgcjax.battle import events as EV
@@ -147,11 +148,13 @@ def switch_in_vec(st, dex, rng, u, on, start=False, _traced=False):
     alive = foe_up & (mget(st.mons.hp, frefs) > 0) & intim
     st = _ability_msg(st, jnp.any(alive), u, "intimidate", boost=True)
     d = jnp.zeros(7, I32).at[0].set(-1)
-    for j in range(2):
+    def intim_body(j, st):                     # per adjacent foe in slot order (one traced boost)
         # target.volatiles['substitute'] -> '-immune' target, else boost({atk: -1}, target, pokemon, null, true)
         subd = CO.has_volatile(st, frefs[j], CO.cid("substitute")) if "substitute" in ids.CONDITIONS else False
         st = EV.emit(st, alive[j] & subd, EV.EV_IMMUNE, actor=frefs[j])
         st, _ = MP.boost(st, frefs[j], d, alive[j] & ~subd, primary=True, source=u, effect=aeff("intimidate"))
+        return st
+    st = jax.lax.fori_loop(0, 2, intim_body, st)
     frisk = is_("frisk")
     for j in range(2):
         it = mget(st.mons.item, frefs[j]).astype(I32)

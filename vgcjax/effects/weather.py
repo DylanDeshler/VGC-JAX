@@ -122,14 +122,14 @@ def set_weather(st, dex, rng, c, on, source=-1, source_effect=-1):
     prev_w, prev_s = f.weather, f.weather_state
     dur = dex.cond_duration[c].astype(I32)
     hc = HookCtx.make(-1, source, source_effect).replace(holder=10)
-    hc, st, rng = CO.single_event(CO.DURATION_CALLBACK, e, st, dex, rng, hc, go)
+    hc, st, rng = CO.single_event(CO.DURATION_CALLBACK, e, st, dex, rng, hc, go, effect_range=CO.WEATHER_RANGE)
     dur = jnp.where(hc.ret_t == RS.NUM, hc.ret_v, dur)
     f = st.field
     st = st.replace(field=f.replace(weather=jnp.where(go, c, f.weather).astype(f.weather.dtype),
                                     weather_state=jnp.where(go, jnp.zeros(3, I16).at[0].set(dur.astype(I16)),
                                                             f.weather_state)))
     hc = HookCtx.make(-1, source, source_effect).replace(holder=10)
-    hc, st, rng = CO.single_event(ids.HOOK_START, e, st, dex, rng, hc, go, prefix=ids.PFX_FIELD)
+    hc, st, rng = CO.single_event(ids.HOOK_START, e, st, dex, rng, hc, go, prefix=ids.PFX_FIELD, effect_range=CO.WEATHER_RANGE)
     started = (hc.ret_t == RS.UNDEF) | RS.truthy((hc.ret_t, hc.ret_v))
     f = st.field
     st = st.replace(field=f.replace(weather=jnp.where(go & ~started, prev_w, f.weather),

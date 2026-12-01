@@ -266,6 +266,27 @@ def event_result(hc):
 MOVE_RANGE = (ids.MOVE_BASE, ids.MOVE_BASE + len(ids.MOVES) - 1)
 
 
+def cond_range(lo, hi):
+    """Effect-id range of the conditions lo <= c < hi (the hook registry's condition keys)."""
+    return (ids.COND_BASE + lo - 1, ids.COND_BASE + hi - 1)
+
+
+# category ranges: a call site whose effect is always of one category only traces that category's handlers
+STATUS_RANGE = cond_range(ids.STATUS_BASE, ids.VOL_BASE)
+SIDE_RANGE = cond_range(ids.SIDE_BASE, ids.SLOT_BASE)
+SLOT_RANGE = cond_range(ids.SLOT_BASE, ids.PW_BASE)
+PW_RANGE = cond_range(ids.PW_BASE, ids.WEATHER_BASE)
+WEATHER_RANGE = cond_range(ids.WEATHER_BASE, ids.TERRAIN_BASE)
+TERRAIN_RANGE = cond_range(ids.TERRAIN_BASE, len(ids.CONDITIONS))
+
+
+def narrow(rng_, c):
+    """rng_ narrowed to the one condition c when c is a constant."""
+    if isinstance(c, (int, np.integer)):
+        return cond_range(int(c), int(c) + 1)
+    return rng_
+
+
 def handler_present(dex, effect, hook: int, prefix: int = ids.PFX_ON):
     """Does `effect` define the callback (PS getCallback !== undefined)? From the generated handler mask."""
     return ((dex.handler_mask[jnp.maximum(jnp.asarray(effect, I32), 0), hook].astype(I32) >> prefix) & 1) == 1

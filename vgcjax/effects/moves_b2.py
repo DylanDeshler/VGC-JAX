@@ -2,6 +2,7 @@
 """
 from __future__ import annotations
 
+import jax
 import jax.numpy as jnp
 
 from vgcjax.battle import common as C
@@ -38,8 +39,8 @@ if mid("perishsong") > 0 and has("perishsong"):
         u = hc.source
         move = jnp.int32(mid("perishsong"))
         c = CO.cid("perishsong")
-        result = message = jnp.zeros((), bool)
-        for k in range(4):
+        def body(k, carry):                         # each active in getAllActive order (one traced copy)
+            st, rng, result, message = carry
             b = st.sides.active[k // 2, k % 2].astype(I32)
             r = (k // 2) * 4 + jnp.maximum(b, 0)
             live = (b >= 0) & ~mget(st.mons.fainted, r)
@@ -52,8 +53,9 @@ if mid("perishsong") > 0 and has("perishsong"):
             add = live & ~blocked & ~CO.has_volatile(st, r, c)
             st, rng, _ = CO.add_volatile(st, dex, rng, r, c, add, source=u, source_effect=C.eff_move(move))
             st = EV.emit(st, add, EV.EV_START, actor=r, move=CO.eff("perishsong"), v1=-1, v2=3)
-            result = result | inv | blocked | add
-            message = message | add
+            return st, rng, result | inv | blocked | add, message | add
+        z = jnp.zeros((), bool)
+        st, rng, result, message = jax.lax.fori_loop(0, 4, body, (st, rng, z, z))
         st = EV.emit(st, message, EV.EV_FIELDACTIVATE, move=C.eff_move(move))
         return hc.ret(RS.R(RS.BOOL, 0), ~result), st, rng
 

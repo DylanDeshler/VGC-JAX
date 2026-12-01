@@ -105,7 +105,7 @@ def set_status(st, dex, rng, ref, status, on, source=-1, source_effect=-1, move_
                                        (status << 8).astype(I16)), go)))
     st = CO.next_effect_order(st, go & (status > 0))           # initEffectState (target is active here)
     hc = HookCtx.make(ref, src, source_effect)
-    hc, st, rng = CO.single_event(ids.HOOK_START, C.eff_cond(status), st, dex, rng, hc, go & (status > 0))
+    hc, st, rng = CO.single_event(ids.HOOK_START, C.eff_cond(status), st, dex, rng, hc, go & (status > 0), effect_range=CO.STATUS_RANGE)
     started = (hc.ret_t == RS.UNDEF) | RS.truthy((hc.ret_t, hc.ret_v))
     cancel = go & (status > 0) & ~started
     m = st.mons
