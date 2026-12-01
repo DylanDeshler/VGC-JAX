@@ -15,7 +15,7 @@ from vgcjax.data import ids
 I8, I16, I32, U32 = jnp.int8, jnp.int16, jnp.int32, jnp.uint32
 QMAX = 14            # 04 §12
 FAINTQ = 8
-NE = 32              # PublicEvents ring (03 §4.7)
+NE = 64              # PublicEvents ring (03 §4.7; 64: a long turn's records fit, so Bo1 belief updates see them)
 RS_K = 16            # stored residual-walk rows (effects/fieldevent.py K_RES; Future Sight suspension)
 K_ATT = 8
 NV = ids.VOL_END - ids.VOL_BASE

@@ -29,7 +29,7 @@ class BeliefObs:
     moves: jax.Array     # i16[6, K, 4]
     sp_mean: jax.Array   # f32[6, 6] posterior mean SP per stat / 32
     sp_std: jax.Array    # f32[6, 6] posterior std / 16
-    flags: jax.Array     # f32[6, 2] off_prior, overflow
+    flags: jax.Array     # f32[6, 3] off_prior, overflow, non-finite belief state (sanitised to 0)
 
 
 def belief_obs(b: BL.Belief, pri: BL.Priors) -> BeliefObs:
@@ -38,10 +38,13 @@ def belief_obs(b: BL.Belief, pri: BL.Priors) -> BeliefObs:
     v = jnp.arange(b.sp.shape[-1], dtype=F32)
     mean = jnp.sum(b.sp * v, axis=-1)
     std = jnp.sqrt(jnp.maximum(jnp.sum(b.sp * v ** 2, axis=-1) - mean ** 2, 0.0))
-    flags = jnp.stack([b.off_prior.astype(F32), jnp.broadcast_to(b.overflow.astype(F32), (6,))], -1)
-    return BeliefObs(p=jnp.where(jnp.isfinite(p), p, 0.0).astype(F32), item=pri.skel_item[sp].astype(I16),
+    bad = jnp.any(~jnp.isfinite(b.sp), axis=(1, 2)) | jnp.any(jnp.isnan(b.logw), axis=1)
+    flags = jnp.stack([b.off_prior.astype(F32), jnp.broadcast_to(b.overflow.astype(F32), (6,)), bad.astype(F32)], -1)
+    clean = lambda x: jnp.nan_to_num(x, nan=0.0, posinf=0.0, neginf=0.0).astype(F32)  # noqa: E731
+    return BeliefObs(p=clean(jnp.where(jnp.isfinite(p), p, 0.0)), item=pri.skel_item[sp].astype(I16),
                      ability=pri.skel_ability[sp].astype(I16), nature=pri.skel_nature[sp].astype(I16),
-                     moves=pri.skel_moves[sp].astype(I16), sp_mean=mean / 32.0, sp_std=std / 16.0, flags=flags)
+                     moves=pri.skel_moves[sp].astype(I16), sp_mean=clean(mean / 32.0), sp_std=clean(std / 16.0),
+                     flags=flags)
 
 
 def prior_obs(pri: BL.Priors, species) -> BeliefObs:

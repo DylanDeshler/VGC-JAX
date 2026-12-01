@@ -301,11 +301,15 @@ class Trainer:
                 p, o, stop, n_used = c2
                 mb = tmap(lambda x: x[idx], data)
                 (_, aux), g = jax.value_and_grad(self._loss, has_aux=True)(p, mb, adv_mean, adv_std, hp)
+                gn = optax.global_norm(g)
+                gfin = jnp.isfinite(gn)                            # a non-finite gradient: skip, don't apply
                 upd, o2 = self.opt.update(g, o, p)
                 p2 = optax.apply_updates(p, self.apply_lr(upd, lr, hp["aux_lr_mult"]))
-                p = tmap(lambda a, b: jnp.where(stop, a, b), p, p2)
-                o = tmap(lambda a, b: jnp.where(stop, a, b), o, o2)
-                aux["grad_norm"] = optax.global_norm(g)
+                keep = stop | ~gfin
+                p = tmap(lambda a, b: jnp.where(keep, a, b), p, p2)
+                o = tmap(lambda a, b: jnp.where(keep, a, b), o, o2)
+                aux["grad_norm"] = jnp.where(gfin, gn, 0.0)
+                aux["skipped_nonfinite_grad"] = (~stop & ~gfin).astype(F32)
                 n_used = n_used + (~stop).astype(F32)
                 stop = stop | ((hp["target_kl"] > 0) & (aux["approx_kl"] > hp["target_kl"]))
                 return (p, o, stop, n_used), aux
@@ -315,6 +319,15 @@ class Trainer:
         (params, opt_state, _, n_used), aux = jax.lax.scan(epoch, init, jax.random.split(k_perm, c.max_epochs))
         metrics = tmap(jnp.mean, aux)
         metrics["epochs_used"] = n_used / nmb
+        # non-finite diagnostics (where a NaN enters: env / belief features, rollout values, rewards, params)
+        nf = lambda x: jnp.sum(~jnp.isfinite(x)).astype(F32)  # noqa: E731
+        metrics["nonfinite/value"] = nf(traj["value"])
+        metrics["nonfinite/logp"] = nf(traj["logp"])
+        metrics["nonfinite/reward"] = nf(traj["reward"])
+        metrics["nonfinite/v_final"] = nf(traj["v_final"])
+        metrics["nonfinite/adv"] = nf(jnp.where(traj["mask"], adv, 0.0))
+        metrics["nonfinite/params"] = sum(nf(x) for x in jax.tree_util.tree_leaves(params))
+        metrics["skipped_nonfinite_grad"] = jnp.sum(aux["skipped_nonfinite_grad"])
         metrics["lr"] = lr
         # value diagnostics on the trainable samples
         v, rt = data["value"], data["ret"]
@@ -369,6 +382,7 @@ class Trainer:
             metrics["belief/maxp"] = jnp.mean(jnp.max(bel.p, axis=-1))
             metrics["belief/off_prior"] = jnp.mean(bel.flags[..., 0])
             metrics["belief/overflow"] = jnp.mean(bel.flags[..., 1])
+            metrics["belief/nonfinite"] = jnp.mean(bel.flags[..., 2])
         # action statistics (all decisions of the trainable seats)
         act = traj["action"]
         prev = traj["obs"].meta[..., 0] == 0
