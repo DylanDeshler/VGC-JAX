@@ -21,8 +21,9 @@ Reward: StepOut.reward (zero-sum terminal), plus optional potential-based shapin
 Phi = shaping_coef * (own HP-fraction sum - opponent's) / 4 and Phi(terminal) = 0 (off by default).
 Loss: clipped surrogate + vf_coef * (optionally clipped) value MSE - ent_coef * entropy + klu_coef * KL(U || pi)
 (Jaxcalibur's zero-avoiding regulariser), advantages normalised over the trainable samples of the whole batch.
-Epochs: up to max_epochs passes of minibatch_size-sample minibatches; once a minibatch's approx KL exceeds target_kl
-(> 0) the remaining minibatches of the update are skipped (the update's epochs adapt to how far the policy moved).
+Epochs: max_epochs passes of minibatch_size-sample minibatches over the rollout batch. Optional target-KL early
+stopping (target_kl > 0; Spinning Up's PPO, Stable-Baselines3 / CleanRL `target_kl`): once a minibatch's approx KL
+exceeds it, the update's remaining minibatches are skipped. On by default (0.02).
 Optimizer: train/muon.py (Muon on the transformer blocks' matrices, AdamW elsewhere; or AdamW everywhere), applied
 with a traced learning rate: warm-up for warmup_updates, then constant, or cosine to lr_min_frac over
 lr_decay_updates when > 0 (training is open-ended: no fixed horizon). All loss / schedule coefficients live in

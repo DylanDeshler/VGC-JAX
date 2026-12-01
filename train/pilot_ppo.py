@@ -19,8 +19,9 @@ moves (same tables as revealed ids) and the SP posterior mean / std to the oppon
 open team sheets, no belief.
 Algorithm (train/ppo.py): PPO with GAE over each player's own decisions (has_decision masks; non-decision steps
 carry the recursion), clipped surrogate, value MSE (optional clipping), entropy bonus, optional forward KL to
-uniform over legal actions (Jaxcalibur's zero-avoiding regulariser). Each update makes up to --max_epochs passes of
---minibatch_size-sample minibatches and stops early once a minibatch's approx KL exceeds --target_kl. Battles span
+uniform over legal actions (Jaxcalibur's zero-avoiding regulariser). Each update makes --max_epochs passes of
+--minibatch_size-sample minibatches over the rollout batch, with target-KL early stopping (as in Spinning Up /
+Stable-Baselines3 / CleanRL): the remaining minibatches are skipped once approx KL exceeds --target_kl. Battles span
 rollouts (env state carried across updates; the rollout end bootstraps from V). The turn cap (--max_turns) is a time
 limit, not part of the game: --turn_cap_outcome=truncate with --bootstrap_truncation bootstraps V(final_obs).
 Optimizer (train/muon.py): Muon on the transformer blocks' matrices (Moonshot RMS matching, fused qkv / SwiGLU
@@ -98,9 +99,9 @@ max_meta_teams = 0 # 0 = all
 # rollout / PPO (-1 = recipe)
 num_envs = -1
 num_steps = -1 # env steps per env per update
-max_epochs = -1 # passes over the batch per update (upper bound: target_kl stops earlier)
+max_epochs = -1 # passes (epochs) over each rollout batch per update (upper bound: target_kl stops earlier)
 minibatch_size = -1 # player-steps per minibatch
-target_kl = 0.02 # stop the update's remaining minibatches once approx KL exceeds this (0 = off)
+target_kl = 0.02 # target-KL early stopping: skip the update's remaining minibatches once approx KL exceeds it (0 = off)
 lr = -1.0
 optimizer = 'muon' # 'muon' (block matrices; AdamW elsewhere) / 'adamw'
 aux_lr_mult = 1.0 # lr multiplier of the AdamW group under Muon
