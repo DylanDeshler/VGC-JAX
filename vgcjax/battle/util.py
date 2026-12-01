@@ -6,6 +6,8 @@ from __future__ import annotations
 
 import jax
 import jax.numpy as jnp
+import numpy as np
+from jax import lax
 
 I32 = jnp.int32
 
@@ -32,31 +34,57 @@ def _use_select():
     return _ACCESS == "select" or (_ACCESS != "gather" and jax.default_backend() == "gpu")
 
 
+_IOTA8 = np.arange(8, dtype=np.int32)
+
+
+def _ref(ref):
+    """int32 ref clamped to 0..7 (one clamp; Python ints stay constants)."""
+    r = ref if (isinstance(ref, jax.Array) and ref.dtype == I32) else jnp.asarray(ref, I32)
+    return lax.clamp(np.int32(0), r, np.int32(7))
+
+
+def _flat(arr):
+    return arr.reshape((8,) + arr.shape[2:])
+
+
+def _onehot(r, tail):
+    """bool [..., 8, 1*tail]: row i selected where r == i."""
+    h = lax.eq(lax.broadcast_in_dim(r, r.shape + (8,), tuple(range(r.ndim))), lax.broadcast(_IOTA8, r.shape)
+               if r.ndim else jnp.asarray(_IOTA8))
+    return h.reshape(h.shape + (1,) * tail)
+
+
 def mget(arr, ref):
-    """arr[side, b, ...] for ref = side*4 + b (ref < 0 reads ref 0; callers mask)."""
-    flat = arr.reshape((8,) + arr.shape[2:])
-    r = jnp.clip(jnp.asarray(ref, I32), 0, 7)
+    """arr[side, b, ...] for ref = side*4 + b (ref < 0 reads ref 0; callers mask). Lean lax forms (ADR-107 backends):
+    GPU (select): one-hot select + 8-row reduction; elsewhere: one dynamic slice (gather for vector refs)."""
+    flat = _flat(arr)
+    r = _ref(ref)
     if not _use_select():
+        if r.ndim == 0:
+            return lax.dynamic_index_in_dim(flat, r, 0, keepdims=False)
         return flat[r]
-    rr = r.reshape(r.shape + (1,) * (flat.ndim - 1))
-    out = jnp.broadcast_to(flat[0], r.shape + flat.shape[1:])
-    for i in range(1, 8):
-        out = jnp.where(rr == i, flat[i], out)
-    return out
+    tail = flat.ndim - 1
+    h = _onehot(r, tail)                                                    # [..., 8, 1...]
+    src = flat if r.ndim == 0 else lax.broadcast(flat, r.shape)
+    if arr.dtype == jnp.bool_:
+        return jnp.any(h & src, axis=r.ndim)
+    return jnp.sum(jnp.where(h, src, jnp.zeros((), arr.dtype)), axis=r.ndim, dtype=arr.dtype)
 
 
 def mset(arr, ref, val, mask=True):
-    """Masked write arr[ref] = val (no-op when mask is False or ref < 0)."""
-    ref = jnp.asarray(ref, I32)
-    ok = jnp.asarray(mask) & (ref >= 0)
-    flat = arr.reshape((8,) + arr.shape[2:])
-    r = jnp.clip(ref, 0, 7)
-    if _use_select() and ref.ndim == 0 and ok.ndim == 0:
-        h = ((jnp.arange(8) == r) & ok).reshape((8,) + (1,) * (flat.ndim - 1))
-        v = jnp.broadcast_to(jnp.asarray(val, arr.dtype), flat.shape[1:])
-        return jnp.where(h, v[None], flat).reshape(arr.shape)
-    new = jnp.where(ok, jnp.asarray(val, arr.dtype), flat[r])
-    return flat.at[r].set(new).reshape(arr.shape)
+    """Masked write arr[ref] = val (no-op when mask is False or ref < 0): one masked select over the 8 rows."""
+    ref = ref if (isinstance(ref, jax.Array) and ref.dtype == I32) else jnp.asarray(ref, I32)
+    flat = _flat(arr)
+    if ref.ndim != 0 or jnp.ndim(mask) != 0:                    # vector refs / masks: the general scatter form
+        ok = jnp.asarray(mask) & (ref >= 0)
+        r = jnp.clip(ref, 0, 7)
+        new = jnp.where(ok, jnp.asarray(val, arr.dtype), flat[r])
+        return flat.at[r].set(new).reshape(arr.shape)
+    tail = flat.ndim - 1
+    ok = (ref >= 0) if mask is True else (jnp.asarray(mask) & (ref >= 0))
+    h = (jnp.asarray(_IOTA8) == lax.clamp(np.int32(0), ref, np.int32(7))) & ok
+    v = jnp.asarray(val, arr.dtype)
+    return jnp.where(h.reshape((8,) + (1,) * tail), v, flat).reshape(arr.shape)
 
 
 def madd(arr, ref, delta, mask=True):

@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import jax
 import jax.numpy as jnp
+import numpy as np
 
 from vgcjax.battle import results as RS
 from vgcjax.battle import state as S
@@ -93,8 +94,16 @@ def next_effect_order(st, on):
 
 
 # ------------------------------------------------------------------ volatile storage
+def _static(c):
+    return isinstance(c, (int, np.integer))
+
+
 def has_volatile(st, ref, c):
-    """Volatile c on ref (scalar or vector refs; c broadcasts)."""
+    """Volatile c on ref (scalar or vector refs; c broadcasts). A constant c (the usual case) is a static word / bit."""
+    if _static(c):
+        k = int(c) - ids.VOL_BASE
+        word = mget(st.mons.vol_bits, ref)[..., min(max(k // 32, 0), S.WV - 1)]
+        return (word & np.uint32(1 << (k % 32))) != 0
     k = jnp.asarray(c, I32) - ids.VOL_BASE
     words = mget(st.mons.vol_bits, ref)                                 # [..., WV]
     w = jnp.broadcast_to(jnp.clip(k // 32, 0, S.WV - 1), words.shape[:-1])
@@ -105,6 +114,15 @@ def has_volatile(st, ref, c):
 def vol_state(st, ref, c):
     """The volatile's 6-vector state [duration, f1, f2, f3, 0, presence] (compact storage: vol_dur + vol_fx)."""
     m = st.mons
+    if _static(c):
+        k = int(c) - ids.VOL_BASE
+        dur = mget(m.vol_dur, ref)[k]
+        fi = int(S.VOL_FIDX[min(max(k, 0), S.NV - 1)])
+        z = jnp.zeros((), I16)
+        if fi < 0:
+            return jnp.stack([dur.astype(I16), z, z, z, z, z])
+        fx = mget(m.vol_fx, ref)[fi]
+        return jnp.stack([dur, fx[0], fx[1], fx[2], z, fx[3]]).astype(I16)
     k = jnp.asarray(c, I32) - ids.VOL_BASE
     dur = mget(m.vol_dur, ref)[k]
     fi = jnp.asarray(S.VOL_FIDX)[jnp.clip(k, 0, S.NV - 1)]
@@ -115,6 +133,13 @@ def vol_state(st, ref, c):
 
 def _set_vol_bit(st, ref, c, val, on):
     m = st.mons
+    if _static(c):
+        k = int(c) - ids.VOL_BASE
+        w, bit = min(max(k // 32, 0), S.WV - 1), np.uint32(1 << (k % 32))
+        words = mget(m.vol_bits, ref)
+        nw = jnp.where(val, words[w] | bit, words[w] & ~bit) if not isinstance(val, bool) else \
+            (words[w] | bit if val else words[w] & ~bit)
+        return st.replace(mons=m.replace(vol_bits=mset(m.vol_bits, ref, words.at[w].set(nw), on)))
     k = jnp.asarray(c, I32) - ids.VOL_BASE
     words = mget(m.vol_bits, ref)
     w = jnp.clip(k // 32, 0, S.WV - 1)
@@ -126,8 +151,17 @@ def _set_vol_bit(st, ref, c, val, on):
 def set_vol_state(st, ref, c, state6, on):
     """Write a volatile's 6-vector state (slot 4 is never used: at most 3 fields)."""
     m = st.mons
-    k = jnp.asarray(c, I32) - ids.VOL_BASE
     s = jnp.asarray(state6, I16)
+    if _static(c):
+        k = int(c) - ids.VOL_BASE
+        d = mget(m.vol_dur, ref).at[k].set(s[0])
+        fi = int(S.VOL_FIDX[min(max(k, 0), S.NV - 1)])
+        m = m.replace(vol_dur=mset(m.vol_dur, ref, d, on))
+        if fi >= 0:
+            fx = mget(m.vol_fx, ref).at[fi].set(jnp.stack([s[1], s[2], s[3], s[5]]))
+            m = m.replace(vol_fx=mset(m.vol_fx, ref, fx, on))
+        return st.replace(mons=m)
+    k = jnp.asarray(c, I32) - ids.VOL_BASE
     d = mget(m.vol_dur, ref).at[k].set(s[0])
     fi = jnp.asarray(S.VOL_FIDX)[jnp.clip(k, 0, S.NV - 1)]
     fx = mget(m.vol_fx, ref).at[jnp.clip(fi, 0, S.NVF - 1)].set(jnp.stack([s[1], s[2], s[3], s[5]]))

@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import jax
 import jax.numpy as jnp
+import numpy as np
 
 from vgcjax.battle import common as C
 from vgcjax.battle import damage as D
@@ -262,62 +263,93 @@ def boost_math(cur, d, go, order=None, primary=False):
     return cur + capped, capped, (on, jnp.broadcast_to(order, on.shape), jnp.abs(c_o), flags)
 
 
+class _Recs:
+    """Ordered record pieces for one EV.emit_many call: each add() is a block of m records (fields scalar or [m])."""
+
+    def __init__(self):
+        self.parts = []
+
+    def add(self, on, kind, actor=-1, target=-1, move=0, v1=0, v2=0, flags=0):
+        self.parts.append((on, kind, actor, target, move, v1, v2, flags))
+
+    def add_grid(self, cols):
+        """cols: list of field tuples, each field scalar or [7]; records interleaved per stat k (k-major)."""
+        self.parts.append(("grid", cols))
+
+    def emit(self, st, mask):
+        fields = [[] for _ in range(8)]
+        for part in self.parts:
+            if part[0] == "grid":
+                cols = part[1]
+                for f in range(8):
+                    vs = [jnp.broadcast_to(jnp.asarray(c[f]), (7,)) for c in cols]
+                    fields[f].append(jnp.stack(vs, axis=1).reshape(-1))            # [7 * len(cols)], k-major
+            else:
+                m = max(int(np.shape(x)[0]) if np.ndim(x) else 1 for x in part)
+                for f in range(8):
+                    fields[f].append(jnp.broadcast_to(jnp.asarray(part[f]), (m,)))
+        cat = [jnp.concatenate([jnp.asarray(x).astype(jnp.int32) if f > 0 else jnp.asarray(x) for x in fields[f]])
+               for f in range(8)]
+        return EV.emit_many(st, cat[0] & mask, *cat[1:])
+
+
 def emit_boost(st, msgs, actor, idx=(), mask=True):
     """Emit the -boost/-unboost records of one boost application (msgs from boost_math / boost_v, indexed by `idx`);
     boost_v's TryBoost messages and Guard Dog's nested boost come first. `mask` gates every record (a caller emitting
-    one shared boost's messages in several places)."""
+    one shared boost's messages in several places). All records go out in one EV.emit_many call, in exactly the
+    order of the sequential emits they replace."""
     mask = jnp.asarray(mask)
-    st0 = st
+    R = _Recs()
+    on, stat, amt, flags = (x[idx] for x in msgs[:4])
     if len(msgs) == 5:
-        from vgcjax.effects import ability_blocks as AXB
+        from vgcjax.effects.abilities import aeff
         pre = msgs[4]
         if "mir" in pre:                 # Mirror Armor: per bounced stat, '-ability' then the source's nested boost
-            from vgcjax.effects.abilities import aeff as _aeff
             mm, live = pre["mir"][idx], pre["mir_live"][idx]
             nm = pre["mir_msgs"]
             npre, s_ref = nm[4], pre["mir_src"]
             n_on, n_stat, n_amt, n_fl = (x[0] for x in nm[:4])
             nr_on, nr_amt, nr_stat, nr_eff = (npre["react_on"][0], npre["react_amt"][0], npre["react_stat"][0],
                                               npre["react_eff"][0])
-            first = jnp.ones((), bool)
-            for kk in range(7):
-                hit = live & mm[jnp.clip(n_stat[kk], 0, 6)]
-                st = EV.emit(st, hit, EV.EV_ABILITY, actor=actor, move=_aeff("mirrorarmor"))
-                st = jax.tree_util.tree_map(lambda a, b: jnp.where(hit & first, a, b),
-                                            AXB.emit_try_boost(st, npre, s_ref, 0), st)
-                first = first & ~hit
-                st = EV.emit(st, hit & n_on[kk], EV.EV_BOOST, actor=s_ref, v1=n_stat[kk], v2=n_amt[kk], flags=n_fl[kk])
-                st = EV.emit(st, hit & nr_on[kk] & (nr_amt[kk] > 0), EV.EV_ABILITY, actor=s_ref, move=nr_eff,
-                             flags=EV.F_BOOST)
-                st = EV.emit(st, hit & nr_on[kk], EV.EV_BOOST, actor=s_ref, v1=nr_stat, v2=nr_amt[kk])
-        st = AXB.emit_try_boost(st, pre, actor, idx)
-        from vgcjax.effects.abilities import aeff
+            hit = live & mm[jnp.clip(n_stat, 0, 6)]                                            # [7]
+            hi = hit.astype(I32)
+            first = hit & ((jnp.cumsum(hi) - hi) == 0)                                         # the first hit
+            R.add_grid([(hit, EV.EV_ABILITY, actor, -1, aeff("mirrorarmor"), 0, 0, 0),
+                        (first & npre["fail"][0], EV.EV_FAIL, s_ref, -1, 0, npre["fail_ab"][0], npre["fail_stat"][0],
+                         EV.F_FAIL_UNBOOST),
+                        (first & npre["block"][0], EV.EV_BLOCK, s_ref, npre["block_of"][0], aeff("flowerveil"), 0, 0,
+                         0),
+                        (hit & n_on, EV.EV_BOOST, s_ref, -1, 0, n_stat, n_amt, n_fl),
+                        (hit & nr_on & (nr_amt > 0), EV.EV_ABILITY, s_ref, -1, nr_eff, 0, 0, EV.F_BOOST),
+                        (hit & nr_on, EV.EV_BOOST, s_ref, -1, 0, nr_stat, nr_amt, 0)])
+        # boost_v's TryBoost messages (ability_blocks.emit_try_boost)
+        R.add(pre["fail"][idx], EV.EV_FAIL, actor, -1, 0, pre["fail_ab"][idx], pre["fail_stat"][idx],
+              EV.F_FAIL_UNBOOST)
+        R.add(pre["block"][idx], EV.EV_BLOCK, actor, pre["block_of"][idx], aeff("flowerveil"))
         # an ability's nested isSelf boost: '-ability' only with a change, the '-boost' line even at +6 (PS :2070-2093)
         g, ga = pre["guard"][idx], pre["guard_amt"][idx]
-        st = EV.emit(st, g & (ga > 0), EV.EV_ABILITY, actor=actor, move=aeff("guarddog"), flags=EV.F_BOOST)
-        st = EV.emit(st, g, EV.EV_BOOST, actor=actor, v1=0, v2=ga)
-    on, stat, amt, flags = (x[idx] for x in msgs[:4])
-    if len(msgs) < 5:
-        for k in range(7):
-            st = EV.emit(st, on[k], EV.EV_BOOST, actor=actor, v1=stat[k], v2=amt[k], flags=flags[k])
-        return st
-    shown = jnp.zeros((), bool)
-    ab_on, ab_eff = pre["ab_on"][idx], pre["ab_eff"][idx]
-    r_on, r_amt, r_stat, r_eff = pre["react_on"][idx], pre["react_amt"][idx], pre["react_stat"][idx], pre["react_eff"][idx]
-    for k in range(7):
+        R.add(g & (ga > 0), EV.EV_ABILITY, actor, -1, aeff("guarddog"), 0, 0, EV.F_BOOST)
+        R.add(g, EV.EV_BOOST, actor, -1, 0, 0, ga)
+        ab_on, ab_eff = pre["ab_on"][idx], pre["ab_eff"][idx]
+        r_on, r_amt, r_stat, r_eff = (pre["react_on"][idx], pre["react_amt"][idx], pre["react_stat"][idx],
+                                      pre["react_eff"][idx])
         # an ability effect (not isSecondary): '-ability' X Name 'boost' before its first actual change (PS :2085)
-        line = ab_on & on[k] & (amt[k] > 0) & ~shown
-        st = EV.emit(st, line, EV.EV_ABILITY, actor=actor, move=ab_eff, flags=EV.F_BOOST)
-        shown = shown | line
-        st = EV.emit(st, on[k], EV.EV_BOOST, actor=actor, v1=stat[k], v2=amt[k], flags=flags[k])
-        # AfterEachBoost: Defiant / Competitive's nested isSelf boost
-        st = EV.emit(st, r_on[k] & (r_amt[k] > 0), EV.EV_ABILITY, actor=actor, move=r_eff, flags=EV.F_BOOST)
-        st = EV.emit(st, r_on[k], EV.EV_BOOST, actor=actor, v1=r_stat, v2=r_amt[k])
-    # AfterBoost: Rattled after Intimidate
-    ra, rn = pre["rattle_amt"][idx], pre["rattle_on"][idx]
-    st = EV.emit(st, rn & (ra > 0), EV.EV_ABILITY, actor=actor, move=pre["rattle_eff"], flags=EV.F_BOOST)
-    st = EV.emit(st, rn & (ra > 0), EV.EV_BOOST, actor=actor, v1=4, v2=ra)
-    return st.replace(events=jax.tree_util.tree_map(lambda a, b: jnp.where(mask, a, b), st.events, st0.events))
+        cand = ab_on & on & (amt > 0)
+        ci = cand.astype(I32)
+        line = cand & ((jnp.cumsum(ci) - ci) == 0)
+        R.add_grid([(line, EV.EV_ABILITY, actor, -1, ab_eff, 0, 0, EV.F_BOOST),
+                    (on, EV.EV_BOOST, actor, -1, 0, stat, amt, flags),
+                    # AfterEachBoost: Defiant / Competitive's nested isSelf boost
+                    (r_on & (r_amt > 0), EV.EV_ABILITY, actor, -1, r_eff, 0, 0, EV.F_BOOST),
+                    (r_on, EV.EV_BOOST, actor, -1, 0, r_stat, r_amt, 0)])
+        # AfterBoost: Rattled after Intimidate
+        ra, rn = pre["rattle_amt"][idx], pre["rattle_on"][idx]
+        R.add(rn & (ra > 0), EV.EV_ABILITY, actor, -1, pre["rattle_eff"], 0, 0, EV.F_BOOST)
+        R.add(rn & (ra > 0), EV.EV_BOOST, actor, -1, 0, 4, ra)
+    else:
+        R.add(on, EV.EV_BOOST, actor, -1, 0, stat, amt, flags)
+        return R.emit(st, True)        # as before: the plain (boost_math) messages ignore `mask`
+    return R.emit(st, mask)
 
 
 def boost_v(st, targets, deltas7, on, order=None, primary=False, source=-1, effect=-1, has_secondaries=False,

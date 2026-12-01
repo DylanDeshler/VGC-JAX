@@ -45,7 +45,10 @@ from __future__ import annotations
 
 import contextlib
 
+import jax
 import jax.numpy as jnp
+import numpy as np
+from jax import lax
 
 from vgcjax.battle import state as S
 from vgcjax.battle.util import mget
@@ -140,11 +143,67 @@ def emit(st: S.State, on, kind, actor=-1, target=-1, move=0, v1=0, v2=0, flags=0
     if not _ENABLED[0]:
         return st
     ev = st.events
-    on = jnp.asarray(on)
-    rec = jnp.stack([jnp.asarray(x, I32) for x in (st.meta.turn, kind, actor, target, move, v1, v2, flags)]).astype(I16)
+    rec = _pack(st.meta.turn, kind, actor, target, move, v1, v2, flags)
     # one-hot select instead of a dynamic-index scatter: elementwise, so it vectorises under vmap (CPU scatter is serial)
-    hot = (jnp.arange(S.NE) == ev.count % S.NE) & on
-    return st.replace(events=ev.replace(buf=jnp.where(hot[:, None], rec[None, :], ev.buf), count=ev.count + on.astype(I32)))
+    hot = lax.eq(_IOTA_NE, lax.broadcast(lax.bitwise_and(ev.count, np.int32(S.NE - 1)), (S.NE,)))
+    if on is not True:
+        on = jnp.asarray(on)
+        hot = lax.bitwise_and(hot, lax.broadcast(on, (S.NE,)))
+    buf = lax.select(lax.broadcast_in_dim(hot, (S.NE, 8), (0,)), lax.broadcast(rec, (S.NE,)), ev.buf)
+    inc = np.int32(1) if on is True else lax.convert_element_type(on, I32)
+    return st.replace(events=ev.replace(buf=buf, count=ev.count + inc))
+
+
+def emit_many(st: S.State, on, kind, actor=-1, target=-1, move=0, v1=0, v2=0, flags=0) -> S.State:
+    """Append up to n records in index order where on[j] (each field a scalar or an [n] vector): exactly the records,
+    order and ring contents of n sequential emit() calls, written with one vectorised select. Records a sequential
+    run would overwrite within the call (more than NE of them) are dropped first, so ring slots never collide."""
+    if not _ENABLED[0]:
+        return st
+    fields = (st.meta.turn, kind, actor, target, move, v1, v2, flags)
+    n = max(int(np.shape(x)[0]) if np.ndim(x) else 1 for x in fields + (on,))
+    cols = []
+    for x in fields:
+        if isinstance(x, (int, np.integer, bool)):
+            cols.append(np.full((n,), x, np.int16))
+            continue
+        x = jnp.asarray(x)
+        if x.dtype != I16:
+            x = lax.convert_element_type(x, I16)
+        cols.append(lax.broadcast(x, (n,)) if x.ndim == 0 else x)
+    rec = jnp.stack([jnp.asarray(c) for c in cols], axis=1)                       # [n, 8]
+    ev = st.events
+    on = jnp.broadcast_to(jnp.asarray(on), (n,))
+    oni = on.astype(I32)
+    rank = jnp.cumsum(oni) - oni                                                   # records before j in this call
+    tot = jnp.sum(oni)
+    keep = on & (tot - rank <= S.NE)                                               # the last NE records survive
+    slot = lax.bitwise_and(ev.count + rank, np.int32(S.NE - 1))
+    hot = (slot[:, None] == _IOTA_NE[None, :]) & keep[:, None]                     # [n, NE]
+    new = jnp.sum(jnp.where(hot[:, :, None], rec[:, None, :], jnp.zeros((), I16)), axis=0, dtype=I16)
+    buf = jnp.where(jnp.any(hot, axis=0)[:, None], new, ev.buf)
+    return st.replace(events=ev.replace(buf=buf, count=ev.count + tot))
+
+
+_IOTA_NE = np.arange(S.NE, dtype=np.int32)
+assert S.NE & (S.NE - 1) == 0, "PublicEvents ring size must be a power of two (emit masks the index)"
+
+
+def _pack(*fields):
+    """i16[8] record from scalars: Python ints stay constants; traced values cost one convert + one reshape each."""
+    if all(not isinstance(x, jax.Array) or not isinstance(x, jax.core.Tracer) for x in fields) and \
+            all(isinstance(x, (int, np.integer)) for x in fields):
+        return jnp.asarray(np.asarray(fields, np.int16))
+    parts = []
+    for x in fields:
+        if isinstance(x, (int, np.integer, bool)):
+            parts.append(np.asarray([x], np.int16))
+        else:
+            x = jnp.asarray(x)
+            if x.dtype != I16:
+                x = lax.convert_element_type(x, I16)
+            parts.append(lax.reshape(x, (1,)))
+    return lax.concatenate([jnp.asarray(p) for p in parts], 0)
 
 
 def emit_hp(st: S.State, on, kind, ref, target=-1, move=0, flags=0) -> S.State:
