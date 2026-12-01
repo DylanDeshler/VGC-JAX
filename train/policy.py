@@ -91,6 +91,18 @@ class Block(nn.Module):
         return x
 
 
+class SafeEmbed(nn.Module):
+    """nn.Embed with every id clamped into [0, num_embeddings - 1]: JAX's out-of-bounds gather fills NaN, so an
+    unexpected id (a sentinel, an effect id from another space) would silently poison the forward pass."""
+    num_embeddings: int
+    features: int
+
+    @nn.compact
+    def __call__(self, idx):
+        table = self.param("embedding", nn.initializers.normal(0.02), (self.num_embeddings, self.features))
+        return jnp.take(table, jnp.clip(jnp.asarray(idx, jnp.int32), 0, self.num_embeddings - 1), axis=0)
+
+
 class Policy(nn.Module):
     d_model: int = 256
     depth: int = 6
@@ -104,18 +116,20 @@ class Policy(nn.Module):
         dt = jnp.dtype(self.dtype)
         d = self.d_model
         hr = self.vocab_headroom
-        E = lambda n, name: nn.Embed(vocab(n, hr), d, embedding_init=nn.initializers.normal(0.02), name=name)  # noqa
+        E = lambda n, name: SafeEmbed(vocab(n, hr), d, name=name)  # noqa
         self.e_species = E(len(ids.SPECIES), "e_species")
         self.e_move = E(len(ids.MOVES), "e_move")
         self.e_item = E(len(ids.ITEMS), "e_item")
         self.e_ability = E(len(ids.ABILITIES), "e_ability")
         self.e_cond = E(len(ids.CONDITIONS), "e_cond")          # status / weather / terrain ids
-        self.e_nature = nn.Embed(64, d, embedding_init=nn.initializers.normal(0.02))
-        self.e_small = nn.Embed(64, d, embedding_init=nn.initializers.normal(0.02))  # gender/brought/revealed/phase
-        self.e_ref = nn.Embed(16, d, embedding_init=nn.initializers.normal(0.02))    # sheet slot side*6+i (+1 = none)
-        self.e_tok = nn.Embed(8, d, embedding_init=nn.initializers.normal(0.02))     # token type
-        self.e_evkind = nn.Embed(64, d, embedding_init=nn.initializers.normal(0.02))
-        self.e_fslot = nn.Embed(4, d, embedding_init=nn.initializers.normal(0.02))   # field position -1/0/1
+        self.e_effect = E(ids.NEFFECT, "e_effect")              # PublicEvent effect ids (moves, abilities, items,
+                                                                # conditions: the record's `move` field)
+        self.e_nature = SafeEmbed(64, d)
+        self.e_small = SafeEmbed(64, d)  # gender/brought/revealed/phase
+        self.e_ref = SafeEmbed(16, d)    # sheet slot side*6+i (+1 = none)
+        self.e_tok = SafeEmbed(8, d)     # token type
+        self.e_evkind = SafeEmbed(64, d)
+        self.e_fslot = SafeEmbed(4, d)   # field position -1/0/1
         self.cls = self.param("cls", nn.initializers.normal(0.02), (d,))
         self.l_meta = nn.Dense(d, dtype=dt)
         self.l_field = nn.Dense(d, dtype=dt)
@@ -133,8 +147,8 @@ class Policy(nn.Module):
         self.v2 = nn.Dense(1, kernel_init=nn.initializers.zeros)
         self.q1 = nn.Dense(d, dtype=dt)
         self.q2 = nn.Dense(d, dtype=dt)
-        self.e_slot = nn.Embed(2, d, embedding_init=nn.initializers.normal(0.02))
-        self.e_act = nn.Embed(NA, d, embedding_init=nn.initializers.normal(0.02))
+        self.e_slot = SafeEmbed(2, d)
+        self.e_act = SafeEmbed(NA, d)
         self.mv1 = nn.Dense(d, dtype=dt)
         self.mv2 = nn.Dense(6, kernel_init=nn.initializers.zeros)
         self.sw_q = nn.Dense(d, use_bias=False, dtype=dt)
@@ -180,7 +194,7 @@ class Policy(nn.Module):
         t_mon = t_mon * present[..., None]
         ev = obs.events                                                                             # [16,8]
         age = jnp.where(ev[:, 1] > 0, meta[1].astype(jnp.float32) - ev[:, 0], 0.0)
-        t_ev = (self.e_evkind(jnp.clip(i32(ev[:, 1]), 0, 63)) + self.e_move(jnp.clip(i32(ev[:, 4]), 0, None))
+        t_ev = (self.e_evkind(jnp.clip(i32(ev[:, 1]), 0, 63)) + self.e_effect(i32(ev[:, 4]))
                 + self.e_ref(jnp.clip(i32(ev[:, 2]) + 1, 0, 15)) + 0.5 * self.e_ref(jnp.clip(i32(ev[:, 3]) + 1, 0, 15))
                 + self.l_event(jnp.concatenate([symlog(age)[:, None], symlog(ev[:, 5:8])], -1)))
         toks = jnp.concatenate([self.cls[None], t_meta[None], t_field[None], t_side, t_sheet.reshape(12, d),

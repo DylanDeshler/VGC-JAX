@@ -246,7 +246,7 @@ class Trainer:
                       v_final=vf, mask=cr.out.has_decision & trainable_seat)
             lr_ = seat_take(out.reward, cr.learner_seat)
             info = dict(done=done, trunc=out.truncated, learner_r=lr_, slot=slot, turns=stats.turns.astype(F32),
-                        err=stats.error_flags != 0, has_dec=cr.out.has_decision)
+                        err=stats.error_flags != 0, err_flags=stats.error_flags, has_dec=cr.out.has_decision)
             # a finished battle's replacement plays the group's current opponent
             return cr.replace(env_state=es, out=out, phi=phi_next, uses_prev=cr.uses_prev & ~done), (tr, info)
 
@@ -328,6 +328,14 @@ class Trainer:
         metrics["nonfinite/adv"] = nf(jnp.where(traj["mask"], adv, 0.0))
         metrics["nonfinite/params"] = sum(nf(x) for x in jax.tree_util.tree_leaves(params))
         metrics["skipped_nonfinite_grad"] = jnp.sum(aux["skipped_nonfinite_grad"])
+        from vgcjax.battle import errors as EB                         # engine error bits at episode ends
+        fl = info["err_flags"].astype(jnp.uint32)
+        for name in ("ILLEGAL_ACTION", "UNSUPPORTED_EFFECT", "OVERFLOW_BLOCK_A", "OVERFLOW_BLOCK_B", "OVERFLOW_QUEUE",
+                     "OVERFLOW_HOOK", "INVARIANT", "OVERFLOW_FAINT_QUEUE", "OVERFLOW_ATTACKED_BY", "OVERFLOW_EVENTS",
+                     "OVERFLOW_RESIDUAL", "TURN_CAP"):
+            bit = getattr(EB, "ERR_" + name, 0)
+            if bit:
+                metrics[f"err/{name.lower()}"] = jnp.sum(info["done"] & ((fl & jnp.uint32(bit)) != 0)).astype(F32)
         metrics["lr"] = lr
         # value diagnostics on the trainable samples
         v, rt = data["value"], data["ret"]
