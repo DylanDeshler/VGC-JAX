@@ -320,48 +320,60 @@ def post_action(st, dex, rng, kind, on, cursor=0, residual_hp=None, switch_hp=No
     st = F.check_fainted(st, on & ~anyv)
     # (d) eachEvent('Update') unless the action was `start` or the next one is an instaswitch (PS :2924-2929);
     #     EmergencyExit: M4
+    # (e) switch requests, with runPursuitActivation's Update per flagged mon
+    # The five Updates (d, then one per side x slot in e) run as one fori_loop over i = 0..4, in PS order, so the
+    # Update handlers are traced once per post_action, not five times (compile size): i == 0 is (d) + EmergencyExit;
+    # i = 1 + 2 * side + slot is (e) for that position, the side's flags / canSwitch read at its first slot (after
+    # the previous side's Updates, as before) and its flags cleared after its last.
     from vgcjax.effects import berries as B
-    upd = on & (kind != S.Q_START) & ~(anyv & (nk == S.Q_INSTASWITCH))
-    st, rng = B.update(st, dex, rng, upd)
-    if residual_hp is not None:      # the residual action: runEvent('EmergencyExit') per residualPokemon (PS :2926-2929)
-        from vgcjax.effects import ability_reactions as AR
-        refs, hp0 = residual_hp
-        for i in range(4):
-            st = AR.emergency_exit(st, refs[i], hp0[i], upd & (refs[i] >= 0))
-    if switch_hp is not None:        # a runSwitch action: runEvent('EmergencyExit', action.pokemon, ..., its hp
-        from vgcjax.effects import ability_reactions as AR   # before runSwitch) (PS :2932-2934; hazard damage)
-        s_ref, s_hp0 = switch_hp
-        st = AR.emergency_exit(st, jnp.maximum(s_ref, 0), s_hp0, on & (s_ref >= 0))
-    # (e) switch requests
-    m = st.mons
-    want = []
     from vgcjax.effects import moves_b2 as MB2
+    upd = on & (kind != S.Q_START) & ~(anyv & (nk == S.Q_INSTASWITCH))
     rb_flag = opt_rb + 2 if (opt_rb := getattr(ids, "MOVE_REVIVALBLESSING", -1)) > 0 else -1
-    for side in range(2):
-        flagged = jnp.zeros((), bool)
-        refs = []
-        rev_any = jnp.zeros((), bool)
-        for slot in range(2):
-            b = st.sides.active[side, slot].astype(I32)
-            r = side * 4 + jnp.maximum(b, 0)
-            rv = MB2.reviving(st, side, slot)
-            refs.append((r, b >= 0, rv))
-            fl = (b >= 0) & (mget(m.switch_flag, r) != 0)
-            flagged = flagged | fl
-            rev_any = rev_any | (fl & rv)
-        cs = F.can_switch(st, side) > 0
-        # PS :2939-2950: no canSwitch -> every flag cleared but a Revival Blessing slot's (reviveSwitch keeps the
-        # request)
-        clear = on & flagged & ~cs
-        # runPursuitActivation per live flagged mon whose flag is not 'revivalblessing' (PS :2950-2955): Update
-        for r, ok, rv in refs:
-            sf = mget(st.mons.switch_flag, r)
-            st, rng = B.update(st, dex, rng, on & cs & ok & (sf != 0) & (sf != rb_flag) & (mget(st.mons.hp, r) > 0))
+
+    def side_info(st, side):
         m = st.mons
-        for r, ok, rv in refs:
-            m = m.replace(switch_flag=mset(m.switch_flag, r, 0, clear & ok & ~rv))
+        bs = st.sides.active[side].astype(I32)                                          # [2]
+        rs = side * 4 + jnp.maximum(bs, 0)
+        rv = jnp.stack([MB2.reviving(st, side, k) for k in range(2)])
+        fl = (bs >= 0) & (mget(m.switch_flag, rs) != 0)
+        cs = F.can_switch(st, side) > 0
+        return dict(rs=rs, ok=bs >= 0, rv=rv, flagged=jnp.any(fl), rev_any=jnp.any(fl & rv), cs=cs,
+                    clear=on & jnp.any(fl) & ~cs)
+
+    def body(i, carry):
+        st, rng, info, want = carry
+        side = jnp.clip((i - 1) // 2, 0, 1)
+        slot = jnp.clip((i - 1) % 2, 0, 1)
+        e = i >= 1
+        new_side = e & (slot == 0)
+        info = jax.tree_util.tree_map(lambda a, b: jnp.where(new_side, a, b), side_info(st, side), info)
+        r = info["rs"][slot]
+        sf = mget(st.mons.switch_flag, r)
+        go_e = e & on & info["cs"] & info["ok"][slot] & (sf != 0) & (sf != rb_flag) & (mget(st.mons.hp, r) > 0)
+        st, rng = B.update(st, dex, rng, jnp.where(e, go_e, upd))
+        # after (d): EmergencyExit
+        if residual_hp is not None:   # the residual action: runEvent('EmergencyExit') per residualPokemon (PS :2926-2929)
+            from vgcjax.effects import ability_reactions as AR
+            refs_r, hp0 = residual_hp
+            for k in range(4):
+                st = AR.emergency_exit(st, refs_r[k], hp0[k], (i == 0) & upd & (refs_r[k] >= 0))
+        if switch_hp is not None:     # a runSwitch action: runEvent('EmergencyExit', action.pokemon, ..., its hp
+            from vgcjax.effects import ability_reactions as AR   # before runSwitch) (PS :2932-2934; hazard damage)
+            s_ref, s_hp0 = switch_hp
+            st = AR.emergency_exit(st, jnp.maximum(s_ref, 0), s_hp0, (i == 0) & on & (s_ref >= 0))
+        # end of a side: clear its flags (but a Revival Blessing slot's) when it cannot switch; record the request
+        end_side = e & (slot == 1)
+        m = st.mons
+        for k in range(2):
+            m = m.replace(switch_flag=mset(m.switch_flag, info["rs"][k], 0,
+                                           end_side & info["clear"] & info["ok"][k] & ~info["rv"][k]))
         st = st.replace(mons=m)
-        want.append(on & flagged & (cs | rev_any))
+        w = on & info["flagged"] & (info["cs"] | info["rev_any"])
+        want = jnp.where(end_side & (jnp.arange(2) == side), w, want)
+        return st, rng, info, want
+
+    info0 = side_info(st, 0)
+    st, rng, _, want = jax.lax.fori_loop(0, 5, body, (st, rng, info0, jnp.zeros(2, bool)))
     pause = want[0] | want[1]
     meta = st.meta
     return st.replace(meta=meta.replace(phase=jnp.where(pause, S.SWITCH, meta.phase).astype(I8))), rng

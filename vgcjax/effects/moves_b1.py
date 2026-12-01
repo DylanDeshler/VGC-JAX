@@ -245,14 +245,17 @@ def secondary_special(st, dex, rng, u, move, t, k, ok, hit_no):
     from vgcjax.core import rng as R
     from vgcjax.effects import statuses as STS
     tr = jnp.clip(t, 0, 7)
-    for name, sts in STATUS_PICK.items():
-        if mid(name) <= 0:
-            continue
-        on = ok & (move == mid(name))
+    picks = [(mid(name), sts) for name, sts in STATUS_PICK.items() if mid(name) > 0]
+    if picks:
+        # the moves are mutually exclusive (one move id): one draw + one setStatus pipeline, table chosen by move
+        on = ok & jnp.any(jnp.stack([move == m_ for m_, _ in picks]))
+        tab = jnp.zeros(3, I32)
+        for m_, sts in picks:
+            tab = jnp.where(move == m_, jnp.asarray([getattr(ids, f"COND_{x.upper()}") for x in sts], I32), tab)
         key = C.dkey(st, ids.DK_SECONDARY_STATUS_PICK, actor=u, target=tr, subject=C.eff_move(move), hit=hit_no,
                      ord=k)
         i, rng = R.sample(rng, key, 3, active=on)
-        status = jnp.asarray([getattr(ids, f"COND_{s.upper()}") for s in sts], I32)[jnp.clip(i, 0, 2)]
+        status = tab[jnp.clip(i, 0, 2)]
         # sourceEffect = the secondary object (no effectType): no '[from] move:' on the status line
         st, rng, _, msgs = STS.try_set_status_v(st, dex, rng, tr[None], status, on[None], u, -1, 0)
         st = STS.emit_status_msgs(st, msgs, 0, tr)
@@ -265,9 +268,8 @@ def secondary_special(st, dex, rng, u, move, t, k, ok, hit_no):
         av = ok & (move == mid("alluringvoice")) & mget(st.mons.stats_raised_this_turn, tr)
         st, rng, _ = CO.add_volatile(st, dex, rng, tr, CO.cid("confusion"), av, source=u,
                                      source_effect=C.eff_move(move))
-    if k == 0:                                                   # Burning Jealousy (one secondary)
-        from vgcjax.effects import batch9a as B9A
-        st, rng = B9A.burning_jealousy(st, dex, rng, u, move, t, ok)
+    from vgcjax.effects import batch9a as B9A                    # Burning Jealousy (one secondary: k == 0)
+    st, rng = B9A.burning_jealousy(st, dex, rng, u, move, t, ok & (jnp.asarray(k) == 0))
     return st, rng
 
 

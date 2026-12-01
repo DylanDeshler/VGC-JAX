@@ -68,13 +68,13 @@ def main():
         seen = set()
         for i, fr in enumerate(p):
             fn = fr.rsplit(":", 1)[0]
-            fn_sites[fn].add(p[:i + 1])
+            fn_sites[fn].add(p[:i] + (fn,))          # one inlined instance = the call chain up to (not into) fn
             if fn not in seen:
                 fn_ops[fn] += n
                 seen.add(fn)
     print(f"\n== functions by inclusive ops (copies = distinct inlined call chains)")
     for fn, n in fn_ops.most_common(a.top):
-        print(f"{n:9d} {100 * n / total:5.1f}%  copies {len(fn_sites[fn]):5d}  {fn}")
+        print(f"{n:9d} {100 * n / total:5.1f}%  copies {len(fn_sites[fn]):5d}  per-copy {n // max(len(fn_sites[fn]), 1):6d}  {fn}")
     print(f"\n== call tree (inclusive >= {a.min})")
 
     def show(prefix, depth):

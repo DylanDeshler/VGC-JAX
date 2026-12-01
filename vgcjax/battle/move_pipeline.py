@@ -1201,21 +1201,35 @@ def spread_move_hit(st, dex, rng, cfg, u, move, targets, tvalid, spread, hit_no,
         st, rng, _, msg = STS.try_set_status_v(st, dex, rng, targets, sst, oks[k] & (sst > 0), u, C.eff_move(move),
                                                mstatus)
         sec_msgs.append(msg)
-    for j in range(NT):
-        for k in range(2):
-            # moveHit(target, source, move, secondary, isSecondary) -> runMoveEffects: boosts, status, volatile (M3)
-            st = emit_boost(st, tmsgs[k], targets[j], j)
-            st = STS.emit_status_msgs(st, sec_msgs[k], j, targets[j])
-            from vgcjax.effects import berries as BE                   # AfterSetStatus: Lum Berry
-            st, rng = BE.after_set_status(st, dex, rng, sec_msgs[k], j, targets[j])
-            svol = jnp.where(kr_at[k], ids.CONDITIONS.index("flinch"),
-                             jnp.where(fl_at[k], fl_vol, dex.move_sec_volatile[move, k].astype(I32)))
-            st, rng, _ = CO.add_volatile(st, dex, rng, targets[j], svol, (oks[k][j] | kr_oks[k][j]) & (svol > 0),
-                                         cands=CO.vol_candidates("move_sec_volatile"), source=u,
-                                         source_effect=C.eff_move(move))
-            from vgcjax.effects import moves_b1 as MB1                # secondary.onHit callbacks
-            st, rng = MB1.secondary_special(st, dex, rng, u, move, targets[j], k, oks[k][j], hit_no)
-            st = emit_boost(st, smsgs[j, k], u)
+    # per target j, per secondary k (j-major, as PS's loops): one traced body in a fori_loop over q = 2j + k
+    # (compile size: the boost / status / Lum / volatile / onHit chain was inlined NT x 2 times)
+    from vgcjax.effects import berries as BE                           # AfterSetStatus: Lum Berry
+    from vgcjax.effects import moves_b1 as MB1                         # secondary.onHit callbacks
+    stk = lambda xs: jax.tree_util.tree_map(lambda *a: jnp.stack(a), *xs)  # noqa: E731
+    tm_k, sm_k = stk(tmsgs), stk(sec_msgs)
+    sm_jk = stk([stk([smsgs[j, k] for k in range(2)]) for j in range(NT)])
+    oks_k, kroks_k = jnp.stack(oks), jnp.stack(kr_oks)                 # [2, NT]
+    kr_k, fl_k2 = jnp.stack(kr_at), jnp.stack(fl_at)
+    svol_k = jnp.stack([dex.move_sec_volatile[move, k].astype(I32) for k in range(2)])
+
+    def sec_body(q, carry):
+        st, rng = carry
+        j, k = q // 2, q % 2
+        tj = targets[j]
+        pick = lambda tree, i: jax.tree_util.tree_map(lambda x: x[i], tree)  # noqa: E731
+        # moveHit(target, source, move, secondary, isSecondary) -> runMoveEffects: boosts, status, volatile (M3)
+        st = emit_boost(st, pick(tm_k, k), tj, j)
+        smk = pick(sm_k, k)
+        st = STS.emit_status_msgs(st, smk, j, tj)
+        st, rng = BE.after_set_status(st, dex, rng, smk, j, tj)
+        svol = jnp.where(kr_k[k], ids.CONDITIONS.index("flinch"), jnp.where(fl_k2[k], fl_vol, svol_k[k]))
+        st, rng, _ = CO.add_volatile(st, dex, rng, tj, svol, (oks_k[k, j] | kroks_k[k, j]) & (svol > 0),
+                                     cands=CO.vol_candidates("move_sec_volatile"), source=u,
+                                     source_effect=C.eff_move(move))
+        st, rng = MB1.secondary_special(st, dex, rng, u, move, tj, k, oks_k[k, j], hit_no)
+        st = emit_boost(st, pick(pick(sm_jk, j), k), u)
+        return st, rng
+    st, rng = jax.lax.fori_loop(0, 2 * NT, sec_body, (st, rng))
 
     # 6. forceSwitch -> forceSwitchFlag (HOOK DragOut)
     m = st.mons
