@@ -16,6 +16,21 @@
   closed_sheets into the pilot; open issues: Lightning Rod / weather speed ties after Transform / Imposter, Berserk
   after Skill Swap, Perish Song target, impl_random legal mask, unify 8b attacked_by / 9a dmg_by trackers.
 
+## Status 2026-12-01 (engine-slim merged)
+- Engine compile size: GPU program 3.19M -> 0.69M traced ops (lean state / event helpers, single Update loop per
+  post_action, move secondaries / per-active / tie loops as fori_loops, handlers traced only at their category's
+  sites). GPU compile of the engine step: 10.2 min / 13.5 GB (was 20.6 min / 22.8 GB at 1.26M ops). Full replay
+  (traces/wx/r6, per-file 60): 3960/3960 clean after every batch, incl. PublicEvents ring 32 -> 64.
+  Tools: scripts/perf/op_tree.py, op_sites.py, op_lines.py, op_total.py. Next: unify the start / micro / residual
+  phases (post_action x3, Update x6, end_turn x2, resolve_faints x4, switch_in_vec x5) toward ~200k ops.
+- Pilot (train/): Bo1 closed sheets + belief input, Muon, target-KL epochs, truncation bootstrap, battle-long league
+  opponents (HoF 64), Elo eval (elo.csv / elo.png), traced-hp sweep (train/sweep.py), NaN guards. Real-engine GPU
+  smoke (L40S, 256 envs): compile 25 min / 21 GB host, 19.5 GB GPU; 150 updates healthy (EV 0.7, entropy 4 -> 2,
+  Elo 263 -> 294 with heuristic at ~260, 0 engine errors, 0 non-finite), ~400 env-steps/s.
+  Open: the evaluate() compile is separate (27 min) and the process peaked at 28.8 GB host RAM during an eval on the
+  30 GB box (killed to protect a shared job): run evals in a separate process or shrink eval shapes before a long
+  run; belief/overflow ~0.47 (the per-decision update budget, sticky per battle); throughput needs larger batches.
+
 ## Milestone / task
 M0 — Foundations (O, E) — done except M0.6 launchd agents and M0.7 pool-B sampler (infrastructure; not blocking)
 - M0.1 repo layout — done (research/dex/raw *copied*, not moved, to data/raw/ so research/ stays reproducible)
