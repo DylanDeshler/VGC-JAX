@@ -37,14 +37,21 @@ def holds(st, refs, name):
                                                                                                     bool)
 
 
-def use_item(st, ref, on):
-    """PS: sim/pokemon.ts useItem (UseItem: no Reg M-C handler): '-enditem' X item; lastItem = item; item = '';
-    usedItemThisTurn = true (itemState cleared); runEvent('AfterUseItem'): Unburden."""
+def use_item(st, ref, on, boosts=None, boost_source=None):
+    """PS: sim/pokemon.ts:1833-1871 useItem (UseItem: no Reg M-C handler): '-enditem' X item; item.boosts ->
+    battle.boost(item.boosts, this, source, item) while the item is still held; lastItem = item; item = '';
+    usedItemThisTurn = true (itemState cleared); runEvent('AfterUseItem'): Unburden, Symbiosis. `boosts` i32[7] (the
+    item's boosts, or None) and `boost_source` (source, default the holder: event.target)."""
     m = st.mons
     r = jnp.clip(jnp.asarray(ref, I32), 0, 7)
     it = mget(m.item, r).astype(I32)
     go = jnp.asarray(on) & (it > 0)
     st = EV.emit(st, go, EV.EV_ENDITEM, actor=r, move=ids.ITEM_BASE + it - 1)
+    if boosts is not None:
+        from vgcjax.battle import move_pipeline as MP
+        st, _ = MP.boost(st, r, jnp.asarray(boosts, I32), go, primary=True,
+                         source=r if boost_source is None else boost_source, effect=ids.ITEM_BASE + it - 1,
+                         simple=True)                                    # positive item boosts only
     m = st.mons
     st = st.replace(mons=m.replace(last_item=mset(m.last_item, r, it, go), item=mset(m.item, r, 0, go),
                                    used_item_this_turn=mset(m.used_item_this_turn, r, True, go),
@@ -121,6 +128,8 @@ def residual(st, dex, rng, h, on):
     r = jnp.clip(h, 0, 7)
     go = jnp.asarray(on) & holds(st, r, "leftovers")
     st, rng = STS.effect_heal(st, dex, rng, r, mget(st.mons.maxhp, r) // 16, ieff("leftovers"), go)
+    from vgcjax.effects import batch_md as BMD                          # Flame / Toxic Orb (order 28, sub 3)
+    st, rng = BMD.orb_residual(st, dex, rng, r, on)
     return white_herb(st, dex, rng, r, on)                              # White Herb onResidual (order 29)
 
 
@@ -153,10 +162,7 @@ def seed(st, dex, rng, r, on):
             go = go | hit
             stat = jnp.where(hit, k, stat)
     go = jnp.asarray(on) & go & (mget(m.hp, rr) > 0) & mget(m.is_active, rr)
-    eff = ids.ITEM_BASE + it - 1
-    st = use_item(st, rr, go)
-    st, _ = MP.boost(st, rr, (jnp.arange(7) == stat).astype(I32), go, primary=True, source=rr, effect=eff,
-                     simple=True)                                       # self-sourced
+    st = use_item(st, rr, go, boosts=(jnp.arange(7) == stat).astype(I32), boost_source=rr)   # self-sourced
     return st, rng
 
 

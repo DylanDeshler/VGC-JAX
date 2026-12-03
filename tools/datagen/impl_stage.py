@@ -98,7 +98,8 @@ EXTRA: dict[str, set[str]] = {
                   "wanderingspirit", "heavymetal", "aromaveil", "tangledfeet", "symbiosis", "illuminate",
                   "slushrush", "mummy", "seedsower", "analytic", "curiousmedicine"},         # effects/batch9c.py
                                                                                               # effects/ability_blocks.py
-    "items": {"kangaskhanite", "lumberry", "sceptilite", "bindingband", "blackbelt", "blackglasses", "charcoal", "dragonfang", "fairyfeather", "hardstone", "magnet", "metalcoat",
+    "items": {"choiceband", "choicespecs", "assaultvest", "flameorb", "toxicorb", "weaknesspolicy",  # Reg M-D (batch_md)
+              "kangaskhanite", "lumberry", "sceptilite", "bindingband", "blackbelt", "blackglasses", "charcoal", "dragonfang", "fairyfeather", "hardstone", "magnet", "metalcoat",
               "miracleseed", "mysticwater", "nevermeltice", "poisonbarb", "sharpbeak", "silkscarf", "silverpowder",
               "softsand", "spelltag", "twistedspoon", "lifeorb", "expertbelt", "leftovers", "rockyhelmet",
               "focussash", "lightclay", "heatrock", "damprock", "smoothrock", "icyrock", "terrainextender",

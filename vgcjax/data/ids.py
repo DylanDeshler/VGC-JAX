@@ -4,7 +4,7 @@ ID spaces (03 §1) are stage-independent; stage support lives in tables.npz `sup
 """
 # ruff: noqa
 
-DATA_VERSION = "743d898ca411d3ea"
+DATA_VERSION = "32b37cccb445ae50"
 PS_COMMIT = "dd7a835cdc34cc02cbbfbc5c2e5dd6e21179ed24"
 FORMAT = "gen9championsvgc2026regmd"
 

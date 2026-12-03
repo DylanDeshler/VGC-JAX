@@ -1264,6 +1264,8 @@ def spread_move_hit(st, dex, rng, cfg, u, move, targets, tvalid, spread, hit_no,
         st = BF.illusion_damaging_hit(st, targets[j], damaged[j])     # Illusion onDamagingHit (ability)
         st, rng = B9C.damaging_hit(st, dex, rng, targets[j], damaged[j], u, move)   # Seed Sower / Mummy / W. Spirit
         st = BF.air_balloon_pop(st, targets[j], damaged[j])           # Air Balloon onDamagingHit (item: subOrder 8)
+        from vgcjax.effects import batch_md as BMD                     # Weakness Policy onDamagingHit (item)
+        st = BMD.weakness_policy(st, targets[j], damaged[j], dmsgs[0][j], dmsgs[1][j])
         st, rng = AR.poison_touch(st, dex, rng, targets[j], damaged[j], u, move, hit_no, u_ab=u_ab0)  # onSource last
         return st, rng
     st, rng = jax.lax.fori_loop(0, NT, _dh_target, (st, rng))

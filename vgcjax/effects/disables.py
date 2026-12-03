@@ -133,6 +133,8 @@ def disable_moves(st, dex, rng, r, on):
     dis = BD.healblock_disable(st, dex, r, dis, on)                                 # healblock: heal-flag moves
     from vgcjax.effects import batch8b as B8B
     dis = B8B.gravity_disable(st, dex, r, dis, on)                                  # Gravity: gravity-flag moves
+    from vgcjax.effects import batch_md as BMD
+    dis = BMD.assault_vest_disable(st, dex, r, dis, on)                             # Assault Vest: Status moves
     m = st.mons
     return st.replace(mons=m.replace(move_disabled=mset(m.move_disabled, r, dis.astype(m.move_disabled.dtype), on))), rng
 
