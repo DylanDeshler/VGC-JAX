@@ -409,8 +409,7 @@ def armor_tail(st, dex, u, target, move, on):
 # ------------------------------------------------------------------ Shadow Tag (runEvent('TrapPokemon'))
 def shadow_tagged(st, dex, r):
     """Shadow Tag onFoeTrapPokemon: an active foe (adjacent in doubles) holds Shadow Tag and `r` does not; tryTrap(true)
-    succeeds unless runStatusImmunity('trapped') fails (Ghost)."""
-    from vgcjax.core import typechart as TC
+    succeeds unless runTrappingImmunity fails (Ghost)."""
     if aid("shadowtag") <= 0:
         return jnp.zeros((), bool)
     m = st.mons
@@ -419,8 +418,7 @@ def shadow_tagged(st, dex, r):
     act = st.sides.active[fs].astype(I32)
     refs = fs * 4 + jnp.maximum(act, 0)
     tag = jnp.any((act >= 0) & ~mget(m.fainted, refs) & (mget(m.ability, refs) == aid("shadowtag")))
-    immune = TC.status_immune(dex, ids.IMMUNITY_KEYS.index("trapped"), mget(m.types, rr))
-    return tag & (mget(m.ability, rr) != aid("shadowtag")) & ~immune
+    return tag & (mget(m.ability, rr) != aid("shadowtag")) & ~CO.trapping_immune(st, rr)
 
 
 # ------------------------------------------------------------------ Emergency Exit (runEvent('EmergencyExit'))

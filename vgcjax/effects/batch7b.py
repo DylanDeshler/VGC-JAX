@@ -243,9 +243,11 @@ def after_move_secondary(st, dex, rng, targets, u, move, ons):
         st, rng = carry
         j = perm[i]
         t, on = targets[j], ons[j]
+        # handlers are collected before any runs: a Red Card the holder just got via Pickpocket does not activate
+        rc0 = holds(st, jnp.clip(t, 0, 7), "redcard") if iid("redcard") > 0 else jnp.zeros((), bool)
         st, rng = _pickpocket(st, dex, rng, t, u, move, on)
         st = BMD.color_change(st, dex, t, u, move, on)     # Color Change (Ability, Reg M-D)
-        st = _red_card(st, dex, t, u, move, on)
+        st = _red_card(st, dex, t, u, move, on & rc0)
         return jax.lax.optimization_barrier((st, rng))
 
     return jax.lax.fori_loop(0, n, body, (st, rng))

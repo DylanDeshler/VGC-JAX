@@ -466,11 +466,13 @@ def end_turn(st, dex, cfg, on) -> S.State:
             from vgcjax.effects import batch7c as B7            # Octolock onTrapPokemon: tryTrap()
             from vgcjax.effects import batch8a as B8A           # Fairy Lock onTrapPokemon: tryTrap()
             from vgcjax.effects import batch_md as BMD          # commanded / commanding: trapped = true
-            st = st.replace(mons=m.replace(trapped=mset(m.trapped, r, 1, ev_on & (VO.partially_trapped(st, r) |
-                                                                                    BU.trapped_volatile(st, dex, r) |
-                                                                                    B7.octolock_trapped(st, r) |
-                                                                                    B8A.fairylock_trapped(st, dex, r) |
-                                                                                    BMD.commander_trapped(st, r)))))
+            # a fainted active (isActive false) finds only the field's handlers: Fairy Lock's tryTrap() still traps
+            # it (PS dd7a835 runTrappingImmunity has no fainted check, unlike runStatusImmunity before)
+            st = st.replace(mons=m.replace(trapped=mset(m.trapped, r, 1, (ev_on & (VO.partially_trapped(st, r) |
+                                                                                     BU.trapped_volatile(st, dex, r) |
+                                                                                     B7.octolock_trapped(st, r) |
+                                                                                     BMD.commander_trapped(st, r))) |
+                                                        (go & B8A.fairylock_trapped(st, dex, r)))))
             m = st.mons
             st = st.replace(mons=m.replace(trapped=mset(m.trapped, r, 2, ev_on & AR.shadow_tagged(st, dex, r) &
                                                          (mget(m.trapped, r) == 0))))

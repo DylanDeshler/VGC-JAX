@@ -48,7 +48,8 @@ def _vol(st, r, name):
 
 
 def _trap_immune(st, dex, r):
-    """runStatusImmunity('trapped') (sim/pokemon.ts:2290-2310): dex.getImmunity('trapped') -> Ghost types."""
+    """runStatusImmunity('trapped') (sim/pokemon.ts:2299-2310): dex.getImmunity('trapped') (the PS dd7a835 typechart
+    has no 'trapped' immunity: always false; tryTrap uses CO.trapping_immune)."""
     from vgcjax.core import typechart as TC
     return TC.status_immune(dex, ids.IMMUNITY_KEYS.index("trapped"), mget(st.mons.types, jnp.clip(r, 0, 7)))
 
@@ -186,10 +187,11 @@ if mid("noretreat") > 0 and has("noretreat") and has("trapped"):
 
 
 def trapped_volatile(st, dex, r):
-    """trapped.onTrapPokemon (data/conditions.ts:211-213): tryTrap() -> pokemon.trapped = true unless Ghost."""
+    """trapped.onTrapPokemon (data/conditions.ts:211-213): tryTrap() -> pokemon.trapped = true unless Ghost
+    (runTrappingImmunity)."""
     if not has("trapped"):
         return jnp.zeros((), bool)
-    return _vol(st, r, "trapped") & ~_trap_immune(st, dex, r)
+    return _vol(st, r, "trapped") & ~CO.trapping_immune(st, r)
 
 
 # ------------------------------------------------------------------ Destiny Bond (data/moves.ts:3482-3524)

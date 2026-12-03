@@ -447,10 +447,10 @@ if OL:
 
 
 def octolock_immune(st, move, targets):
-    """onTryImmunity(target): dex.getImmunity('trapped', target) (Ghost) -> '-immune' (hitStepTryImmunity)."""
+    """onTryImmunity(target): target.runTrappingImmunity() (Ghost) -> '-immune' (hitStepTryImmunity)."""
     if not OL:
         return jnp.zeros(jnp.shape(targets), bool)
-    return (move == mid("octolock")) & jnp.any(mget(st.mons.types, jnp.clip(targets, 0, 7)) == ids.TYPE_GHOST, axis=-1)
+    return (move == mid("octolock")) & CO.trapping_immune(st, targets)
 
 
 def octolock_trapped(st, r):
