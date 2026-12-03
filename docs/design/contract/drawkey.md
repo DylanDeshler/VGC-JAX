@@ -118,7 +118,7 @@ Inline switch-ins (drags inside a move's tail, Red Card) **inherit** the enclosi
 | Kind | Definition | Evidence |
 |---|---|---|
 | RANDOM_TARGET_NOMINAL | `randomFoe` draws for spread/side moves' nominal target. Never compared; since ADR-108 the harness forces PS's value (packed as RANDOM_TARGET) and the engine consumes it without logging, because it sets `lastMoveTargetLoc` | RNG §6.3; ADR-108 |
-| RANDOM_TARGET_NOEFFECT | draws under the `getActionSpeed` frame (commit and every re-sort); resolve-time draws for randomNormal moves (execution redraws) | RF #14; `sim/battle.ts:2453-2504, 2672-2716` |
+| RANDOM_TARGET_NOEFFECT | draws under the `getActionSpeed` frame (commit and every re-sort); resolve-time draws for randomNormal moves. Never compared. A resolve-time pick becomes `action.originalTarget`: execution redraws (getTarget → getRandomTarget) unless tracksTarget holds (Stalwart / Propeller Tail, [C] `scripts.ts:48-55`), in which case originalTarget is the target. Since ADR-111 the harness forces PS's value (packed as RANDOM_TARGET) and the engine consumes resolve-time picks without logging | RF #14; `sim/battle.ts:2453-2504, 2672-2716`; ADR-111 |
 | SELF_EFFECT_ROLL (chance undefined) | `selfDrops` unconditional roll | RNG §6.3 |
 | SECONDARY (chance undefined) | secondary with no chance | RNG inventory note |
 | SPEED_TIE_EACH_EVENT (except Weather) | eachEvent ties, e.g. `Update` | RNG §6.3 |

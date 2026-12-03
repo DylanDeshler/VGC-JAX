@@ -1,7 +1,7 @@
 # ADR-111: the harness forces RANDOM_TARGET_NOEFFECT values (still never compared)
 
-Status: ACCEPTED for the harness (no protected file changed). The drawkey.md §6 row for RANDOM_TARGET_NOEFFECT
-("execution redraws") is inaccurate for tracksTarget users; correcting its wording needs human approval (ADR-029).
+Status: ACCEPTED (human approval for the protected wording, 2026-12-03: "update it to reflect PS").
+Protected files changed: docs/design/contract/drawkey.md §6 RANDOM_TARGET_NOEFFECT row (contract-hashes.md updated).
 
 ## Context
 A resolveAction draw for a randomNormal move (Outrage, Thrash) is classified RANDOM_TARGET_NOEFFECT and dropped,
