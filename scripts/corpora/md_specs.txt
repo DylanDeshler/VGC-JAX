@@ -31,3 +31,9 @@ stagereq:impl:ability:stormdrain+move:surf
 stagereq:impl:ability:commander+species:dondozo
 stagereq:impl:ability:commander+move:orderup
 stagereq:impl:move:orderup
+stagereq:impl:ability:costar
+stagereq:impl:ability:slowstart
+stagereq:impl:ability:colorchange
+stagereq:impl:ability:battlebond
+stagereq:impl:item:adrenalineorb
+stagereq:impl:item:adrenalineorb+ability:intimidate

@@ -230,7 +230,8 @@ def after_move_secondary(st, dex, rng, targets, u, move, ons):
     2, dispatched) and the targets' Berserk (ability), and run per target in speedSort order (holder speed; ties:
     target order, a don't-care tie); for one holder Pickpocket (Ability, subOrder 7) precedes Red Card (Item, 8).
     targets i32[NT], ons bool[NT]. One fori_loop body over the targets. Returns (st, rng)."""
-    if aid("pickpocket") <= 0 and iid("redcard") <= 0:
+    from vgcjax.effects import batch_md as BMD
+    if aid("pickpocket") <= 0 and iid("redcard") <= 0 and aid("colorchange") <= 0:
         return st, rng
     targets = jnp.asarray(targets, I32)
     ons = jnp.asarray(ons) & (targets >= 0)
@@ -243,6 +244,7 @@ def after_move_secondary(st, dex, rng, targets, u, move, ons):
         j = perm[i]
         t, on = targets[j], ons[j]
         st, rng = _pickpocket(st, dex, rng, t, u, move, on)
+        st = BMD.color_change(st, dex, t, u, move, on)     # Color Change (Ability, Reg M-D)
         st = _red_card(st, dex, t, u, move, on)
         return jax.lax.optimization_barrier((st, rng))
 

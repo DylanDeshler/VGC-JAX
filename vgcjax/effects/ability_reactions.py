@@ -343,6 +343,8 @@ def residual(st, dex, rng, h, on):
     st, rng = BP.healer(st, dex, rng, r, on)                            # [C] Healer (order 5, sub 3)
     from vgcjax.effects import batch7b as B7                          # Shed Skin (order 5, sub 3)
     st, rng = B7.shed_skin(st, dex, rng, r, on)
+    from vgcjax.effects import batch_md as BMD                        # Slow Start (order 28, subOrder 2)
+    st = BMD.slow_start_residual(st, r, on)
     from vgcjax.effects import batch_reactive as BR                   # Moody / Cud Chew (order 28, subOrder 2)
     return BR.residual(st, dex, rng, r, on)
 

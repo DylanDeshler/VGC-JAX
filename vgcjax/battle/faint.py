@@ -112,6 +112,8 @@ def resolve_faints(st: S.State, dex, on, check_win_if_no_faints=False, do_check_
     # PS :2645-2647: unless checkWin ended the battle, runEvent('AfterFaint', last target, source, effect, length)
     from vgcjax.effects import batch_reactive as BR
     st = BR.moxie(st, last_src, n_done, on & had & (st.meta.phase != S.DONE))
+    from vgcjax.effects import batch_md as BMD                 # Battle Bond onSourceAfterFaint (Reg M-D)
+    st = BMD.battle_bond(st, last_src, on & had & (st.meta.phase != S.DONE))
     from vgcjax.effects import batch7a as B7                   # Eelevate onSourceAfterFaint (same event as Moxie)
     return B7.eelevate(st, last_src, n_done, on & had & (st.meta.phase != S.DONE))
 

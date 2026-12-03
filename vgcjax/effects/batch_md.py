@@ -245,3 +245,175 @@ def order_up(st, dex, u, on):
     from vgcjax.battle import common as C
     st, _ = MP.boost(st, u, d, go, primary=True, source=u, effect=C.eff_move(ids.MOVE_ORDERUP))
     return st
+
+
+# ------------------------------------------------------------------ Adrenaline Orb
+AO_BOOSTS = jnp.asarray([0, 0, 0, 0, 1, 0, 0], I32)
+
+
+def intimidate_atk_capped(st, t):
+    """Intimidate's boost.atk after ChangeBoost (Contrary, Simple) and getCappedBoost, before the boost (0 at the cap):
+    Adrenaline Orb's `boost.atk === 0` test (a TryBoost deletion leaves it undefined: not 0)."""
+    from vgcjax.effects import batch7c as B7C
+    r = jnp.clip(jnp.asarray(t, I32), 0, 7)
+    cur = mget(st.mons.boosts, r).astype(I32)
+    d = jnp.zeros(7, I32).at[0].set(-1)
+    d = jnp.where(mget(st.mons.ability, r) == _aid("contrary"), -d, d) if _aid("contrary") > 0 else d
+    d = B7C.simple_double(st, r, d)
+    return jnp.clip(cur[0] + d[0], -6, 6) - cur[0]
+
+
+def adrenaline_orb(st, t, atk_capped, on):
+    """Adrenaline Orb onAfterBoost(boost, target, source, effect) (data/items.ts adrenalineorb; after Rattled, an
+    ability): effect Intimidate, target.boosts.spe !== 6 and boost.atk !== 0 -> target.useItem() ('-enditem', then
+    boost {spe: 1} while held, '[from] item: Adrenaline Orb'). `on`: Intimidate's boost ran past its early returns
+    (hp, active, foePokemonLeft)."""
+    if iid("adrenalineorb") <= 0:
+        return st
+    r = jnp.clip(jnp.asarray(t, I32), 0, 7)
+    m = st.mons
+    go = jnp.asarray(on) & holds(st, r, "adrenalineorb") & (mget(m.hp, r) > 0) & mget(m.is_active, r) & \
+        (st.sides.pokemon_left[1 - r // 4] > 0) & (mget(m.boosts, r)[4] != 6) & (atk_capped != 0)
+    return use_item(st, r, go, boosts=AO_BOOSTS, boost_source=r)
+
+
+# ------------------------------------------------------------------ Costar
+def costar(st, r, on):
+    """Costar onStart (data/abilities.ts costar; onSwitchInPriority -2): ally = pokemon.allies()[0] (hp > 0), none ->
+    return; pokemon.boosts[i] = ally.boosts[i] for every stat; the crit volatiles are removed then re-added from the
+    ally as for Psych Up (effects/batch_copy.py copy_crit_volatiles: their onStart prints '[silent]' for Costar);
+    '-copyboost' pokemon ally '[from] ability: Costar'. Returns st."""
+    if _aid("costar") <= 0:
+        return st
+    from vgcjax.battle import events as EV
+    from vgcjax.battle import move_pipeline as MP
+    from vgcjax.battle.util import mset
+    from vgcjax.effects import batch_copy as BC
+    m = st.mons
+    r = jnp.clip(jnp.asarray(r, I32), 0, 7)
+    ally = MP.living_ally(st, r)
+    a = jnp.clip(ally, 0, 7)
+    go = jnp.asarray(on) & (mget(m.ability, r) == _aid("costar")) & (ally >= 0)
+    st = st.replace(mons=m.replace(boosts=mset(m.boosts, r, mget(m.boosts, a), go)))
+    st = BC.copy_crit_volatiles(st, r, a, go)
+    return EV.emit(st, go, EV.EV_COPYBOOST, actor=r, target=a, move=_aeff("costar"))
+
+
+# ------------------------------------------------------------------ Color Change
+def color_change(st, dex, t, u, move, on):
+    """Color Change onAfterMoveSecondary(target, source, move) (data/abilities.ts colorchange; priority 0, Ability:
+    with Pickpocket in effects/batch7b.py after_move_secondary): target.hp, target active, a non-Status move whose
+    type (the active move's, after ModifyType) is not '???' and not one of target's types -> setType(type) (addedType
+    cleared), '-start' target 'typechange' Type '[from] ability: Color Change' (START v2 = 1, as Protean). The
+    position-1 Curse glitch (a queued Curse's targetLoc = -1) is not modelled. Returns st."""
+    if _aid("colorchange") <= 0:
+        return st
+    from vgcjax.battle import events as EV
+    from vgcjax.battle.util import mset
+    r = jnp.clip(jnp.asarray(t, I32), 0, 7)
+    m = st.mons
+    mt = jnp.asarray(st.exec.mtype, I32)
+    ty = mget(m.types, r).astype(I32)
+    added = mget(m.added_type, r).astype(I32)
+    has = (ty[0] == mt) | (ty[1] == mt) | (added == mt)
+    go = jnp.asarray(on) & (mget(m.ability, r) == _aid("colorchange")) & (mget(m.hp, r) > 0) & \
+        mget(m.is_active, r) & (dex.move_category[move] != ids.CAT_STATUS) & (mt != ids.TYPE_TYPELESS) & \
+        (mt >= 0) & ~has                                  # no Terastallization in Champions: setType succeeds
+    new = jnp.stack([mt, jnp.int32(-1)]).astype(m.types.dtype)
+    m = m.replace(types=mset(m.types, r, new, go), added_type=mset(m.added_type, r, 0, go))
+    e = _aeff("colorchange")
+    return EV.emit(st.replace(mons=m), go, EV.EV_START, actor=r, move=e, v1=e, v2=1, flags=EV.F_FROM_ABILITY)
+
+
+# ------------------------------------------------------------------ Slow Start
+SS = _aid("slowstart") > 0
+if SS:
+    from vgcjax.effects import abilities as _AB
+    _AB.fields("slowstart", ("counter", "int"))
+    from vgcjax.effects.hooks import handler as _h2
+    _h2(ids.HOOK_RESIDUAL, _aeff("slowstart"),
+        ps="data/abilities.ts slowstart.onResidual (ability_reactions.residual -> slow_start_residual)")(
+        lambda hc, st, dex, rng: (hc, st, rng))
+
+
+def slow_start_counter(st, refs):
+    """effectState.counter of Slow Start holders refs [...] (0 = unset / deleted; also 0 for other abilities)."""
+    if not SS:
+        return jnp.zeros(jnp.shape(refs), I32)
+    from vgcjax.effects.abilities import FIELDS
+    slot = [s for k, s, _ in FIELDS["slowstart"] if k == "counter"][0]
+    r = jnp.clip(jnp.asarray(refs, I32), 0, 7)
+    s = mget(st.mons.ability_state, r)
+    return jnp.where(mget(st.mons.ability, r) == _aid("slowstart"), s[..., slot].astype(I32), 0)
+
+
+def slow_start_start(st, r, on):
+    """Slow Start onStart: '-start' pokemon 'ability: Slow Start'; effectState.counter = 5. Returns st."""
+    if not SS:
+        return st
+    from vgcjax.battle import events as EV
+    from vgcjax.effects import abilities as AB
+    go = jnp.asarray(on) & (mget(st.mons.ability, jnp.clip(r, 0, 7)) == _aid("slowstart"))
+    st = EV.emit(st, go, EV.EV_START, actor=r, move=_aeff("slowstart"), v1=-1)
+    return AB.set_state_field(st, jnp.clip(r, 0, 7), "slowstart", "counter", 5, go)
+
+
+def slow_start_residual(st, r, on):
+    """Slow Start onResidual (order 28, subOrder 2): activeTurns and counter -> counter--; reaching 0 -> '-end'
+    pokemon 'Slow Start' and delete counter. Returns st."""
+    if not SS:
+        return st
+    from vgcjax.battle import events as EV
+    from vgcjax.effects import abilities as AB
+    r = jnp.clip(jnp.asarray(r, I32), 0, 7)
+    c = slow_start_counter(st, r)
+    go = jnp.asarray(on) & (mget(st.mons.active_turns, r) > 0) & (c > 0)
+    st = AB.set_state_field(st, r, "slowstart", "counter", c - 1, go)
+    return EV.emit(st, go & (c == 1), EV.EV_END, actor=r, move=_aeff("slowstart"), v1=-1)
+
+
+def slow_start_end(st, refs, on):
+    """Slow Start onEnd: not beingCalledBack and counter -> '-end' pokemon 'Slow Start' '[silent]' (END: the oracle
+    keeps it). refs [N], on bool[N]. Returns st."""
+    if not SS:
+        return st
+    from vgcjax.battle import events as EV
+    refs = jnp.clip(jnp.asarray(refs, I32), 0, 7)
+    go = jnp.broadcast_to(jnp.asarray(on), refs.shape) & (slow_start_counter(st, refs) > 0) & \
+        ~mget(st.mons.being_called_back, refs)
+    for i in range(refs.shape[0]):
+        st = EV.emit(st, go[i], EV.EV_END, actor=refs[i], move=_aeff("slowstart"), v1=-1)
+    return st
+
+
+if SS:
+    def _slow_half(ctx, h):
+        """onModifyAtk (priority 5): effectState.counter -> chainModify(0.5)."""
+        return slow_start_counter(ctx.st, h) > 0, jnp.asarray(2048, I32), None
+    mod("ModifyAtk", _aeff("slowstart"), ps="data/abilities.ts slowstart.onModifyAtk")(_slow_half)
+
+
+# ------------------------------------------------------------------ Battle Bond
+def battle_bond(st, src, on):
+    """Battle Bond onSourceAfterFaint(length, target, source, effect) (data/abilities.ts battlebond; with Moxie in
+    battle/faint.py): source.bondTriggered -> return; the faint's effect a Move (`src` >= 0 only then); source species
+    Greninja-Bond, source.hp, not transformed, foePokemonLeft() -> boost({atk: 1, spa: 1, spe: 1}, source, source,
+    Battle Bond) ('-ability' X 'Battle Bond' 'boost' first), '-activate' source 'ability: Battle Bond',
+    bondTriggered = true (a Pokemon property, kept across switches: Mons.hero_msg, which only Palafin's Zero to Hero
+    otherwise uses). The onModifyMove half needs Greninja-Ash (Past: not in Champions). Returns st."""
+    if _aid("battlebond") <= 0 or _sid("greninjabond") <= 0:
+        return st
+    from vgcjax.battle import events as EV
+    from vgcjax.battle import move_pipeline as MP
+    from vgcjax.battle.util import mset
+    src = jnp.asarray(src, I32)
+    r = jnp.clip(src, 0, 7)
+    m = st.mons
+    go = jnp.asarray(on) & (src >= 0) & (mget(m.ability, r) == _aid("battlebond")) & mget(m.is_active, r) & \
+        ~mget(m.hero_msg, r) & (mget(m.species, r) == _sid("greninjabond")) & (mget(m.hp, r) > 0) & \
+        ~mget(m.transformed, r) & (st.sides.pokemon_left[1 - r // 4] > 0)
+    st, _ = MP.boost(st, r, jnp.asarray([1, 0, 1, 0, 1, 0, 0], I32), go, order=(0, 2, 4, 1, 3, 5, 6), source=r,
+                     effect=_aeff("battlebond"), ab_msg=_aeff("battlebond"), simple=True)
+    st = EV.emit(st, go, EV.EV_ACTIVATE, actor=r, move=_aeff("battlebond"))
+    m = st.mons
+    return st.replace(mons=m.replace(hero_msg=mset(m.hero_msg, r, True, go)))

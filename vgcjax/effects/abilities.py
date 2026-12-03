@@ -56,7 +56,7 @@ SWITCH_IN = ("drought", "drizzle", "sandstream", "snowwarning", "electricsurge",
              "mistysurge", "cloudnine", "intimidate", "pressure", "unnerve", "frisk", "fairyaura", "hospitality", "trace",
              "moldbreaker", "supremeoverlord",                 # these two: effects/batch_reactive.py switch_in
              "zerotohero",                                     # effects/batch8c.py (onSwitchIn)
-             "specialorder", "download")                       # effects/batch_md.py start_boosts (Reg M-D)
+             "specialorder", "download", "costar", "slowstart")  # effects/batch_md.py (Reg M-D)
 WEATHER_SETTERS = {"drought": "sunnyday", "drizzle": "raindance", "sandstream": "sandstorm", "snowwarning": "snowscape"}
 TERRAIN_SETTERS = {"electricsurge": "electricterrain", "grassysurge": "grassyterrain", "psychicsurge": "psychicterrain",
                    "mistysurge": "mistyterrain"}
@@ -153,8 +153,10 @@ def switch_in_vec(st, dex, rng, u, on, start=False, _traced=False):
         # target.volatiles['substitute'] -> '-immune' target, else boost({atk: -1}, target, pokemon, null, true)
         subd = CO.has_volatile(st, frefs[j], CO.cid("substitute")) if "substitute" in ids.CONDITIONS else False
         st = EV.emit(st, alive[j] & subd, EV.EV_IMMUNE, actor=frefs[j])
+        from vgcjax.effects import batch_md as BMD        # Adrenaline Orb onAfterBoost (Reg M-D)
+        ac = BMD.intimidate_atk_capped(st, frefs[j])
         st, _ = MP.boost(st, frefs[j], d, alive[j] & ~subd, primary=True, source=u, effect=aeff("intimidate"))
-        return st
+        return BMD.adrenaline_orb(st, frefs[j], ac, alive[j] & ~subd)
     st = jax.lax.fori_loop(0, 2, intim_body, st)
     frisk = is_("frisk")
     for j in range(2):
@@ -164,6 +166,8 @@ def switch_in_vec(st, dex, rng, u, on, start=False, _traced=False):
     from vgcjax.effects import batch_md as BMD            # Special Order / Download onStart (Reg M-D)
     st = BMD.start_boosts(st, r, ab, on)
     st, rng = BMD.commander_update(st, dex, rng, r, is_("commander"))   # Commander onStart / onAnySwitchIn
+    st = BMD.costar(st, r, is_("costar"))                               # Costar onStart
+    st = BMD.slow_start_start(st, r, is_("slowstart"))                  # Slow Start onStart
     from vgcjax.effects import batch_reactive as BR       # Mold Breaker / Supreme Overlord onStart
     st = BR.switch_in(st, r, ab, on)
     from vgcjax.effects import batch7b as B7              # Gluttony onStart
@@ -255,6 +259,8 @@ def end_vec(st, refs, on):
         st = st.replace(mons=m.replace(vol_bits=mset_many(m.vol_bits, refs, words, hit)))
     # Flash Fire: no onEnd in Champions (data/mods/champions/abilities.ts flashfire, PS dd7a835: the boost is
     # permanent; the volatile only leaves with the mon)
+    from vgcjax.effects import batch_md as BMD            # Slow Start onEnd (Reg M-D)
+    st = BMD.slow_start_end(st, refs, on)
     from vgcjax.effects import batch_reactive as BR       # Supreme Overlord onEnd
     return BR.ability_end(st, refs, on)
 

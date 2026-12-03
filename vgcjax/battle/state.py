@@ -162,7 +162,8 @@ class Mons:
                                    #     from the team sheet; clearVolatile restores them: battle/switching.py)
     mold_saved: jax.Array          # i16 Mold Breaker (effects/batch_reactive.py): 0, the masked breakable ability, or
                                    #     -1 for the active Mold Breaker mover
-    hero_msg: jax.Array            # bool pokemon.heroMessageDisplayed (Zero to Hero, effects/batch8c.py)
+    hero_msg: jax.Array            # bool pokemon.heroMessageDisplayed (Zero to Hero, effects/batch8c.py); also
+                                   #     pokemon.bondTriggered (Battle Bond, effects/batch_md.py): disjoint species
     dmg_by: jax.Array              # i16[2,4,8,4] attackedBy: per source ref the latest numeric entry (seq (0 none),
                                    #     damage, slot side*2+pos, thisTurn); effects/batch9a.py got_attacked
 
