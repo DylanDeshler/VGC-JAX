@@ -453,8 +453,10 @@ def boost_v(st, targets, deltas7, on, order=None, primary=False, source=-1, effe
     # Defiant / Competitive / Rattled boosts, each its own AfterBoost)
     from vgcjax.effects import batch_md as BMD
     if BMD.FOEB:
-        amts = capped.at[:, 0].add(g_amt).at[jnp.arange(T), rstat].add(jnp.sum(pre["react_amt"], axis=1)) \
-            .at[:, 4].add(ra)
+        # each nested boost is its own AfterBoost: positive parts are added per boost, never netted against the
+        # main boost (Intimidate -1 then Defiant +2 copies +2)
+        amts = jnp.maximum(capped, 0).at[:, 0].add(jnp.maximum(g_amt, 0)) \
+            .at[jnp.arange(T), rstat].add(jnp.sum(jnp.maximum(pre["react_amt"], 0), axis=1)).at[:, 4].add(jnp.maximum(ra, 0))
         st = BMD.mirror_herb_foe_after_boost(st, targets, amts, order, effect, go)
     if mir_on:
         # one bouncing target per boost and, for a multi-stat bounce, no TryBoost message on the source: the nested
