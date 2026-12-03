@@ -168,6 +168,8 @@ def switch_in_vec(st, dex, rng, u, on, start=False, _traced=False):
     st, rng = BMD.commander_update(st, dex, rng, r, is_("commander"))   # Commander onStart / onAnySwitchIn
     st = BMD.costar(st, r, is_("costar"))                               # Costar onStart
     st = BMD.slow_start_start(st, r, is_("slowstart"))                  # Slow Start onStart
+    if not start:                                       # Opportunist onAnySwitchIn (no onStart: not for setAbility)
+        st = BMD.opportunist_use(st, r, is_("opportunist") & ~started, flush=False)
     from vgcjax.effects import batch_reactive as BR       # Mold Breaker / Supreme Overlord onStart
     st = BR.switch_in(st, r, ab, on)
     from vgcjax.effects import batch7b as B7              # Gluttony onStart

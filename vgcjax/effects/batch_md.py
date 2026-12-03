@@ -432,6 +432,8 @@ def battle_bond(st, src, on):
 # [1] = spe | accuracy << 4 | evasion << 8 | ready << 12 (4 bits per stat, saturating: ERR_UNSUPPORTED_EFFECT past 15).
 # The boosts object's key insertion order (battle.boost iterates it) is Mons.mh_order: 3-bit rank per stat.
 MH = iid("mirrorherb") > 0
+OPP = _aid("opportunist") > 0
+FOEB = MH or OPP          # a foe-boost collector exists (the pending buffer is kept)
 _MH_SKIP = tuple(e for e in ((ieff("mirrorherb") if MH else -1), (_aeff("opportunist") if _aid("opportunist") > 0
                                                                    else -1)) if e >= 0)
 
@@ -473,8 +475,9 @@ def mirror_herb_foe_after_boost(st, targets, amts, order, effect, go):
     Opportunist or Mirror Herb, the positive keys are added to the pending boosts of the targets' foe side (Sides.mh_pend;
     the first pending boost's key order is kept), merged into the side's active holders' itemState at the herb's next
     trigger (mirror_herb_flush). This call is cheap (it is inlined at every boost site: compile size); the holders are
-    those at the trigger, not at the boost (the pending boosts are cleared at each action's start). Returns st."""
-    if not MH:
+    those at the trigger, not at the boost (the pending boosts are cleared at each action's start). Opportunist
+    (abilityState.boosts) shares the buffer. Returns st."""
+    if not FOEB:
         return st
     if isinstance(effect, int) and effect in _MH_SKIP:
         return st
@@ -495,16 +498,41 @@ def mirror_herb_foe_after_boost(st, targets, amts, order, effect, go):
 
 def mirror_herb_clear(st, on):
     """Drop the pending boosts (each action's start)."""
-    if not MH:
+    if not FOEB:
         return st
     sd = st.sides
     return st.replace(sides=sd.replace(mh_pend=jnp.where(jnp.asarray(on), 0, sd.mh_pend).astype(sd.mh_pend.dtype)))
 
 
+def _merge(vals, ranks, amt, pos):
+    """boostPlus[i] = (boostPlus[i] || 0) + boost[i] for amt > 0, new keys ranked after the present ones in key order
+    (`pos` [2, 7]: the side's pending key positions). vals / ranks / amt [2, 4, 7]."""
+    present = vals > 0
+    new = (amt > 0) & ~present
+    earlier = pos[:, None, :, None] < pos[:, None, None, :]                                # [2, 1, j, i]
+    before = jnp.sum((new[..., :, None] & earlier).astype(I32), axis=-2)
+    ranks = jnp.where(new, jnp.sum(present.astype(I32), axis=-1, keepdims=True) + before, ranks)
+    return vals + amt, ranks
+
+
+def _opp_unpack(a):
+    """Opportunist abilityState (no declared FIELDS, so all 4 slots are free: the projection lists none, as PS's
+    boosts object is nested): [0..1] = 4-bit values as item_state, [2..3] = 3-bit ranks (lo 16 | hi 5 bits)."""
+    vals, _ = _mh_unpack(a[..., 0:2])
+    rk = (a[..., 2].astype(I32) & 0xFFFF) | ((a[..., 3].astype(I32) & 0xFFFF) << 16)
+    return vals, (rk[..., None] >> _SH3) & 7
+
+
+def _opp_pack(vals, ranks):
+    w = _mh_pack(vals, jnp.zeros(vals.shape[:-1], bool))
+    rk = jnp.sum(ranks << _SH3, axis=-1)
+    return jnp.concatenate([w, jnp.stack([_i16(rk & 0xFFFF), _i16((rk >> 16) & 0xFFFF)], axis=-1)], axis=-1)
+
+
 def mirror_herb_flush(st, on):
-    """Merge the pending boosts into every active Mirror Herb holder (hp > 0) on each side: boostPlus[i] =
-    (boostPlus[i] || 0) + boost[i], new keys appended in key order, ready = true; then clear them. Returns st."""
-    if not MH:
+    """Merge the pending foe boosts into every active (hp > 0) Mirror Herb holder (itemState: ready = true) and
+    Opportunist holder (abilityState.boosts), then clear them. Returns st."""
+    if not FOEB:
         return st
     from vgcjax.battle import errors as E
     from vgcjax.battle.util import or_flag
@@ -513,33 +541,78 @@ def mirror_herb_flush(st, on):
     pend = sd.mh_pend.astype(I32)                                                          # [2, 7]
     order = sd.mh_pos.astype(I32)                                                          # [2, 7] key order
     pos = jnp.zeros((2, 7), I32).at[jnp.arange(2)[:, None], order].set(jnp.arange(7, dtype=I32)[None, :])
-    holder = on & (m.item == iid("mirrorherb")) & m.is_active & (m.hp > 0)                 # [2, 4]
-    amt = jnp.where(holder[..., None], pend[:, None, :], 0)                                # [2, 4, 7]
-    vals, ready = _mh_unpack(m.item_state)
-    vals = jnp.where(ready[..., None], vals, 0)
-    ranks = (m.mh_order.astype(I32)[..., None] >> _SH3) & 7
-    present = vals > 0
-    new = (amt > 0) & ~present
-    earlier = pos[:, None, :, None] < pos[:, None, None, :]                                # [2, 1, j, i]
-    before = jnp.sum((new[..., :, None] & earlier).astype(I32), axis=-2)
-    ranks = jnp.where(new, jnp.sum(present.astype(I32), axis=-1, keepdims=True) + before, ranks)
-    vals = vals + amt
-    upd = jnp.any(amt > 0, axis=-1)
-    st = or_flag(st, E.ERR_UNSUPPORTED_EFFECT, jnp.any(upd[..., None] & (vals > 15)))
-    vals = jnp.minimum(vals, 15)
-    return st.replace(
-        mons=m.replace(item_state=jnp.where(upd[..., None], _mh_pack(vals, jnp.ones_like(upd)), m.item_state),
-                       mh_order=jnp.where(upd, jnp.sum(ranks << _SH3, axis=-1).astype(m.mh_order.dtype), m.mh_order)),
-        sides=sd.replace(mh_pend=jnp.where(on, 0, sd.mh_pend).astype(sd.mh_pend.dtype)))
+    alive = on & m.is_active & (m.hp > 0)
+    if MH:
+        holder = alive & (m.item == iid("mirrorherb"))                                     # [2, 4]
+        amt = jnp.where(holder[..., None], pend[:, None, :], 0)                            # [2, 4, 7]
+        vals, ready = _mh_unpack(m.item_state)
+        vals = jnp.where(ready[..., None], vals, 0)
+        ranks = (m.mh_order.astype(I32)[..., None] >> _SH3) & 7
+        vals, ranks = _merge(vals, ranks, amt, pos)
+        upd = jnp.any(amt > 0, axis=-1)
+        st = or_flag(st, E.ERR_UNSUPPORTED_EFFECT, jnp.any(upd[..., None] & (vals > 15)))
+        vals = jnp.minimum(vals, 15)
+        m = m.replace(item_state=jnp.where(upd[..., None], _mh_pack(vals, jnp.ones_like(upd)), m.item_state),
+                      mh_order=jnp.where(upd, jnp.sum(ranks << _SH3, axis=-1).astype(m.mh_order.dtype), m.mh_order))
+    if OPP:
+        holder = alive & (m.ability == _aid("opportunist"))
+        amt = jnp.where(holder[..., None], pend[:, None, :], 0)
+        vals, ranks = _opp_unpack(m.ability_state)
+        vals, ranks = _merge(vals, ranks, amt, pos)
+        upd = jnp.any(amt > 0, axis=-1)
+        st = or_flag(st, E.ERR_UNSUPPORTED_EFFECT, jnp.any(upd[..., None] & (vals > 15)))
+        vals = jnp.minimum(vals, 15)
+        m = m.replace(ability_state=jnp.where(upd[..., None], _opp_pack(vals, ranks), m.ability_state))
+    return st.replace(mons=m, sides=sd.replace(mh_pend=jnp.where(on, 0, sd.mh_pend).astype(sd.mh_pend.dtype)))
 
 
-def mirror_herb_use(st, r, on):
+def opportunist_use(st, r, on, flush=True):
+    """Opportunist onAnySwitchIn (priority -3) / onAnyAfterMega / onAnyAfterMove / onResidual (order 29): effectState
+    .boosts -> boost(boosts, holder) in key insertion order (effect Opportunist: '-ability' X 'Opportunist' 'boost'
+    first), delete boosts. (A foe boost with no positive key leaves an empty, truthy boosts object: its boost({}) prints
+    nothing.) Returns st."""
+    if not OPP:
+        return st
+    from vgcjax.battle import move_pipeline as MP
+    from vgcjax.battle.util import mset
+    if flush:
+        st = mirror_herb_flush(st, on)
+    r = jnp.clip(jnp.asarray(r, I32), 0, 7)
+    m = st.mons
+    vals, ranks = _opp_unpack(mget(m.ability_state, r))
+    go = jnp.asarray(on) & (mget(m.ability, r) == _aid("opportunist")) & jnp.any(vals > 0)
+    order = jnp.argsort(jnp.where(vals > 0, ranks, 8 + jnp.arange(7)), stable=True).astype(I32)
+    st, _ = MP.boost(st, r, vals, go, order=order, source=r, effect=_aeff("opportunist"),
+                     ab_msg=_aeff("opportunist"), simple=True)
+    m = st.mons
+    return st.replace(mons=m.replace(ability_state=mset(m.ability_state, r, jnp.zeros_like(mget(m.ability_state, r)),
+                                                        go)))
+
+
+if OPP:
+    handler(ids.HOOK_SWITCHIN, _aeff("opportunist"), prefix=ids.PFX_ANY,
+            ps="data/abilities.ts opportunist.onAnySwitchIn (abilities.switch_in_vec -> opportunist_use)")(
+        lambda hc, st, dex, rng: (hc, st, rng))
+    handler(ids.HOOK_RESIDUAL, _aeff("opportunist"),
+            ps="data/abilities.ts opportunist.onResidual (ability_reactions.residual)")(lambda hc, st, dex, rng: (hc, st, rng))
+
+    def _opp_any(hc, st, dex, rng):
+        """onAnyAfterMove / onAnyAfterMega."""
+        return hc, opportunist_use(st, hc.holder, True), rng
+    handler(ids.HOOK_AFTERMOVE, _aeff("opportunist"), prefix=ids.PFX_ANY,
+            ps="data/abilities.ts opportunist.onAnyAfterMove")(_opp_any)
+    handler(ids.HOOK_AFTERMEGA, _aeff("opportunist"), prefix=ids.PFX_ANY,
+            ps="data/abilities.ts opportunist.onAnyAfterMega")(_opp_any)
+
+
+def mirror_herb_use(st, r, on, flush=True):
     """onAnySwitchIn (priority -3) / onAnyAfterMega / onAnyAfterMove / onResidual (order 29): effectState.ready ->
     useItem() (alive and active): '-enditem', then onUse: boost(effectState.boosts, pokemon) in key insertion order
     ('[from] item: Mirror Herb'), the item consumed. Returns st."""
     if not MH:
         return st
-    st = mirror_herb_flush(st, on)
+    if flush:                 # the fieldEvent walks flush once per row instead (fieldevent.py)
+        st = mirror_herb_flush(st, on)
     r = jnp.clip(jnp.asarray(r, I32), 0, 7)
     m = st.mons
     vals, ready = _mh_unpack(mget(m.item_state, r))

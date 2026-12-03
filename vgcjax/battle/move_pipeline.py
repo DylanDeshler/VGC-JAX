@@ -452,7 +452,7 @@ def boost_v(st, targets, deltas7, on, order=None, primary=False, source=-1, effe
     # AfterBoost: a foe's Mirror Herb onFoeAfterBoost collects the positive keys (Reg M-D; with the nested Guard Dog /
     # Defiant / Competitive / Rattled boosts, each its own AfterBoost)
     from vgcjax.effects import batch_md as BMD
-    if BMD.MH:
+    if BMD.FOEB:
         amts = capped.at[:, 0].add(g_amt).at[jnp.arange(T), rstat].add(jnp.sum(pre["react_amt"], axis=1)) \
             .at[:, 4].add(ra)
         st = BMD.mirror_herb_foe_after_boost(st, targets, amts, order, effect, go)
@@ -1211,7 +1211,7 @@ def spread_move_hit(st, dex, rng, cfg, u, move, targets, tvalid, spread, hit_no,
                   stats_lowered_this_turn=mset(m.stats_lowered_this_turn, u, True, down))
     st = st.replace(mons=m)
     from vgcjax.effects import batch_md as BMD          # the self boosts' AfterBoost: a foe's Mirror Herb
-    if BMD.MH:
+    if BMD.FOEB:
         st = BMD.mirror_herb_foe_after_boost(st, jnp.asarray(u, I32)[None], (cur_u - cur_u0)[None], None,
                                              C.eff_move(move), applied)
     # secondary status per secondary index, every target at once (k = 0 then 1: both may hit one target)

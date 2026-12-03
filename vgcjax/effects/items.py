@@ -131,7 +131,7 @@ def residual(st, dex, rng, h, on):
     st, rng = STS.effect_heal(st, dex, rng, r, mget(st.mons.maxhp, r) // 16, ieff("leftovers"), go)
     from vgcjax.effects import batch_md as BMD                          # Flame / Toxic Orb (order 28, sub 3)
     st, rng = BMD.orb_residual(st, dex, rng, r, on)
-    st = BMD.mirror_herb_use(st, r, on)                                # Mirror Herb onResidual (order 29)
+    st = BMD.mirror_herb_use(st, r, on, flush=False)                   # Mirror Herb onResidual (order 29)
     return white_herb(st, dex, rng, r, on)                              # White Herb onResidual (order 29)
 
 

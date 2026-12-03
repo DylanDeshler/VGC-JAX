@@ -69,7 +69,7 @@ EXTRA: dict[str, set[str]] = {
               "morningsun"},                                                           # effects/batch9b.py
     "abilities": {"toxicboost", "transistor", "dragonsmaw", "waterveil", "watercompaction", "specialorder",
                   "stormdrain", "download", "commander", "costar", "slowstart",     # Reg M-D (batch_md)
-                  "colorchange", "battlebond",
+                  "colorchange", "battlebond", "opportunist",
                   "imposter", "protean", "libero",                              # effects/batch_copy.py
                   "magicbounce", "queenlymajesty", "sturdy", "stancechange", "parentalbond", "trace", "unaware", "lightningrod", "mirrorarmor", "toxicdebris", "drought", "drizzle", "sandstream", "snowwarning", "electricsurge", "grassysurge", "psychicsurge",
                   "mistysurge", "cloudnine", "intimidate", "pressure", "unnerve", "frisk",    # effects/abilities.py

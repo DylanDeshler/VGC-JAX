@@ -40,3 +40,5 @@ stagereq:impl:item:adrenalineorb+ability:intimidate
 stagereq:impl:item:mirrorherb
 stagereq:impl:item:mirrorherb+move:swordsdance
 stagereq:impl:item:mirrorherb+ability:intimidate
+stagereq:impl:ability:opportunist
+stagereq:impl:ability:opportunist+item:mirrorherb
