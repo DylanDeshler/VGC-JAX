@@ -12,7 +12,7 @@ const INV = require(path.join(__dirname, '..', 'data', 'rng_callsites.json'));
 const SITES = new Map(INV.callsites.map(c => [c.id, c]));
 
 // speedSort call sites and other "primitive" sites whose meaning comes from a caller frame
-const PRIMITIVE = new Set(['sim/battle.ts:461', 'sim/side.ts:372', 'sim/battle.ts:2523', 'sim/battle.ts:2532', 'sim/battle.ts:2409']);
+const PRIMITIVE = new Set(['data/mods/champions/scripts.ts:116', 'data/mods/champions/scripts.ts:125', 'data/mods/champions/scripts.ts:133', 'sim/battle.ts:471', 'sim/side.ts:374', 'sim/battle.ts:2540', 'sim/battle.ts:2549', 'sim/battle.ts:2426']);
 // Kinds whose context key is the tied set rather than actor/target
 // getRandomTarget on a non-single-target move (spread/side/field moves): only picks the nominal target
 // shown in the |move| line; never changes who gets hit.
@@ -98,10 +98,10 @@ function classifyByStack(draw, battle) {
 	const f = draw.frames || [];
 	let site = f[0]; let kind; let row = SITES.get(site);
 	if (PRIMITIVE.has(site)) {
-		if (site === 'sim/battle.ts:461') { // shuffle inside speedSort -> speedSort call site
+		if (site === 'sim/battle.ts:471') { // shuffle inside speedSort -> speedSort call site
 			row = SITES.get(f[1]); kind = row ? row.kind : 'UNMAPPED_SPEEDSORT';
 			site = f[1];
-		} else if (site === 'sim/battle.ts:2409') {
+		} else if (site === 'sim/battle.ts:2426') {
 			kind = (draw.fns && draw.fns[1] === 'getConfusionDamage') ? 'CONFUSION_SELFHIT_DAMAGE_ROLL' : 'DAMAGE_ROLL';
 		} else {
 			kind = randomTargetKind(battle);
@@ -159,23 +159,23 @@ function classifyByMarkers(draw, battle) {
 	} else if (ctx.inserting && method === 'random' && args.length === 2) {
 		kind = 'QUEUE_INSERT_TIE';
 	} else if (ctx.rtPokemon && method === 'sample') {
-		kind = randomTargetKind(battle); row = SITES.get('sim/side.ts:372');
+		kind = randomTargetKind(battle); row = SITES.get('sim/side.ts:374');
 	} else if (top === 'dragIn' && method === 'sample' && !inHandler) {
-		kind = 'FORCED_SWITCH_PICK'; row = SITES.get('sim/battle.ts:1586');
+		kind = 'FORCED_SWITCH_PICK'; row = SITES.get('sim/battle.ts:1602');
 	} else if (top && !inHandler) {
 		const am = battle.activeMove; const hit = am ? (am.hit || 0) : 0;
 		const isChance100 = method === 'randomChance' && args[1] === 100;
 		const is100 = method === 'random' && args[0] === 100 && args.length === 1;
 		if (top === 'randomizer' && method === 'random' && args[0] === 16) {
 			kind = marks.includes('getConfusionDamage') ? 'CONFUSION_SELFHIT_DAMAGE_ROLL' : 'DAMAGE_ROLL';
-			row = SITES.get('sim/battle.ts:2409');
-		} else if (top === 'hitStepAccuracy' && isChance100) { kind = 'ACCURACY'; row = SITES.get('sim/battle-actions.ts:800'); }
-		else if (top === 'getDamage' && method === 'randomChance' && args[0] === 1) { kind = 'CRIT'; row = SITES.get('sim/battle-actions.ts:1695'); }
-		else if (top === 'secondaries' && is100) { kind = 'SECONDARY'; row = SITES.get('sim/battle-actions.ts:1399'); }
-		else if (top === 'selfDrops' && is100) { kind = 'SELF_EFFECT_ROLL'; row = SITES.get('sim/battle-actions.ts:1381'); }
+			row = SITES.get('sim/battle.ts:2426');
+		} else if (top === 'hitStepAccuracy' && isChance100) { kind = 'ACCURACY'; row = SITES.get('sim/battle-actions.ts:804'); }
+		else if (top === 'getDamage' && method === 'randomChance' && args[0] === 1) { kind = 'CRIT'; row = SITES.get('sim/battle-actions.ts:1699'); }
+		else if (top === 'secondaries' && is100) { kind = 'SECONDARY'; row = SITES.get('sim/battle-actions.ts:1403'); }
+		else if (top === 'selfDrops' && is100) { kind = 'SELF_EFFECT_ROLL'; row = SITES.get('sim/battle-actions.ts:1385'); }
 		else if (top === 'hitStepMoveHitLoop') {
-			if (isChance100 && hit > 1) { kind = 'ACCURACY'; row = SITES.get('data/mods/champions/scripts.ts:507'); }
-			else if (!hit && (method === 'sample' || method === 'random')) { kind = 'MULTIHIT_COUNT'; row = SITES.get('data/mods/champions/scripts.ts:439'); }
+			if (isChance100 && hit > 1) { kind = 'ACCURACY'; row = SITES.get('data/mods/champions/scripts.ts:598'); }
+			else if (!hit && (method === 'sample' || method === 'random')) { kind = 'MULTIHIT_COUNT'; row = SITES.get('data/mods/champions/scripts.ts:530'); }
 		}
 	}
 	if (!kind) {

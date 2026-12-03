@@ -165,6 +165,11 @@
     "order": null,
     "priority": 0,
     "subOrder": 0
+   },
+   "onTryImmunity": {
+    "order": null,
+    "priority": 0,
+    "subOrder": 0
    }
   },
   "bounce": {
@@ -1021,6 +1026,11 @@
    }
   },
   "lastresort": {
+   "onDisableMove": {
+    "order": null,
+    "priority": 0,
+    "subOrder": 0
+   },
    "onTry": {
     "order": null,
     "priority": 0,
@@ -1128,6 +1138,11 @@
   },
   "meanlook": {
    "onHit": {
+    "order": null,
+    "priority": 0,
+    "subOrder": 0
+   },
+   "onTryImmunity": {
     "order": null,
     "priority": 0,
     "subOrder": 0
@@ -1849,6 +1864,11 @@
   },
   "spiderweb": {
    "onHit": {
+    "order": null,
+    "priority": 0,
+    "subOrder": 0
+   },
+   "onTryImmunity": {
     "order": null,
     "priority": 0,
     "subOrder": 0
@@ -3017,11 +3037,6 @@
    }
   },
   "flashfire": {
-   "onEnd": {
-    "order": null,
-    "priority": 0,
-    "subOrder": 7
-   },
    "onTryHit": {
     "order": null,
     "priority": 0,
@@ -4756,6 +4771,13 @@
     "subOrder": 7
    },
    "onTryHit": {
+    "order": null,
+    "priority": 0,
+    "subOrder": 7
+   }
+  },
+  "specialorder": {
+   "onStart": {
     "order": null,
     "priority": 0,
     "subOrder": 7

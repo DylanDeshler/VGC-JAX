@@ -4348,7 +4348,8 @@
    }
   },
   "fnKeys": [
-   "onHit"
+   "onHit",
+   "onTryImmunity"
   ],
   "champions_maxpp": 8,
   "boost_key_order": {
@@ -8409,7 +8410,7 @@
   "ignoreOffensive": false,
   "ignorePositiveDefensive": false,
   "isMax": false,
-  "isNonstandard": "Past",
+  "isNonstandard": null,
   "isZ": false,
   "name": "Conversion",
   "noCopy": false,
@@ -8468,7 +8469,7 @@
   "ignoreOffensive": false,
   "ignorePositiveDefensive": false,
   "isMax": false,
-  "isNonstandard": "Past",
+  "isNonstandard": null,
   "isZ": false,
   "name": "Conversion 2",
   "noCopy": false,
@@ -9492,7 +9493,7 @@
   "ignoreOffensive": false,
   "ignorePositiveDefensive": false,
   "isMax": false,
-  "isNonstandard": "Past",
+  "isNonstandard": null,
   "isZ": false,
   "maxMove": {
    "basePower": 140
@@ -10853,7 +10854,7 @@
   "ignoreOffensive": false,
   "ignorePositiveDefensive": false,
   "isMax": false,
-  "isNonstandard": "Past",
+  "isNonstandard": null,
   "isZ": false,
   "name": "Doodle",
   "noCopy": false,
@@ -11804,7 +11805,7 @@
   "ignoreOffensive": false,
   "ignorePositiveDefensive": false,
   "isMax": false,
-  "isNonstandard": "Past",
+  "isNonstandard": null,
   "isZ": false,
   "maxMove": {
    "basePower": 150
@@ -18029,7 +18030,7 @@
   "ps_maxpp": 8
  },
  "frostbreath": {
-  "accuracy": 90,
+  "accuracy": 100,
   "affectsFainted": false,
   "baseMoveType": "Ice",
   "basePower": 60,
@@ -27048,6 +27049,7 @@
    "basePower": 200
   },
   "fnKeys": [
+   "onDisableMove",
    "onTry"
   ],
   "champions_maxpp": 8,
@@ -28645,7 +28647,7 @@
   "ignoreOffensive": false,
   "ignorePositiveDefensive": false,
   "isMax": false,
-  "isNonstandard": "Past",
+  "isNonstandard": null,
   "isZ": false,
   "maxMove": {
    "basePower": 130
@@ -29086,7 +29088,7 @@
   "ignoreOffensive": false,
   "ignorePositiveDefensive": false,
   "isMax": false,
-  "isNonstandard": "Past",
+  "isNonstandard": null,
   "isZ": false,
   "maxMove": {
    "basePower": 130
@@ -30672,7 +30674,8 @@
    }
   },
   "fnKeys": [
-   "onHit"
+   "onHit",
+   "onTryImmunity"
   ],
   "champions_maxpp": 8,
   "boost_key_order": {
@@ -31288,7 +31291,7 @@
   "ps_maxpp": 20
  },
  "metalsound": {
-  "accuracy": 85,
+  "accuracy": 100,
   "affectsFainted": false,
   "baseMoveType": "Steel",
   "basePower": 0,
@@ -32310,7 +32313,7 @@
   "ignoreOffensive": false,
   "ignorePositiveDefensive": false,
   "isMax": false,
-  "isNonstandard": "Past",
+  "isNonstandard": null,
   "isZ": false,
   "maxMove": {
    "basePower": 130
@@ -34849,7 +34852,7 @@
   "ignoreOffensive": false,
   "ignorePositiveDefensive": false,
   "isMax": false,
-  "isNonstandard": "Past",
+  "isNonstandard": null,
   "isZ": false,
   "maxMove": {
    "basePower": 130
@@ -40987,7 +40990,7 @@
   "ps_maxpp": 20
  },
  "rockslide": {
-  "accuracy": 90,
+  "accuracy": 95,
   "affectsFainted": false,
   "baseMoveType": "Rock",
   "basePower": 75,
@@ -41026,12 +41029,12 @@
   "priority": 0,
   "secondaries": [
    {
-    "chance": 30,
+    "chance": 20,
     "volatileStatus": "flinch"
    }
   ],
   "secondary": {
-   "chance": 30,
+   "chance": 20,
    "volatileStatus": "flinch"
   },
   "sourceEffect": "",
@@ -42703,7 +42706,7 @@
   "ps_maxpp": 20
  },
  "screech": {
-  "accuracy": 85,
+  "accuracy": 100,
   "affectsFainted": false,
   "baseMoveType": "Normal",
   "basePower": 0,
@@ -47283,7 +47286,8 @@
    }
   },
   "fnKeys": [
-   "onHit"
+   "onHit",
+   "onTryImmunity"
   ],
   "champions_maxpp": 12,
   "boost_key_order": {
@@ -48490,7 +48494,7 @@
   "ps_maxpp": 8
  },
  "steelwing": {
-  "accuracy": 90,
+  "accuracy": 100,
   "affectsFainted": false,
   "baseMoveType": "Steel",
   "basePower": 70,
@@ -52631,7 +52635,7 @@
   "ignoreOffensive": false,
   "ignorePositiveDefensive": false,
   "isMax": false,
-  "isNonstandard": "Past",
+  "isNonstandard": null,
   "isZ": false,
   "maxMove": {
    "basePower": 130

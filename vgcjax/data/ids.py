@@ -4,9 +4,9 @@ ID spaces (03 §1) are stage-independent; stage support lives in tables.npz `sup
 """
 # ruff: noqa
 
-DATA_VERSION = "74f34253cf500e1f"
-PS_COMMIT = "d601443456c795f77c6e4f2b5b459167f2b10a3c"
-FORMAT = "gen9championsvgc2026regmc"
+DATA_VERSION = "743d898ca411d3ea"
+PS_COMMIT = "dd7a835cdc34cc02cbbfbc5c2e5dd6e21179ed24"
+FORMAT = "gen9championsvgc2026regmd"
 
 SPECIES = (
     "none", "abomasnow", "abomasnowmega", "absol", "absolmega", "absolmegaz", "aegislash", "aegislashblade",
@@ -19,19 +19,21 @@ SPECIES = (
     "blastoise", "blastoisemega", "blaziken", "blazikenmega", "camerupt", "cameruptmega", "castform", "castformrainy",
     "castformsnowy", "castformsunny", "ceruledge", "chandelure", "chandeluremega", "charizard", "charizardmegax", "charizardmegay",
     "chesnaught", "chesnaughtmega", "chimecho", "chimechomega", "cinderace", "clawitzer", "clefable", "clefablemega",
-    "cofagrigus", "conkeldurr", "corviknight", "crabominable", "crabominablemega", "decidueye", "decidueyehisui", "dedenne",
-    "delphox", "delphoxmega", "diggersby", "ditto", "dragalge", "dragalgemega", "dragapult", "dragonite",
-    "dragonitemega", "drampa", "drampamega", "eelektross", "eelektrossmega", "emboar", "emboarmega", "emolga",
-    "empoleon", "espathra", "espeon", "excadrill", "excadrillmega", "falinks", "falinksmega", "farfetchd",
-    "farigiraf", "feraligatr", "feraligatrmega", "flapple", "flareon", "floetteeternal", "floettemega", "florges",
-    "forretress", "froslass", "froslassmega", "furfrou", "gallade", "gallademega", "garbodor", "garchomp",
-    "garchompmega", "garchompmegaz", "gardevoir", "gardevoirmega", "garganacl", "gengar", "gengarmega", "gholdengo",
-    "glaceon", "glalie", "glaliemega", "glimmora", "glimmoramega", "gliscor", "gogoat", "golisopod",
-    "golisopodmega", "golurk", "golurkmega", "goodra", "goodrahisui", "gourgeist", "gourgeistlarge", "gourgeistsmall",
-    "gourgeistsuper", "grapploct", "greninja", "greninjamega", "grimmsnarl", "gyarados", "gyaradosmega", "hatterene",
-    "hawlucha", "hawluchamega", "heliolisk", "heracross", "heracrossmega", "hippowdon", "houndoom", "houndoommega",
-    "houndstone", "hydrapple", "hydreigon", "incineroar", "indeedee", "indeedeef", "infernape", "inteleon",
-    "jolteon", "kangaskhan", "kangaskhanmega", "kingambit", "kleavor", "klefki", "kommoo", "krookodile",
+    "cobalion", "cofagrigus", "conkeldurr", "corviknight", "crabominable", "crabominablemega", "cryogonal", "decidueye",
+    "decidueyehisui", "dedenne", "delphox", "delphoxmega", "diggersby", "ditto", "dondozo", "dragalge",
+    "dragalgemega", "dragapult", "dragonite", "dragonitemega", "drampa", "drampamega", "eelektross", "eelektrossmega",
+    "emboar", "emboarmega", "emolga", "empoleon", "espathra", "espeon", "excadrill", "excadrillmega",
+    "falinks", "falinksmega", "farfetchd", "farigiraf", "feraligatr", "feraligatrmega", "flamigo", "flapple",
+    "flareon", "floetteeternal", "floettemega", "florges", "flygon", "forretress", "froslass", "froslassmega",
+    "furfrou", "gallade", "gallademega", "garbodor", "garchomp", "garchompmega", "garchompmegaz", "gardevoir",
+    "gardevoirmega", "garganacl", "gengar", "gengarmega", "gholdengo", "glaceon", "glalie", "glaliemega",
+    "glimmora", "glimmoramega", "gliscor", "gogoat", "golisopod", "golisopodmega", "golurk", "golurkmega",
+    "goodra", "goodrahisui", "gourgeist", "gourgeistlarge", "gourgeistsmall", "gourgeistsuper", "grafaiai", "grapploct",
+    "greninja", "greninjaash", "greninjabond", "greninjamega", "grimmsnarl", "grumpig", "gyarados", "gyaradosmega",
+    "hatterene", "hawlucha", "hawluchamega", "heatran", "heatranmega", "heliolisk", "heracross", "heracrossmega",
+    "hippowdon", "houndoom", "houndoommega", "houndstone", "hydrapple", "hydreigon", "incineroar", "indeedee",
+    "indeedeef", "infernape", "inteleon", "jolteon", "kangaskhan", "kangaskhanmega", "kecleon", "kingambit",
+    "kleavor", "klefki", "kommoo", "krookodile", "latias", "latiasmega", "latios", "latiosmega",
     "leafeon", "liepard", "lopunny", "lopunnymega", "lucario", "lucariomega", "lucariomegaz", "luxray",
     "lycanroc", "lycanrocdusk", "lycanrocmidnight", "mabosstiff", "machamp", "malamar", "malamarmega", "mamoswine",
     "manectric", "manectricmega", "maushold", "mausholdfour", "mawile", "mawilemega", "medicham", "medichammega",
@@ -40,25 +42,27 @@ SPECIES = (
     "mudsdale", "musharna", "ninetales", "ninetalesalola", "noivern", "oranguru", "orthworm", "overqwil",
     "palafin", "palafinhero", "pangoro", "passimian", "pawmot", "pelipper", "perrserker", "persian",
     "persianalola", "pidgeot", "pidgeotmega", "pikachu", "pincurchin", "pinsir", "pinsirmega", "politoed",
-    "polteageist", "polteageistantique", "primarina", "pyroar", "pyroarmega", "quaquaval", "qwilfish", "raichu",
-    "raichualola", "raichumegax", "raichumegay", "rampardos", "reuniclus", "rhyperior", "rillaboom", "roserade",
-    "rotom", "rotomfan", "rotomfrost", "rotomheat", "rotommow", "rotomwash", "runerigus", "sableye",
-    "sableyemega", "salamence", "salamencemega", "salazzle", "samurott", "samurotthisui", "sandaconda", "sceptile",
-    "sceptilemega", "scizor", "scizormega", "scolipede", "scolipedemega", "scovillain", "scovillainmega", "scrafty",
-    "scraftymega", "serperior", "sharpedo", "sharpedomega", "simipour", "simisage", "simisear", "sinistcha",
+    "polteageist", "polteageistantique", "porygonz", "primarina", "pyroar", "pyroarmega", "quaquaval", "qwilfish",
+    "raichu", "raichualola", "raichumegax", "raichumegay", "rampardos", "regice", "regidrago", "regieleki",
+    "regigigas", "regirock", "registeel", "reuniclus", "rhyperior", "rillaboom", "roserade", "rotom",
+    "rotomfan", "rotomfrost", "rotomheat", "rotommow", "rotomwash", "runerigus", "sableye", "sableyemega",
+    "salamence", "salamencemega", "salazzle", "samurott", "samurotthisui", "sandaconda", "sceptile", "sceptilemega",
+    "scizor", "scizormega", "scolipede", "scolipedemega", "scovillain", "scovillainmega", "scrafty", "scraftymega",
+    "serperior", "seviper", "sharpedo", "sharpedomega", "simipour", "simisage", "simisear", "sinistcha",
     "sinistchamasterpiece", "sirfetchd", "skarmory", "skarmorymega", "skeledirge", "slowbro", "slowbrogalar", "slowbromega",
     "slowking", "slowkinggalar", "slurpuff", "sneasler", "snorlax", "spiritomb", "squawkabilly", "squawkabillyblue",
     "squawkabillywhite", "squawkabillyyellow", "staraptor", "staraptormega", "starmie", "starmiemega", "steelix", "steelixmega",
-    "stunfisk", "stunfiskgalar", "swalot", "swampert", "swampertmega", "sylveon", "talonflame", "tauros",
-    "taurospaldeaaqua", "taurospaldeablaze", "taurospaldeacombat", "thievul", "tinkaton", "torkoal", "torterra", "toucannon",
-    "toxapex", "toxicroak", "toxtricity", "toxtricitylowkey", "trevenant", "tsareena", "typhlosion", "typhlosionhisui",
-    "tyranitar", "tyranitarmega", "tyrantrum", "umbreon", "vanilluxe", "vaporeon", "venusaur", "venusaurmega",
-    "victreebel", "victreebelmega", "vileplume", "vivillon", "vivillonarchipelago", "vivilloncontinental", "vivillonelegant", "vivillonfancy",
+    "stunfisk", "stunfiskgalar", "swalot", "swampert", "swampertmega", "sylveon", "talonflame", "tatsugiri",
+    "tatsugiricurlymega", "tatsugiridroopy", "tatsugiridroopymega", "tatsugiristretchy", "tatsugiristretchymega", "tauros", "taurospaldeaaqua", "taurospaldeablaze",
+    "taurospaldeacombat", "terrakion", "thievul", "tinkaton", "torkoal", "torterra", "toucannon", "toxapex",
+    "toxicroak", "toxtricity", "toxtricitylowkey", "trevenant", "tsareena", "typhlosion", "typhlosionhisui", "tyranitar",
+    "tyranitarmega", "tyrantrum", "umbreon", "vanilluxe", "vaporeon", "venusaur", "venusaurmega", "victreebel",
+    "victreebelmega", "vileplume", "virizion", "vivillon", "vivillonarchipelago", "vivilloncontinental", "vivillonelegant", "vivillonfancy",
     "vivillongarden", "vivillonhighplains", "vivillonicysnow", "vivillonjungle", "vivillonmarine", "vivillonmodern", "vivillonmonsoon", "vivillonocean",
     "vivillonpokeball", "vivillonpolar", "vivillonriver", "vivillonsandstorm", "vivillonsavanna", "vivillonsun", "vivillontundra", "volcarona",
-    "watchog", "weavile", "whimsicott", "wigglytuff", "wyrdeer", "zoroark", "zoroarkhisui", "alcremiesaltedcream",
-    "florgesblue", "florgesorange", "florgeswhite", "florgesyellow", "furfroudandy", "furfroudebutante", "furfroudiamond", "furfrouheart",
-    "furfroukabuki", "furfroulareine", "furfroumatron", "furfroupharaoh", "furfroustar",
+    "watchog", "weavile", "whimsicott", "wigglytuff", "wyrdeer", "zangoose", "zoroark", "zoroarkhisui",
+    "alcremiesaltedcream", "florgesblue", "florgesorange", "florgeswhite", "florgesyellow", "furfroudandy", "furfroudebutante", "furfroudiamond",
+    "furfrouheart", "furfroukabuki", "furfroulareine", "furfroumatron", "furfroupharaoh", "furfroustar",
 )
 MOVES = (
     "none", "accelerock", "acidarmor", "acidspray", "acrobatics", "acupressure", "aerialace", "afteryou",
@@ -70,114 +74,119 @@ MOVES = (
     "bonerush", "boomburst", "bounce", "bravebird", "breakingswipe", "brickbreak", "brutalswing", "bugbite",
     "bugbuzz", "bulkup", "bulldoze", "bulletpunch", "bulletseed", "burningjealousy", "burnup", "calmmind",
     "ceaselessedge", "charge", "chargebeam", "charm", "chillingwater", "chillyreception", "circlethrow", "clangingscales",
-    "clangoroussoul", "clearsmog", "closecombat", "coaching", "coil", "comeuppance", "confuseray", "copycat",
-    "corrosivegas", "cosmicpower", "cottonguard", "cottonspore", "counter", "courtchange", "covet", "crabhammer",
-    "crosschop", "crosspoison", "crunch", "crushclaw", "curse", "darkestlariat", "darkpulse", "dazzlinggleam",
-    "decorate", "defog", "destinybond", "detect", "dig", "direclaw", "disable", "discharge",
-    "dive", "doubleedge", "doublehit", "doubleshock", "doubleteam", "dracometeor", "dragoncheer", "dragonclaw",
-    "dragondance", "dragondarts", "dragonpulse", "dragonrush", "dragontail", "drainingkiss", "drainpunch", "drillpeck",
-    "drillrun", "drumbeating", "dualwingbeat", "dynamicpunch", "earthpower", "earthquake", "eerieimpulse", "eeriespell",
-    "electricterrain", "electrify", "electroball", "electroshot", "electroweb", "encore", "endeavor", "endure",
-    "energyball", "entrainment", "eruption", "expandingforce", "explosion", "extrasensory", "extremespeed", "facade",
-    "fairylock", "fakeout", "faketears", "featherdance", "feint", "fellstinger", "ficklebeam", "fierydance",
-    "finalgambit", "fireblast", "firefang", "firelash", "firepunch", "firespin", "firstimpression", "fissure",
-    "flail", "flamecharge", "flamethrower", "flareblitz", "flashcannon", "flatter", "fling", "flipturn",
-    "flowertrick", "fly", "flyingpress", "focusblast", "focusenergy", "focuspunch", "followme", "forestscurse",
-    "foulplay", "freezedry", "frenzyplant", "frostbreath", "futuresight", "gastroacid", "gigadrain", "gigaimpact",
-    "gigatonhammer", "glaiverush", "glare", "grassknot", "grassyglide", "grassyterrain", "gravapple", "gravity",
-    "growth", "guardsplit", "guardswap", "guillotine", "gunkshot", "gyroball", "hammerarm", "hardpress",
-    "haze", "headlongrush", "headsmash", "healbell", "healingwish", "healpulse", "heatcrash", "heatwave",
-    "heavyslam", "helpinghand", "hex", "highhorsepower", "highjumpkick", "horndrill", "hornleech", "howl",
-    "hurricane", "hydrocannon", "hydropump", "hyperbeam", "hypervoice", "hypnosis", "icebeam", "icefang",
-    "icehammer", "icepunch", "iceshard", "icespinner", "iciclecrash", "iciclespear", "icywind", "imprison",
-    "infernalparade", "inferno", "infestation", "ingrain", "instruct", "irondefense", "ironhead", "irontail",
-    "jawlock", "jetpunch", "kingsshield", "knockoff", "kowtowcleave", "lashout", "lastresort", "lastrespects",
-    "lavaplume", "leafblade", "leafstorm", "leechlife", "leechseed", "lifedew", "lightofruin", "lightscreen",
-    "liquidation", "lockon", "lowkick", "lowsweep", "luminacrash", "lunge", "machpunch", "magicpowder",
-    "magicroom", "magneticflux", "magnetrise", "makeitrain", "matchagotcha", "meanlook", "megahorn", "megakick",
-    "memento", "metalburst", "metalsound", "meteorassault", "meteorbeam", "meteormash", "milkdrink", "minimize",
-    "mirrorcoat", "mistyexplosion", "mistyterrain", "moonblast", "moonlight", "morningsun", "mortalspin", "mountaingale",
+    "clangoroussoul", "clearsmog", "closecombat", "coaching", "coil", "comeuppance", "confuseray", "conversion",
+    "conversion2", "copycat", "corrosivegas", "cosmicpower", "cottonguard", "cottonspore", "counter", "courtchange",
+    "covet", "crabhammer", "crosschop", "crosspoison", "crunch", "crushclaw", "crushgrip", "curse",
+    "darkestlariat", "darkpulse", "dazzlinggleam", "decorate", "defog", "destinybond", "detect", "dig",
+    "direclaw", "disable", "discharge", "dive", "doodle", "doubleedge", "doublehit", "doubleshock",
+    "doubleteam", "dracometeor", "dragoncheer", "dragonclaw", "dragondance", "dragondarts", "dragonenergy", "dragonpulse",
+    "dragonrush", "dragontail", "drainingkiss", "drainpunch", "drillpeck", "drillrun", "drumbeating", "dualwingbeat",
+    "dynamicpunch", "earthpower", "earthquake", "eerieimpulse", "eeriespell", "electricterrain", "electrify", "electroball",
+    "electroshot", "electroweb", "encore", "endeavor", "endure", "energyball", "entrainment", "eruption",
+    "expandingforce", "explosion", "extrasensory", "extremespeed", "facade", "fairylock", "fakeout", "faketears",
+    "featherdance", "feint", "fellstinger", "ficklebeam", "fierydance", "finalgambit", "fireblast", "firefang",
+    "firelash", "firepunch", "firespin", "firstimpression", "fissure", "flail", "flamecharge", "flamethrower",
+    "flareblitz", "flashcannon", "flatter", "fling", "flipturn", "flowertrick", "fly", "flyingpress",
+    "focusblast", "focusenergy", "focuspunch", "followme", "forestscurse", "foulplay", "freezedry", "frenzyplant",
+    "frostbreath", "futuresight", "gastroacid", "gigadrain", "gigaimpact", "gigatonhammer", "glaiverush", "glare",
+    "grassknot", "grassyglide", "grassyterrain", "gravapple", "gravity", "growth", "guardsplit", "guardswap",
+    "guillotine", "gunkshot", "gyroball", "hammerarm", "hardpress", "haze", "headlongrush", "headsmash",
+    "healbell", "healingwish", "healpulse", "heatcrash", "heatwave", "heavyslam", "helpinghand", "hex",
+    "highhorsepower", "highjumpkick", "horndrill", "hornleech", "howl", "hurricane", "hydrocannon", "hydropump",
+    "hyperbeam", "hypervoice", "hypnosis", "icebeam", "icefang", "icehammer", "icepunch", "iceshard",
+    "icespinner", "iciclecrash", "iciclespear", "icywind", "imprison", "infernalparade", "inferno", "infestation",
+    "ingrain", "instruct", "irondefense", "ironhead", "irontail", "jawlock", "jetpunch", "kingsshield",
+    "knockoff", "kowtowcleave", "lashout", "lastresort", "lastrespects", "lavaplume", "leafblade", "leafstorm",
+    "leechlife", "leechseed", "lifedew", "lightofruin", "lightscreen", "liquidation", "lockon", "lowkick",
+    "lowsweep", "luminacrash", "lunge", "lusterpurge", "machpunch", "magicpowder", "magicroom", "magmastorm",
+    "magneticflux", "magnetrise", "makeitrain", "matchagotcha", "meanlook", "megahorn", "megakick", "memento",
+    "metalburst", "metalsound", "meteorassault", "meteorbeam", "meteormash", "milkdrink", "minimize", "mirrorcoat",
+    "mistball", "mistyexplosion", "mistyterrain", "moonblast", "moonlight", "morningsun", "mortalspin", "mountaingale",
     "muddywater", "mudshot", "mudslap", "mysticalfire", "nastyplot", "nightdaze", "nightshade", "nightslash",
-    "nobleroar", "noretreat", "nuzzle", "octolock", "outrage", "overdrive", "overheat", "painsplit",
-    "paraboliccharge", "partingshot", "payback", "perishsong", "petalblizzard", "petaldance", "phantomforce", "pinmissile",
-    "playrough", "pluck", "poisonfang", "poisonjab", "poisonpowder", "pollenpuff", "poltergeist", "populationbomb",
-    "pounce", "powergem", "powersplit", "powerswap", "powertrick", "powertrip", "powerwhip", "protect",
-    "psychic", "psychicfangs", "psychicnoise", "psychicterrain", "psychocut", "psychup", "psyshieldbash", "psyshock",
-    "pyroball", "quash", "quickattack", "quickguard", "quiverdance", "ragefist", "ragepowder", "ragingbull",
-    "ragingfury", "raindance", "rapidspin", "razorshell", "recover", "recycle", "reflect", "reflecttype",
-    "rest", "reversal", "revivalblessing", "risingvoltage", "roar", "rockblast", "rockpolish", "rockslide",
-    "rocktomb", "rockwrecker", "roleplay", "roost", "round", "sacredsword", "safeguard", "saltcure",
-    "sandstorm", "sandtomb", "scald", "scaleshot", "scaryface", "scorchingsands", "screech", "seedbomb",
-    "seismictoss", "selfdestruct", "shadowball", "shadowclaw", "shadowpunch", "shadowsneak", "shedtail", "sheercold",
-    "shellsidearm", "shellsmash", "shelter", "shiftgear", "simplebeam", "sing", "skillswap", "skittersmack",
-    "skyattack", "slackoff", "slash", "sleeppowder", "sleeptalk", "sludgebomb", "sludgewave", "smackdown",
-    "smartstrike", "snaptrap", "snarl", "snipeshot", "snore", "snowscape", "soak", "solarbeam",
-    "solarblade", "sparklingaria", "speedswap", "spicyextract", "spikes", "spikyshield", "spiritbreak", "spiritshackle",
-    "spite", "spitup", "stealthrock", "steelbeam", "steelroller", "steelwing", "stickyweb", "stockpile",
-    "stompingtantrum", "stoneaxe", "stoneedge", "storedpower", "stormthrow", "strengthsap", "stringshot", "struggle",
-    "strugglebug", "stuffcheeks", "stunspore", "substitute", "suckerpunch", "sunnyday", "supercellslam", "superfang",
-    "superpower", "surf", "swagger", "swallow", "sweetkiss", "sweetscent", "switcheroo", "swordsdance",
-    "synthesis", "syrupbomb", "tailslap", "tailwind", "taunt", "tearfullook", "teatime", "teeterdance",
-    "temperflare", "terrainpulse", "thief", "thrash", "throatchop", "thunder", "thunderbolt", "thunderfang",
-    "thunderpunch", "thunderwave", "tickle", "tidyup", "topsyturvy", "torchsong", "torment", "toxic",
-    "toxicspikes", "toxicthread", "trailblaze", "transform", "triattack", "trick", "trickortreat", "trickroom",
-    "triplearrows", "tripleaxel", "tropkick", "twinbeam", "upperhand", "uproar", "uturn", "vacuumwave",
-    "venoshock", "voltswitch", "volttackle", "waterfall", "waterpulse", "watershuriken", "waterspout", "wavecrash",
-    "weatherball", "whirlpool", "whirlwind", "wideguard", "wildcharge", "willowisp", "wish", "wonderroom",
-    "woodhammer", "worryseed", "wrap", "xscissor", "yawn", "zapcannon", "zenheadbutt", "zingzap",
+    "nobleroar", "noretreat", "nuzzle", "octolock", "orderup", "outrage", "overdrive", "overheat",
+    "painsplit", "paraboliccharge", "partingshot", "payback", "perishsong", "petalblizzard", "petaldance", "phantomforce",
+    "pinmissile", "playrough", "pluck", "poisonfang", "poisonjab", "poisonpowder", "pollenpuff", "poltergeist",
+    "populationbomb", "pounce", "powergem", "powersplit", "powerswap", "powertrick", "powertrip", "powerwhip",
+    "protect", "psychic", "psychicfangs", "psychicnoise", "psychicterrain", "psychocut", "psychup", "psyshieldbash",
+    "psyshock", "pyroball", "quash", "quickattack", "quickguard", "quiverdance", "ragefist", "ragepowder",
+    "ragingbull", "ragingfury", "raindance", "rapidspin", "razorshell", "recover", "recycle", "reflect",
+    "reflecttype", "rest", "reversal", "revivalblessing", "risingvoltage", "roar", "rockblast", "rockpolish",
+    "rockslide", "rocktomb", "rockwrecker", "roleplay", "roost", "round", "sacredsword", "safeguard",
+    "saltcure", "sandstorm", "sandtomb", "scald", "scaleshot", "scaryface", "scorchingsands", "screech",
+    "seedbomb", "seismictoss", "selfdestruct", "shadowball", "shadowclaw", "shadowpunch", "shadowsneak", "shedtail",
+    "sheercold", "shellsidearm", "shellsmash", "shelter", "shiftgear", "simplebeam", "sing", "skillswap",
+    "skittersmack", "skyattack", "slackoff", "slash", "sleeppowder", "sleeptalk", "sludgebomb", "sludgewave",
+    "smackdown", "smartstrike", "snaptrap", "snarl", "snipeshot", "snore", "snowscape", "soak",
+    "solarbeam", "solarblade", "sparklingaria", "speedswap", "spicyextract", "spikes", "spikyshield", "spiritbreak",
+    "spiritshackle", "spite", "spitup", "stealthrock", "steelbeam", "steelroller", "steelwing", "stickyweb",
+    "stockpile", "stompingtantrum", "stoneaxe", "stoneedge", "storedpower", "stormthrow", "strengthsap", "stringshot",
+    "struggle", "strugglebug", "stuffcheeks", "stunspore", "substitute", "suckerpunch", "sunnyday", "supercellslam",
+    "superfang", "superpower", "surf", "swagger", "swallow", "sweetkiss", "sweetscent", "switcheroo",
+    "swordsdance", "synthesis", "syrupbomb", "tailslap", "tailwind", "taunt", "tearfullook", "teatime",
+    "teeterdance", "temperflare", "terrainpulse", "thief", "thrash", "throatchop", "thunder", "thunderbolt",
+    "thundercage", "thunderfang", "thunderpunch", "thunderwave", "tickle", "tidyup", "topsyturvy", "torchsong",
+    "torment", "toxic", "toxicspikes", "toxicthread", "trailblaze", "transform", "triattack", "trick",
+    "trickortreat", "trickroom", "triplearrows", "tripleaxel", "tropkick", "twinbeam", "upperhand", "uproar",
+    "uturn", "vacuumwave", "venoshock", "voltswitch", "volttackle", "waterfall", "waterpulse", "watershuriken",
+    "waterspout", "wavecrash", "weatherball", "whirlpool", "whirlwind", "wideguard", "wildcharge", "willowisp",
+    "wish", "wonderroom", "woodhammer", "worryseed", "wrap", "xscissor", "yawn", "zapcannon",
+    "zenheadbutt", "zingzap",
 )
 ABILITIES = (
     "none", "adaptability", "aerilate", "aftermath", "analytic", "angerpoint", "anticipation", "armortail",
     "aromaveil", "auraguard", "battlearmor", "battlebond", "berserk", "bigpecks", "blaze", "bulletproof",
-    "cheekpouch", "chlorophyll", "clearbody", "cloudnine", "competitive", "compoundeyes", "contrary", "corrosion",
-    "cudchew", "curiousmedicine", "cursedbody", "cutecharm", "damp", "defiant", "disguise", "dragonize",
-    "drizzle", "drought", "dryskin", "earlybird", "eartheater", "eelevate", "effectspore", "electricsurge",
-    "electromorphosis", "emergencyexit", "fairyaura", "filter", "firemane", "flamebody", "flashfire", "flowerveil",
-    "fluffy", "forecast", "forewarn", "friendguard", "frisk", "furcoat", "galewings", "gluttony",
-    "goodasgold", "gooey", "grasspelt", "grassysurge", "guarddog", "guts", "harvest", "healer",
-    "heatproof", "heavymetal", "hospitality", "hugepower", "hungerswitch", "hustle", "hydration", "hypercutter",
-    "icebody", "illuminate", "illusion", "immunity", "imposter", "infiltrator", "innardsout", "innerfocus",
-    "insomnia", "intimidate", "ironfist", "justified", "keeneye", "klutz", "leafguard", "levitate",
-    "libero", "lightmetal", "lightningrod", "limber", "liquidooze", "liquidvoice", "longreach", "magicbounce",
-    "magicguard", "magician", "magmaarmor", "marvelscale", "megalauncher", "megasol", "merciless", "mimicry",
-    "minus", "mirrorarmor", "moldbreaker", "moody", "motordrive", "moxie", "multiscale", "mummy",
-    "naturalcure", "noguard", "oblivious", "opportunist", "overcoat", "overgrow", "owntempo", "parentalbond",
-    "pickpocket", "pickup", "piercingdrill", "pixilate", "plus", "poisonheal", "poisonpoint", "poisontouch",
-    "prankster", "pressure", "protean", "psychicsurge", "punkrock", "purepower", "purifyingsalt", "queenlymajesty",
-    "quickdraw", "quickfeet", "raindish", "rattled", "receiver", "reckless", "refrigerate", "regenerator",
-    "ripen", "rivalry", "rockhead", "roughskin", "runaway", "sandforce", "sandrush", "sandspit",
-    "sandstream", "sandveil", "sapsipper", "scrappy", "screencleaner", "seedsower", "shadowtag", "sharpness",
-    "shedskin", "sheerforce", "shellarmor", "shielddust", "skilllink", "slushrush", "sniper", "snowcloak",
-    "snowwarning", "solarpower", "solidrock", "soundproof", "speedboost", "spicyspray", "stakeout", "stall",
-    "stalwart", "stamina", "stancechange", "static", "steadfast", "steelyspirit", "stench", "stickyhold",
+    "cheekpouch", "chlorophyll", "clearbody", "cloudnine", "colorchange", "commander", "competitive", "compoundeyes",
+    "contrary", "corrosion", "costar", "cudchew", "curiousmedicine", "cursedbody", "cutecharm", "damp",
+    "defiant", "disguise", "download", "dragonize", "dragonsmaw", "drizzle", "drought", "dryskin",
+    "earlybird", "eartheater", "eelevate", "effectspore", "electricsurge", "electromorphosis", "emergencyexit", "fairyaura",
+    "filter", "firemane", "flamebody", "flashfire", "flowerveil", "fluffy", "forecast", "forewarn",
+    "friendguard", "frisk", "furcoat", "galewings", "gluttony", "goodasgold", "gooey", "grasspelt",
+    "grassysurge", "guarddog", "guts", "harvest", "healer", "heatproof", "heavymetal", "hospitality",
+    "hugepower", "hungerswitch", "hustle", "hydration", "hypercutter", "icebody", "illuminate", "illusion",
+    "immunity", "imposter", "infiltrator", "innardsout", "innerfocus", "insomnia", "intimidate", "ironfist",
+    "justified", "keeneye", "klutz", "leafguard", "levitate", "libero", "lightmetal", "lightningrod",
+    "limber", "liquidooze", "liquidvoice", "longreach", "magicbounce", "magicguard", "magician", "magmaarmor",
+    "marvelscale", "megalauncher", "megasol", "merciless", "mimicry", "minus", "mirrorarmor", "moldbreaker",
+    "moody", "motordrive", "moxie", "multiscale", "mummy", "naturalcure", "noguard", "oblivious",
+    "opportunist", "overcoat", "overgrow", "owntempo", "parentalbond", "pickpocket", "pickup", "piercingdrill",
+    "pixilate", "plus", "poisonheal", "poisonpoint", "poisontouch", "prankster", "pressure", "protean",
+    "psychicsurge", "punkrock", "purepower", "purifyingsalt", "queenlymajesty", "quickdraw", "quickfeet", "raindish",
+    "rattled", "receiver", "reckless", "refrigerate", "regenerator", "ripen", "rivalry", "rockhead",
+    "roughskin", "runaway", "sandforce", "sandrush", "sandspit", "sandstream", "sandveil", "sapsipper",
+    "scrappy", "screencleaner", "seedsower", "shadowtag", "sharpness", "shedskin", "sheerforce", "shellarmor",
+    "shielddust", "skilllink", "slowstart", "slushrush", "sniper", "snowcloak", "snowwarning", "solarpower",
+    "solidrock", "soundproof", "specialorder", "speedboost", "spicyspray", "stakeout", "stall", "stalwart",
+    "stamina", "stancechange", "static", "steadfast", "steelyspirit", "stench", "stickyhold", "stormdrain",
     "strongjaw", "sturdy", "suctioncups", "superluck", "supersweetsyrup", "supremeoverlord", "surgesurfer", "swarm",
     "sweetveil", "swiftswim", "symbiosis", "synchronize", "tangledfeet", "technician", "telepathy", "thermalexchange",
-    "thickfat", "torrent", "toughclaws", "toxicdebris", "trace", "unaware", "unburden", "unnerve",
-    "unseenfist", "vitalspirit", "voltabsorb", "wanderingspirit", "waterabsorb", "waterbubble", "weakarmor", "whitesmoke",
-    "zerotohero", "simple",
+    "thickfat", "torrent", "toughclaws", "toxicboost", "toxicdebris", "trace", "transistor", "unaware",
+    "unburden", "unnerve", "unseenfist", "vitalspirit", "voltabsorb", "wanderingspirit", "waterabsorb", "waterbubble",
+    "watercompaction", "waterveil", "weakarmor", "whitesmoke", "zerotohero", "simple",
 )
 ITEMS = (
-    "none", "abomasite", "absolite", "absolitez", "aerodactylite", "aggronite", "airballoon", "alakazite",
-    "altarianite", "ampharosite", "aspearberry", "audinite", "babiriberry", "banettite", "barbaracite", "baxcalibrite",
-    "beedrillite", "bigroot", "bindingband", "blackbelt", "blackglasses", "blastoisinite", "blazikenite", "brightpowder",
-    "cameruptite", "chandelurite", "charcoal", "charizarditex", "charizarditey", "chartiberry", "cheriberry", "chesnaughtite",
-    "chestoberry", "chilanberry", "chimechite", "choicescarf", "chopleberry", "clefablite", "cobaberry", "colburberry",
-    "crabominite", "damprock", "delphoxite", "dragalgite", "dragonfang", "dragoninite", "drampanite", "eelektrossite",
-    "ejectbutton", "electricseed", "emboarite", "excadrite", "expertbelt", "fairyfeather", "falinksite", "feraligite",
-    "floettite", "focusband", "focussash", "froslassite", "galladite", "garchompite", "garchompitez", "gardevoirite",
-    "gengarite", "glalitite", "glimmoranite", "golisopite", "golurkite", "grassyseed", "greninjite", "gyaradosite",
-    "habanberry", "hardstone", "hawluchanite", "heatrock", "heracronite", "houndoominite", "icyrock", "ironball",
-    "kangaskhanite", "kasibberry", "kebiaberry", "kingsrock", "leek", "leftovers", "leppaberry", "lifeorb",
+    "none", "abomasite", "absolite", "absolitez", "adrenalineorb", "aerodactylite", "aggronite", "airballoon",
+    "alakazite", "altarianite", "ampharosite", "aspearberry", "assaultvest", "audinite", "babiriberry", "banettite",
+    "barbaracite", "baxcalibrite", "beedrillite", "bigroot", "bindingband", "blackbelt", "blackglasses", "blastoisinite",
+    "blazikenite", "brightpowder", "cameruptite", "chandelurite", "charcoal", "charizarditex", "charizarditey", "chartiberry",
+    "cheriberry", "chesnaughtite", "chestoberry", "chilanberry", "chimechite", "choiceband", "choicescarf", "choicespecs",
+    "chopleberry", "clefablite", "cobaberry", "colburberry", "crabominite", "damprock", "delphoxite", "dragalgite",
+    "dragonfang", "dragoninite", "drampanite", "eelektrossite", "ejectbutton", "electricseed", "emboarite", "excadrite",
+    "expertbelt", "fairyfeather", "falinksite", "feraligite", "flameorb", "floettite", "focusband", "focussash",
+    "froslassite", "galladite", "garchompite", "garchompitez", "gardevoirite", "gengarite", "glalitite", "glimmoranite",
+    "golisopite", "golurkite", "grassyseed", "greninjite", "gyaradosite", "habanberry", "hardstone", "hawluchanite",
+    "heatranite", "heatrock", "heracronite", "houndoominite", "icyrock", "ironball", "kangaskhanite", "kasibberry",
+    "kebiaberry", "kingsrock", "latiasite", "latiosite", "leek", "leftovers", "leppaberry", "lifeorb",
     "lightball", "lightclay", "lopunnite", "lucarionite", "lucarionitez", "lumberry", "magnet", "malamarite",
     "manectite", "mawilite", "medichamite", "meganiumite", "mentalherb", "meowsticite", "metagrossite", "metalcoat",
-    "metronome", "miracleseed", "mistyseed", "muscleband", "mysticwater", "nevermeltice", "normalgem", "occaberry",
-    "oranberry", "passhoberry", "payapaberry", "pechaberry", "persimberry", "pidgeotite", "pinsirite", "poisonbarb",
-    "psychicseed", "pyroarite", "quickclaw", "raichunitex", "raichunitey", "rawstberry", "redcard", "rindoberry",
-    "rockyhelmet", "roseliberry", "sablenite", "salamencite", "sceptilite", "scizorite", "scolipite", "scopelens",
-    "scovillainite", "scraftinite", "sharpbeak", "sharpedonite", "shedshell", "shellbell", "shucaberry", "silkscarf",
-    "silverpowder", "sitrusberry", "skarmorite", "slowbronite", "smoothrock", "softsand", "spelltag", "staraptite",
-    "starminite", "steelixite", "swampertite", "tangaberry", "terrainextender", "twistedspoon", "tyranitarite", "venusaurite",
-    "victreebelite", "wacanberry", "whiteherb", "widelens", "wiseglasses", "yacheberry", "zoomlens",
+    "metronome", "miracleseed", "mirrorherb", "mistyseed", "muscleband", "mysticwater", "nevermeltice", "normalgem",
+    "occaberry", "oranberry", "passhoberry", "payapaberry", "pechaberry", "persimberry", "pidgeotite", "pinsirite",
+    "poisonbarb", "psychicseed", "pyroarite", "quickclaw", "raichunitex", "raichunitey", "rawstberry", "redcard",
+    "rindoberry", "rockyhelmet", "roseliberry", "sablenite", "salamencite", "sceptilite", "scizorite", "scolipite",
+    "scopelens", "scovillainite", "scraftinite", "sharpbeak", "sharpedonite", "shedshell", "shellbell", "shucaberry",
+    "silkscarf", "silverpowder", "sitrusberry", "skarmorite", "slowbronite", "smoothrock", "softsand", "spelltag",
+    "staraptite", "starminite", "steelixite", "swampertite", "tangaberry", "tatsugirinite", "terrainextender", "toxicorb",
+    "twistedspoon", "tyranitarite", "venusaurite", "victreebelite", "wacanberry", "weaknesspolicy", "whiteherb", "widelens",
+    "wiseglasses", "yacheberry", "zoomlens",
 )
 CONDITIONS = (
     "none", "brn", "par", "psn", "tox", "slp", "frz", "fnt",
@@ -281,323 +290,356 @@ SPECIES_CINDERACE = 76
 SPECIES_CLAWITZER = 77
 SPECIES_CLEFABLE = 78
 SPECIES_CLEFABLEMEGA = 79
-SPECIES_COFAGRIGUS = 80
-SPECIES_CONKELDURR = 81
-SPECIES_CORVIKNIGHT = 82
-SPECIES_CRABOMINABLE = 83
-SPECIES_CRABOMINABLEMEGA = 84
-SPECIES_DECIDUEYE = 85
-SPECIES_DECIDUEYEHISUI = 86
-SPECIES_DEDENNE = 87
-SPECIES_DELPHOX = 88
-SPECIES_DELPHOXMEGA = 89
-SPECIES_DIGGERSBY = 90
-SPECIES_DITTO = 91
-SPECIES_DRAGALGE = 92
-SPECIES_DRAGALGEMEGA = 93
-SPECIES_DRAGAPULT = 94
-SPECIES_DRAGONITE = 95
-SPECIES_DRAGONITEMEGA = 96
-SPECIES_DRAMPA = 97
-SPECIES_DRAMPAMEGA = 98
-SPECIES_EELEKTROSS = 99
-SPECIES_EELEKTROSSMEGA = 100
-SPECIES_EMBOAR = 101
-SPECIES_EMBOARMEGA = 102
-SPECIES_EMOLGA = 103
-SPECIES_EMPOLEON = 104
-SPECIES_ESPATHRA = 105
-SPECIES_ESPEON = 106
-SPECIES_EXCADRILL = 107
-SPECIES_EXCADRILLMEGA = 108
-SPECIES_FALINKS = 109
-SPECIES_FALINKSMEGA = 110
-SPECIES_FARFETCHD = 111
-SPECIES_FARIGIRAF = 112
-SPECIES_FERALIGATR = 113
-SPECIES_FERALIGATRMEGA = 114
-SPECIES_FLAPPLE = 115
-SPECIES_FLAREON = 116
-SPECIES_FLOETTEETERNAL = 117
-SPECIES_FLOETTEMEGA = 118
-SPECIES_FLORGES = 119
-SPECIES_FORRETRESS = 120
-SPECIES_FROSLASS = 121
-SPECIES_FROSLASSMEGA = 122
-SPECIES_FURFROU = 123
-SPECIES_GALLADE = 124
-SPECIES_GALLADEMEGA = 125
-SPECIES_GARBODOR = 126
-SPECIES_GARCHOMP = 127
-SPECIES_GARCHOMPMEGA = 128
-SPECIES_GARCHOMPMEGAZ = 129
-SPECIES_GARDEVOIR = 130
-SPECIES_GARDEVOIRMEGA = 131
-SPECIES_GARGANACL = 132
-SPECIES_GENGAR = 133
-SPECIES_GENGARMEGA = 134
-SPECIES_GHOLDENGO = 135
-SPECIES_GLACEON = 136
-SPECIES_GLALIE = 137
-SPECIES_GLALIEMEGA = 138
-SPECIES_GLIMMORA = 139
-SPECIES_GLIMMORAMEGA = 140
-SPECIES_GLISCOR = 141
-SPECIES_GOGOAT = 142
-SPECIES_GOLISOPOD = 143
-SPECIES_GOLISOPODMEGA = 144
-SPECIES_GOLURK = 145
-SPECIES_GOLURKMEGA = 146
-SPECIES_GOODRA = 147
-SPECIES_GOODRAHISUI = 148
-SPECIES_GOURGEIST = 149
-SPECIES_GOURGEISTLARGE = 150
-SPECIES_GOURGEISTSMALL = 151
-SPECIES_GOURGEISTSUPER = 152
-SPECIES_GRAPPLOCT = 153
-SPECIES_GRENINJA = 154
-SPECIES_GRENINJAMEGA = 155
-SPECIES_GRIMMSNARL = 156
-SPECIES_GYARADOS = 157
-SPECIES_GYARADOSMEGA = 158
-SPECIES_HATTERENE = 159
-SPECIES_HAWLUCHA = 160
-SPECIES_HAWLUCHAMEGA = 161
-SPECIES_HELIOLISK = 162
-SPECIES_HERACROSS = 163
-SPECIES_HERACROSSMEGA = 164
-SPECIES_HIPPOWDON = 165
-SPECIES_HOUNDOOM = 166
-SPECIES_HOUNDOOMMEGA = 167
-SPECIES_HOUNDSTONE = 168
-SPECIES_HYDRAPPLE = 169
-SPECIES_HYDREIGON = 170
-SPECIES_INCINEROAR = 171
-SPECIES_INDEEDEE = 172
-SPECIES_INDEEDEEF = 173
-SPECIES_INFERNAPE = 174
-SPECIES_INTELEON = 175
-SPECIES_JOLTEON = 176
-SPECIES_KANGASKHAN = 177
-SPECIES_KANGASKHANMEGA = 178
-SPECIES_KINGAMBIT = 179
-SPECIES_KLEAVOR = 180
-SPECIES_KLEFKI = 181
-SPECIES_KOMMOO = 182
-SPECIES_KROOKODILE = 183
-SPECIES_LEAFEON = 184
-SPECIES_LIEPARD = 185
-SPECIES_LOPUNNY = 186
-SPECIES_LOPUNNYMEGA = 187
-SPECIES_LUCARIO = 188
-SPECIES_LUCARIOMEGA = 189
-SPECIES_LUCARIOMEGAZ = 190
-SPECIES_LUXRAY = 191
-SPECIES_LYCANROC = 192
-SPECIES_LYCANROCDUSK = 193
-SPECIES_LYCANROCMIDNIGHT = 194
-SPECIES_MABOSSTIFF = 195
-SPECIES_MACHAMP = 196
-SPECIES_MALAMAR = 197
-SPECIES_MALAMARMEGA = 198
-SPECIES_MAMOSWINE = 199
-SPECIES_MANECTRIC = 200
-SPECIES_MANECTRICMEGA = 201
-SPECIES_MAUSHOLD = 202
-SPECIES_MAUSHOLDFOUR = 203
-SPECIES_MAWILE = 204
-SPECIES_MAWILEMEGA = 205
-SPECIES_MEDICHAM = 206
-SPECIES_MEDICHAMMEGA = 207
-SPECIES_MEGANIUM = 208
-SPECIES_MEGANIUMMEGA = 209
-SPECIES_MEOWSCARADA = 210
-SPECIES_MEOWSTIC = 211
-SPECIES_MEOWSTICF = 212
-SPECIES_MEOWSTICFMEGA = 213
-SPECIES_MEOWSTICMMEGA = 214
-SPECIES_METAGROSS = 215
-SPECIES_METAGROSSMEGA = 216
-SPECIES_MILOTIC = 217
-SPECIES_MIMIKYU = 218
-SPECIES_MIMIKYUBUSTED = 219
-SPECIES_MORPEKO = 220
-SPECIES_MORPEKOHANGRY = 221
-SPECIES_MRMIME = 222
-SPECIES_MRRIME = 223
-SPECIES_MUDSDALE = 224
-SPECIES_MUSHARNA = 225
-SPECIES_NINETALES = 226
-SPECIES_NINETALESALOLA = 227
-SPECIES_NOIVERN = 228
-SPECIES_ORANGURU = 229
-SPECIES_ORTHWORM = 230
-SPECIES_OVERQWIL = 231
-SPECIES_PALAFIN = 232
-SPECIES_PALAFINHERO = 233
-SPECIES_PANGORO = 234
-SPECIES_PASSIMIAN = 235
-SPECIES_PAWMOT = 236
-SPECIES_PELIPPER = 237
-SPECIES_PERRSERKER = 238
-SPECIES_PERSIAN = 239
-SPECIES_PERSIANALOLA = 240
-SPECIES_PIDGEOT = 241
-SPECIES_PIDGEOTMEGA = 242
-SPECIES_PIKACHU = 243
-SPECIES_PINCURCHIN = 244
-SPECIES_PINSIR = 245
-SPECIES_PINSIRMEGA = 246
-SPECIES_POLITOED = 247
-SPECIES_POLTEAGEIST = 248
-SPECIES_POLTEAGEISTANTIQUE = 249
-SPECIES_PRIMARINA = 250
-SPECIES_PYROAR = 251
-SPECIES_PYROARMEGA = 252
-SPECIES_QUAQUAVAL = 253
-SPECIES_QWILFISH = 254
-SPECIES_RAICHU = 255
-SPECIES_RAICHUALOLA = 256
-SPECIES_RAICHUMEGAX = 257
-SPECIES_RAICHUMEGAY = 258
-SPECIES_RAMPARDOS = 259
-SPECIES_REUNICLUS = 260
-SPECIES_RHYPERIOR = 261
-SPECIES_RILLABOOM = 262
-SPECIES_ROSERADE = 263
-SPECIES_ROTOM = 264
-SPECIES_ROTOMFAN = 265
-SPECIES_ROTOMFROST = 266
-SPECIES_ROTOMHEAT = 267
-SPECIES_ROTOMMOW = 268
-SPECIES_ROTOMWASH = 269
-SPECIES_RUNERIGUS = 270
-SPECIES_SABLEYE = 271
-SPECIES_SABLEYEMEGA = 272
-SPECIES_SALAMENCE = 273
-SPECIES_SALAMENCEMEGA = 274
-SPECIES_SALAZZLE = 275
-SPECIES_SAMUROTT = 276
-SPECIES_SAMUROTTHISUI = 277
-SPECIES_SANDACONDA = 278
-SPECIES_SCEPTILE = 279
-SPECIES_SCEPTILEMEGA = 280
-SPECIES_SCIZOR = 281
-SPECIES_SCIZORMEGA = 282
-SPECIES_SCOLIPEDE = 283
-SPECIES_SCOLIPEDEMEGA = 284
-SPECIES_SCOVILLAIN = 285
-SPECIES_SCOVILLAINMEGA = 286
-SPECIES_SCRAFTY = 287
-SPECIES_SCRAFTYMEGA = 288
-SPECIES_SERPERIOR = 289
-SPECIES_SHARPEDO = 290
-SPECIES_SHARPEDOMEGA = 291
-SPECIES_SIMIPOUR = 292
-SPECIES_SIMISAGE = 293
-SPECIES_SIMISEAR = 294
-SPECIES_SINISTCHA = 295
-SPECIES_SINISTCHAMASTERPIECE = 296
-SPECIES_SIRFETCHD = 297
-SPECIES_SKARMORY = 298
-SPECIES_SKARMORYMEGA = 299
-SPECIES_SKELEDIRGE = 300
-SPECIES_SLOWBRO = 301
-SPECIES_SLOWBROGALAR = 302
-SPECIES_SLOWBROMEGA = 303
-SPECIES_SLOWKING = 304
-SPECIES_SLOWKINGGALAR = 305
-SPECIES_SLURPUFF = 306
-SPECIES_SNEASLER = 307
-SPECIES_SNORLAX = 308
-SPECIES_SPIRITOMB = 309
-SPECIES_SQUAWKABILLY = 310
-SPECIES_SQUAWKABILLYBLUE = 311
-SPECIES_SQUAWKABILLYWHITE = 312
-SPECIES_SQUAWKABILLYYELLOW = 313
-SPECIES_STARAPTOR = 314
-SPECIES_STARAPTORMEGA = 315
-SPECIES_STARMIE = 316
-SPECIES_STARMIEMEGA = 317
-SPECIES_STEELIX = 318
-SPECIES_STEELIXMEGA = 319
-SPECIES_STUNFISK = 320
-SPECIES_STUNFISKGALAR = 321
-SPECIES_SWALOT = 322
-SPECIES_SWAMPERT = 323
-SPECIES_SWAMPERTMEGA = 324
-SPECIES_SYLVEON = 325
-SPECIES_TALONFLAME = 326
-SPECIES_TAUROS = 327
-SPECIES_TAUROSPALDEAAQUA = 328
-SPECIES_TAUROSPALDEABLAZE = 329
-SPECIES_TAUROSPALDEACOMBAT = 330
-SPECIES_THIEVUL = 331
-SPECIES_TINKATON = 332
-SPECIES_TORKOAL = 333
-SPECIES_TORTERRA = 334
-SPECIES_TOUCANNON = 335
-SPECIES_TOXAPEX = 336
-SPECIES_TOXICROAK = 337
-SPECIES_TOXTRICITY = 338
-SPECIES_TOXTRICITYLOWKEY = 339
-SPECIES_TREVENANT = 340
-SPECIES_TSAREENA = 341
-SPECIES_TYPHLOSION = 342
-SPECIES_TYPHLOSIONHISUI = 343
-SPECIES_TYRANITAR = 344
-SPECIES_TYRANITARMEGA = 345
-SPECIES_TYRANTRUM = 346
-SPECIES_UMBREON = 347
-SPECIES_VANILLUXE = 348
-SPECIES_VAPOREON = 349
-SPECIES_VENUSAUR = 350
-SPECIES_VENUSAURMEGA = 351
-SPECIES_VICTREEBEL = 352
-SPECIES_VICTREEBELMEGA = 353
-SPECIES_VILEPLUME = 354
-SPECIES_VIVILLON = 355
-SPECIES_VIVILLONARCHIPELAGO = 356
-SPECIES_VIVILLONCONTINENTAL = 357
-SPECIES_VIVILLONELEGANT = 358
-SPECIES_VIVILLONFANCY = 359
-SPECIES_VIVILLONGARDEN = 360
-SPECIES_VIVILLONHIGHPLAINS = 361
-SPECIES_VIVILLONICYSNOW = 362
-SPECIES_VIVILLONJUNGLE = 363
-SPECIES_VIVILLONMARINE = 364
-SPECIES_VIVILLONMODERN = 365
-SPECIES_VIVILLONMONSOON = 366
-SPECIES_VIVILLONOCEAN = 367
-SPECIES_VIVILLONPOKEBALL = 368
-SPECIES_VIVILLONPOLAR = 369
-SPECIES_VIVILLONRIVER = 370
-SPECIES_VIVILLONSANDSTORM = 371
-SPECIES_VIVILLONSAVANNA = 372
-SPECIES_VIVILLONSUN = 373
-SPECIES_VIVILLONTUNDRA = 374
-SPECIES_VOLCARONA = 375
-SPECIES_WATCHOG = 376
-SPECIES_WEAVILE = 377
-SPECIES_WHIMSICOTT = 378
-SPECIES_WIGGLYTUFF = 379
-SPECIES_WYRDEER = 380
-SPECIES_ZOROARK = 381
-SPECIES_ZOROARKHISUI = 382
-SPECIES_ALCREMIESALTEDCREAM = 383
-SPECIES_FLORGESBLUE = 384
-SPECIES_FLORGESORANGE = 385
-SPECIES_FLORGESWHITE = 386
-SPECIES_FLORGESYELLOW = 387
-SPECIES_FURFROUDANDY = 388
-SPECIES_FURFROUDEBUTANTE = 389
-SPECIES_FURFROUDIAMOND = 390
-SPECIES_FURFROUHEART = 391
-SPECIES_FURFROUKABUKI = 392
-SPECIES_FURFROULAREINE = 393
-SPECIES_FURFROUMATRON = 394
-SPECIES_FURFROUPHARAOH = 395
-SPECIES_FURFROUSTAR = 396
+SPECIES_COBALION = 80
+SPECIES_COFAGRIGUS = 81
+SPECIES_CONKELDURR = 82
+SPECIES_CORVIKNIGHT = 83
+SPECIES_CRABOMINABLE = 84
+SPECIES_CRABOMINABLEMEGA = 85
+SPECIES_CRYOGONAL = 86
+SPECIES_DECIDUEYE = 87
+SPECIES_DECIDUEYEHISUI = 88
+SPECIES_DEDENNE = 89
+SPECIES_DELPHOX = 90
+SPECIES_DELPHOXMEGA = 91
+SPECIES_DIGGERSBY = 92
+SPECIES_DITTO = 93
+SPECIES_DONDOZO = 94
+SPECIES_DRAGALGE = 95
+SPECIES_DRAGALGEMEGA = 96
+SPECIES_DRAGAPULT = 97
+SPECIES_DRAGONITE = 98
+SPECIES_DRAGONITEMEGA = 99
+SPECIES_DRAMPA = 100
+SPECIES_DRAMPAMEGA = 101
+SPECIES_EELEKTROSS = 102
+SPECIES_EELEKTROSSMEGA = 103
+SPECIES_EMBOAR = 104
+SPECIES_EMBOARMEGA = 105
+SPECIES_EMOLGA = 106
+SPECIES_EMPOLEON = 107
+SPECIES_ESPATHRA = 108
+SPECIES_ESPEON = 109
+SPECIES_EXCADRILL = 110
+SPECIES_EXCADRILLMEGA = 111
+SPECIES_FALINKS = 112
+SPECIES_FALINKSMEGA = 113
+SPECIES_FARFETCHD = 114
+SPECIES_FARIGIRAF = 115
+SPECIES_FERALIGATR = 116
+SPECIES_FERALIGATRMEGA = 117
+SPECIES_FLAMIGO = 118
+SPECIES_FLAPPLE = 119
+SPECIES_FLAREON = 120
+SPECIES_FLOETTEETERNAL = 121
+SPECIES_FLOETTEMEGA = 122
+SPECIES_FLORGES = 123
+SPECIES_FLYGON = 124
+SPECIES_FORRETRESS = 125
+SPECIES_FROSLASS = 126
+SPECIES_FROSLASSMEGA = 127
+SPECIES_FURFROU = 128
+SPECIES_GALLADE = 129
+SPECIES_GALLADEMEGA = 130
+SPECIES_GARBODOR = 131
+SPECIES_GARCHOMP = 132
+SPECIES_GARCHOMPMEGA = 133
+SPECIES_GARCHOMPMEGAZ = 134
+SPECIES_GARDEVOIR = 135
+SPECIES_GARDEVOIRMEGA = 136
+SPECIES_GARGANACL = 137
+SPECIES_GENGAR = 138
+SPECIES_GENGARMEGA = 139
+SPECIES_GHOLDENGO = 140
+SPECIES_GLACEON = 141
+SPECIES_GLALIE = 142
+SPECIES_GLALIEMEGA = 143
+SPECIES_GLIMMORA = 144
+SPECIES_GLIMMORAMEGA = 145
+SPECIES_GLISCOR = 146
+SPECIES_GOGOAT = 147
+SPECIES_GOLISOPOD = 148
+SPECIES_GOLISOPODMEGA = 149
+SPECIES_GOLURK = 150
+SPECIES_GOLURKMEGA = 151
+SPECIES_GOODRA = 152
+SPECIES_GOODRAHISUI = 153
+SPECIES_GOURGEIST = 154
+SPECIES_GOURGEISTLARGE = 155
+SPECIES_GOURGEISTSMALL = 156
+SPECIES_GOURGEISTSUPER = 157
+SPECIES_GRAFAIAI = 158
+SPECIES_GRAPPLOCT = 159
+SPECIES_GRENINJA = 160
+SPECIES_GRENINJAASH = 161
+SPECIES_GRENINJABOND = 162
+SPECIES_GRENINJAMEGA = 163
+SPECIES_GRIMMSNARL = 164
+SPECIES_GRUMPIG = 165
+SPECIES_GYARADOS = 166
+SPECIES_GYARADOSMEGA = 167
+SPECIES_HATTERENE = 168
+SPECIES_HAWLUCHA = 169
+SPECIES_HAWLUCHAMEGA = 170
+SPECIES_HEATRAN = 171
+SPECIES_HEATRANMEGA = 172
+SPECIES_HELIOLISK = 173
+SPECIES_HERACROSS = 174
+SPECIES_HERACROSSMEGA = 175
+SPECIES_HIPPOWDON = 176
+SPECIES_HOUNDOOM = 177
+SPECIES_HOUNDOOMMEGA = 178
+SPECIES_HOUNDSTONE = 179
+SPECIES_HYDRAPPLE = 180
+SPECIES_HYDREIGON = 181
+SPECIES_INCINEROAR = 182
+SPECIES_INDEEDEE = 183
+SPECIES_INDEEDEEF = 184
+SPECIES_INFERNAPE = 185
+SPECIES_INTELEON = 186
+SPECIES_JOLTEON = 187
+SPECIES_KANGASKHAN = 188
+SPECIES_KANGASKHANMEGA = 189
+SPECIES_KECLEON = 190
+SPECIES_KINGAMBIT = 191
+SPECIES_KLEAVOR = 192
+SPECIES_KLEFKI = 193
+SPECIES_KOMMOO = 194
+SPECIES_KROOKODILE = 195
+SPECIES_LATIAS = 196
+SPECIES_LATIASMEGA = 197
+SPECIES_LATIOS = 198
+SPECIES_LATIOSMEGA = 199
+SPECIES_LEAFEON = 200
+SPECIES_LIEPARD = 201
+SPECIES_LOPUNNY = 202
+SPECIES_LOPUNNYMEGA = 203
+SPECIES_LUCARIO = 204
+SPECIES_LUCARIOMEGA = 205
+SPECIES_LUCARIOMEGAZ = 206
+SPECIES_LUXRAY = 207
+SPECIES_LYCANROC = 208
+SPECIES_LYCANROCDUSK = 209
+SPECIES_LYCANROCMIDNIGHT = 210
+SPECIES_MABOSSTIFF = 211
+SPECIES_MACHAMP = 212
+SPECIES_MALAMAR = 213
+SPECIES_MALAMARMEGA = 214
+SPECIES_MAMOSWINE = 215
+SPECIES_MANECTRIC = 216
+SPECIES_MANECTRICMEGA = 217
+SPECIES_MAUSHOLD = 218
+SPECIES_MAUSHOLDFOUR = 219
+SPECIES_MAWILE = 220
+SPECIES_MAWILEMEGA = 221
+SPECIES_MEDICHAM = 222
+SPECIES_MEDICHAMMEGA = 223
+SPECIES_MEGANIUM = 224
+SPECIES_MEGANIUMMEGA = 225
+SPECIES_MEOWSCARADA = 226
+SPECIES_MEOWSTIC = 227
+SPECIES_MEOWSTICF = 228
+SPECIES_MEOWSTICFMEGA = 229
+SPECIES_MEOWSTICMMEGA = 230
+SPECIES_METAGROSS = 231
+SPECIES_METAGROSSMEGA = 232
+SPECIES_MILOTIC = 233
+SPECIES_MIMIKYU = 234
+SPECIES_MIMIKYUBUSTED = 235
+SPECIES_MORPEKO = 236
+SPECIES_MORPEKOHANGRY = 237
+SPECIES_MRMIME = 238
+SPECIES_MRRIME = 239
+SPECIES_MUDSDALE = 240
+SPECIES_MUSHARNA = 241
+SPECIES_NINETALES = 242
+SPECIES_NINETALESALOLA = 243
+SPECIES_NOIVERN = 244
+SPECIES_ORANGURU = 245
+SPECIES_ORTHWORM = 246
+SPECIES_OVERQWIL = 247
+SPECIES_PALAFIN = 248
+SPECIES_PALAFINHERO = 249
+SPECIES_PANGORO = 250
+SPECIES_PASSIMIAN = 251
+SPECIES_PAWMOT = 252
+SPECIES_PELIPPER = 253
+SPECIES_PERRSERKER = 254
+SPECIES_PERSIAN = 255
+SPECIES_PERSIANALOLA = 256
+SPECIES_PIDGEOT = 257
+SPECIES_PIDGEOTMEGA = 258
+SPECIES_PIKACHU = 259
+SPECIES_PINCURCHIN = 260
+SPECIES_PINSIR = 261
+SPECIES_PINSIRMEGA = 262
+SPECIES_POLITOED = 263
+SPECIES_POLTEAGEIST = 264
+SPECIES_POLTEAGEISTANTIQUE = 265
+SPECIES_PORYGONZ = 266
+SPECIES_PRIMARINA = 267
+SPECIES_PYROAR = 268
+SPECIES_PYROARMEGA = 269
+SPECIES_QUAQUAVAL = 270
+SPECIES_QWILFISH = 271
+SPECIES_RAICHU = 272
+SPECIES_RAICHUALOLA = 273
+SPECIES_RAICHUMEGAX = 274
+SPECIES_RAICHUMEGAY = 275
+SPECIES_RAMPARDOS = 276
+SPECIES_REGICE = 277
+SPECIES_REGIDRAGO = 278
+SPECIES_REGIELEKI = 279
+SPECIES_REGIGIGAS = 280
+SPECIES_REGIROCK = 281
+SPECIES_REGISTEEL = 282
+SPECIES_REUNICLUS = 283
+SPECIES_RHYPERIOR = 284
+SPECIES_RILLABOOM = 285
+SPECIES_ROSERADE = 286
+SPECIES_ROTOM = 287
+SPECIES_ROTOMFAN = 288
+SPECIES_ROTOMFROST = 289
+SPECIES_ROTOMHEAT = 290
+SPECIES_ROTOMMOW = 291
+SPECIES_ROTOMWASH = 292
+SPECIES_RUNERIGUS = 293
+SPECIES_SABLEYE = 294
+SPECIES_SABLEYEMEGA = 295
+SPECIES_SALAMENCE = 296
+SPECIES_SALAMENCEMEGA = 297
+SPECIES_SALAZZLE = 298
+SPECIES_SAMUROTT = 299
+SPECIES_SAMUROTTHISUI = 300
+SPECIES_SANDACONDA = 301
+SPECIES_SCEPTILE = 302
+SPECIES_SCEPTILEMEGA = 303
+SPECIES_SCIZOR = 304
+SPECIES_SCIZORMEGA = 305
+SPECIES_SCOLIPEDE = 306
+SPECIES_SCOLIPEDEMEGA = 307
+SPECIES_SCOVILLAIN = 308
+SPECIES_SCOVILLAINMEGA = 309
+SPECIES_SCRAFTY = 310
+SPECIES_SCRAFTYMEGA = 311
+SPECIES_SERPERIOR = 312
+SPECIES_SEVIPER = 313
+SPECIES_SHARPEDO = 314
+SPECIES_SHARPEDOMEGA = 315
+SPECIES_SIMIPOUR = 316
+SPECIES_SIMISAGE = 317
+SPECIES_SIMISEAR = 318
+SPECIES_SINISTCHA = 319
+SPECIES_SINISTCHAMASTERPIECE = 320
+SPECIES_SIRFETCHD = 321
+SPECIES_SKARMORY = 322
+SPECIES_SKARMORYMEGA = 323
+SPECIES_SKELEDIRGE = 324
+SPECIES_SLOWBRO = 325
+SPECIES_SLOWBROGALAR = 326
+SPECIES_SLOWBROMEGA = 327
+SPECIES_SLOWKING = 328
+SPECIES_SLOWKINGGALAR = 329
+SPECIES_SLURPUFF = 330
+SPECIES_SNEASLER = 331
+SPECIES_SNORLAX = 332
+SPECIES_SPIRITOMB = 333
+SPECIES_SQUAWKABILLY = 334
+SPECIES_SQUAWKABILLYBLUE = 335
+SPECIES_SQUAWKABILLYWHITE = 336
+SPECIES_SQUAWKABILLYYELLOW = 337
+SPECIES_STARAPTOR = 338
+SPECIES_STARAPTORMEGA = 339
+SPECIES_STARMIE = 340
+SPECIES_STARMIEMEGA = 341
+SPECIES_STEELIX = 342
+SPECIES_STEELIXMEGA = 343
+SPECIES_STUNFISK = 344
+SPECIES_STUNFISKGALAR = 345
+SPECIES_SWALOT = 346
+SPECIES_SWAMPERT = 347
+SPECIES_SWAMPERTMEGA = 348
+SPECIES_SYLVEON = 349
+SPECIES_TALONFLAME = 350
+SPECIES_TATSUGIRI = 351
+SPECIES_TATSUGIRICURLYMEGA = 352
+SPECIES_TATSUGIRIDROOPY = 353
+SPECIES_TATSUGIRIDROOPYMEGA = 354
+SPECIES_TATSUGIRISTRETCHY = 355
+SPECIES_TATSUGIRISTRETCHYMEGA = 356
+SPECIES_TAUROS = 357
+SPECIES_TAUROSPALDEAAQUA = 358
+SPECIES_TAUROSPALDEABLAZE = 359
+SPECIES_TAUROSPALDEACOMBAT = 360
+SPECIES_TERRAKION = 361
+SPECIES_THIEVUL = 362
+SPECIES_TINKATON = 363
+SPECIES_TORKOAL = 364
+SPECIES_TORTERRA = 365
+SPECIES_TOUCANNON = 366
+SPECIES_TOXAPEX = 367
+SPECIES_TOXICROAK = 368
+SPECIES_TOXTRICITY = 369
+SPECIES_TOXTRICITYLOWKEY = 370
+SPECIES_TREVENANT = 371
+SPECIES_TSAREENA = 372
+SPECIES_TYPHLOSION = 373
+SPECIES_TYPHLOSIONHISUI = 374
+SPECIES_TYRANITAR = 375
+SPECIES_TYRANITARMEGA = 376
+SPECIES_TYRANTRUM = 377
+SPECIES_UMBREON = 378
+SPECIES_VANILLUXE = 379
+SPECIES_VAPOREON = 380
+SPECIES_VENUSAUR = 381
+SPECIES_VENUSAURMEGA = 382
+SPECIES_VICTREEBEL = 383
+SPECIES_VICTREEBELMEGA = 384
+SPECIES_VILEPLUME = 385
+SPECIES_VIRIZION = 386
+SPECIES_VIVILLON = 387
+SPECIES_VIVILLONARCHIPELAGO = 388
+SPECIES_VIVILLONCONTINENTAL = 389
+SPECIES_VIVILLONELEGANT = 390
+SPECIES_VIVILLONFANCY = 391
+SPECIES_VIVILLONGARDEN = 392
+SPECIES_VIVILLONHIGHPLAINS = 393
+SPECIES_VIVILLONICYSNOW = 394
+SPECIES_VIVILLONJUNGLE = 395
+SPECIES_VIVILLONMARINE = 396
+SPECIES_VIVILLONMODERN = 397
+SPECIES_VIVILLONMONSOON = 398
+SPECIES_VIVILLONOCEAN = 399
+SPECIES_VIVILLONPOKEBALL = 400
+SPECIES_VIVILLONPOLAR = 401
+SPECIES_VIVILLONRIVER = 402
+SPECIES_VIVILLONSANDSTORM = 403
+SPECIES_VIVILLONSAVANNA = 404
+SPECIES_VIVILLONSUN = 405
+SPECIES_VIVILLONTUNDRA = 406
+SPECIES_VOLCARONA = 407
+SPECIES_WATCHOG = 408
+SPECIES_WEAVILE = 409
+SPECIES_WHIMSICOTT = 410
+SPECIES_WIGGLYTUFF = 411
+SPECIES_WYRDEER = 412
+SPECIES_ZANGOOSE = 413
+SPECIES_ZOROARK = 414
+SPECIES_ZOROARKHISUI = 415
+SPECIES_ALCREMIESALTEDCREAM = 416
+SPECIES_FLORGESBLUE = 417
+SPECIES_FLORGESORANGE = 418
+SPECIES_FLORGESWHITE = 419
+SPECIES_FLORGESYELLOW = 420
+SPECIES_FURFROUDANDY = 421
+SPECIES_FURFROUDEBUTANTE = 422
+SPECIES_FURFROUDIAMOND = 423
+SPECIES_FURFROUHEART = 424
+SPECIES_FURFROUKABUKI = 425
+SPECIES_FURFROULAREINE = 426
+SPECIES_FURFROUMATRON = 427
+SPECIES_FURFROUPHARAOH = 428
+SPECIES_FURFROUSTAR = 429
 MOVE_NONE = 0
 MOVE_ACCELEROCK = 1
 MOVE_ACIDARMOR = 2
@@ -677,439 +719,449 @@ MOVE_COACHING = 75
 MOVE_COIL = 76
 MOVE_COMEUPPANCE = 77
 MOVE_CONFUSERAY = 78
-MOVE_COPYCAT = 79
-MOVE_CORROSIVEGAS = 80
-MOVE_COSMICPOWER = 81
-MOVE_COTTONGUARD = 82
-MOVE_COTTONSPORE = 83
-MOVE_COUNTER = 84
-MOVE_COURTCHANGE = 85
-MOVE_COVET = 86
-MOVE_CRABHAMMER = 87
-MOVE_CROSSCHOP = 88
-MOVE_CROSSPOISON = 89
-MOVE_CRUNCH = 90
-MOVE_CRUSHCLAW = 91
-MOVE_CURSE = 92
-MOVE_DARKESTLARIAT = 93
-MOVE_DARKPULSE = 94
-MOVE_DAZZLINGGLEAM = 95
-MOVE_DECORATE = 96
-MOVE_DEFOG = 97
-MOVE_DESTINYBOND = 98
-MOVE_DETECT = 99
-MOVE_DIG = 100
-MOVE_DIRECLAW = 101
-MOVE_DISABLE = 102
-MOVE_DISCHARGE = 103
-MOVE_DIVE = 104
-MOVE_DOUBLEEDGE = 105
-MOVE_DOUBLEHIT = 106
-MOVE_DOUBLESHOCK = 107
-MOVE_DOUBLETEAM = 108
-MOVE_DRACOMETEOR = 109
-MOVE_DRAGONCHEER = 110
-MOVE_DRAGONCLAW = 111
-MOVE_DRAGONDANCE = 112
-MOVE_DRAGONDARTS = 113
-MOVE_DRAGONPULSE = 114
-MOVE_DRAGONRUSH = 115
-MOVE_DRAGONTAIL = 116
-MOVE_DRAININGKISS = 117
-MOVE_DRAINPUNCH = 118
-MOVE_DRILLPECK = 119
-MOVE_DRILLRUN = 120
-MOVE_DRUMBEATING = 121
-MOVE_DUALWINGBEAT = 122
-MOVE_DYNAMICPUNCH = 123
-MOVE_EARTHPOWER = 124
-MOVE_EARTHQUAKE = 125
-MOVE_EERIEIMPULSE = 126
-MOVE_EERIESPELL = 127
-MOVE_ELECTRICTERRAIN = 128
-MOVE_ELECTRIFY = 129
-MOVE_ELECTROBALL = 130
-MOVE_ELECTROSHOT = 131
-MOVE_ELECTROWEB = 132
-MOVE_ENCORE = 133
-MOVE_ENDEAVOR = 134
-MOVE_ENDURE = 135
-MOVE_ENERGYBALL = 136
-MOVE_ENTRAINMENT = 137
-MOVE_ERUPTION = 138
-MOVE_EXPANDINGFORCE = 139
-MOVE_EXPLOSION = 140
-MOVE_EXTRASENSORY = 141
-MOVE_EXTREMESPEED = 142
-MOVE_FACADE = 143
-MOVE_FAIRYLOCK = 144
-MOVE_FAKEOUT = 145
-MOVE_FAKETEARS = 146
-MOVE_FEATHERDANCE = 147
-MOVE_FEINT = 148
-MOVE_FELLSTINGER = 149
-MOVE_FICKLEBEAM = 150
-MOVE_FIERYDANCE = 151
-MOVE_FINALGAMBIT = 152
-MOVE_FIREBLAST = 153
-MOVE_FIREFANG = 154
-MOVE_FIRELASH = 155
-MOVE_FIREPUNCH = 156
-MOVE_FIRESPIN = 157
-MOVE_FIRSTIMPRESSION = 158
-MOVE_FISSURE = 159
-MOVE_FLAIL = 160
-MOVE_FLAMECHARGE = 161
-MOVE_FLAMETHROWER = 162
-MOVE_FLAREBLITZ = 163
-MOVE_FLASHCANNON = 164
-MOVE_FLATTER = 165
-MOVE_FLING = 166
-MOVE_FLIPTURN = 167
-MOVE_FLOWERTRICK = 168
-MOVE_FLY = 169
-MOVE_FLYINGPRESS = 170
-MOVE_FOCUSBLAST = 171
-MOVE_FOCUSENERGY = 172
-MOVE_FOCUSPUNCH = 173
-MOVE_FOLLOWME = 174
-MOVE_FORESTSCURSE = 175
-MOVE_FOULPLAY = 176
-MOVE_FREEZEDRY = 177
-MOVE_FRENZYPLANT = 178
-MOVE_FROSTBREATH = 179
-MOVE_FUTURESIGHT = 180
-MOVE_GASTROACID = 181
-MOVE_GIGADRAIN = 182
-MOVE_GIGAIMPACT = 183
-MOVE_GIGATONHAMMER = 184
-MOVE_GLAIVERUSH = 185
-MOVE_GLARE = 186
-MOVE_GRASSKNOT = 187
-MOVE_GRASSYGLIDE = 188
-MOVE_GRASSYTERRAIN = 189
-MOVE_GRAVAPPLE = 190
-MOVE_GRAVITY = 191
-MOVE_GROWTH = 192
-MOVE_GUARDSPLIT = 193
-MOVE_GUARDSWAP = 194
-MOVE_GUILLOTINE = 195
-MOVE_GUNKSHOT = 196
-MOVE_GYROBALL = 197
-MOVE_HAMMERARM = 198
-MOVE_HARDPRESS = 199
-MOVE_HAZE = 200
-MOVE_HEADLONGRUSH = 201
-MOVE_HEADSMASH = 202
-MOVE_HEALBELL = 203
-MOVE_HEALINGWISH = 204
-MOVE_HEALPULSE = 205
-MOVE_HEATCRASH = 206
-MOVE_HEATWAVE = 207
-MOVE_HEAVYSLAM = 208
-MOVE_HELPINGHAND = 209
-MOVE_HEX = 210
-MOVE_HIGHHORSEPOWER = 211
-MOVE_HIGHJUMPKICK = 212
-MOVE_HORNDRILL = 213
-MOVE_HORNLEECH = 214
-MOVE_HOWL = 215
-MOVE_HURRICANE = 216
-MOVE_HYDROCANNON = 217
-MOVE_HYDROPUMP = 218
-MOVE_HYPERBEAM = 219
-MOVE_HYPERVOICE = 220
-MOVE_HYPNOSIS = 221
-MOVE_ICEBEAM = 222
-MOVE_ICEFANG = 223
-MOVE_ICEHAMMER = 224
-MOVE_ICEPUNCH = 225
-MOVE_ICESHARD = 226
-MOVE_ICESPINNER = 227
-MOVE_ICICLECRASH = 228
-MOVE_ICICLESPEAR = 229
-MOVE_ICYWIND = 230
-MOVE_IMPRISON = 231
-MOVE_INFERNALPARADE = 232
-MOVE_INFERNO = 233
-MOVE_INFESTATION = 234
-MOVE_INGRAIN = 235
-MOVE_INSTRUCT = 236
-MOVE_IRONDEFENSE = 237
-MOVE_IRONHEAD = 238
-MOVE_IRONTAIL = 239
-MOVE_JAWLOCK = 240
-MOVE_JETPUNCH = 241
-MOVE_KINGSSHIELD = 242
-MOVE_KNOCKOFF = 243
-MOVE_KOWTOWCLEAVE = 244
-MOVE_LASHOUT = 245
-MOVE_LASTRESORT = 246
-MOVE_LASTRESPECTS = 247
-MOVE_LAVAPLUME = 248
-MOVE_LEAFBLADE = 249
-MOVE_LEAFSTORM = 250
-MOVE_LEECHLIFE = 251
-MOVE_LEECHSEED = 252
-MOVE_LIFEDEW = 253
-MOVE_LIGHTOFRUIN = 254
-MOVE_LIGHTSCREEN = 255
-MOVE_LIQUIDATION = 256
-MOVE_LOCKON = 257
-MOVE_LOWKICK = 258
-MOVE_LOWSWEEP = 259
-MOVE_LUMINACRASH = 260
-MOVE_LUNGE = 261
-MOVE_MACHPUNCH = 262
-MOVE_MAGICPOWDER = 263
-MOVE_MAGICROOM = 264
-MOVE_MAGNETICFLUX = 265
-MOVE_MAGNETRISE = 266
-MOVE_MAKEITRAIN = 267
-MOVE_MATCHAGOTCHA = 268
-MOVE_MEANLOOK = 269
-MOVE_MEGAHORN = 270
-MOVE_MEGAKICK = 271
-MOVE_MEMENTO = 272
-MOVE_METALBURST = 273
-MOVE_METALSOUND = 274
-MOVE_METEORASSAULT = 275
-MOVE_METEORBEAM = 276
-MOVE_METEORMASH = 277
-MOVE_MILKDRINK = 278
-MOVE_MINIMIZE = 279
-MOVE_MIRRORCOAT = 280
-MOVE_MISTYEXPLOSION = 281
-MOVE_MISTYTERRAIN = 282
-MOVE_MOONBLAST = 283
-MOVE_MOONLIGHT = 284
-MOVE_MORNINGSUN = 285
-MOVE_MORTALSPIN = 286
-MOVE_MOUNTAINGALE = 287
-MOVE_MUDDYWATER = 288
-MOVE_MUDSHOT = 289
-MOVE_MUDSLAP = 290
-MOVE_MYSTICALFIRE = 291
-MOVE_NASTYPLOT = 292
-MOVE_NIGHTDAZE = 293
-MOVE_NIGHTSHADE = 294
-MOVE_NIGHTSLASH = 295
-MOVE_NOBLEROAR = 296
-MOVE_NORETREAT = 297
-MOVE_NUZZLE = 298
-MOVE_OCTOLOCK = 299
-MOVE_OUTRAGE = 300
-MOVE_OVERDRIVE = 301
-MOVE_OVERHEAT = 302
-MOVE_PAINSPLIT = 303
-MOVE_PARABOLICCHARGE = 304
-MOVE_PARTINGSHOT = 305
-MOVE_PAYBACK = 306
-MOVE_PERISHSONG = 307
-MOVE_PETALBLIZZARD = 308
-MOVE_PETALDANCE = 309
-MOVE_PHANTOMFORCE = 310
-MOVE_PINMISSILE = 311
-MOVE_PLAYROUGH = 312
-MOVE_PLUCK = 313
-MOVE_POISONFANG = 314
-MOVE_POISONJAB = 315
-MOVE_POISONPOWDER = 316
-MOVE_POLLENPUFF = 317
-MOVE_POLTERGEIST = 318
-MOVE_POPULATIONBOMB = 319
-MOVE_POUNCE = 320
-MOVE_POWERGEM = 321
-MOVE_POWERSPLIT = 322
-MOVE_POWERSWAP = 323
-MOVE_POWERTRICK = 324
-MOVE_POWERTRIP = 325
-MOVE_POWERWHIP = 326
-MOVE_PROTECT = 327
-MOVE_PSYCHIC = 328
-MOVE_PSYCHICFANGS = 329
-MOVE_PSYCHICNOISE = 330
-MOVE_PSYCHICTERRAIN = 331
-MOVE_PSYCHOCUT = 332
-MOVE_PSYCHUP = 333
-MOVE_PSYSHIELDBASH = 334
-MOVE_PSYSHOCK = 335
-MOVE_PYROBALL = 336
-MOVE_QUASH = 337
-MOVE_QUICKATTACK = 338
-MOVE_QUICKGUARD = 339
-MOVE_QUIVERDANCE = 340
-MOVE_RAGEFIST = 341
-MOVE_RAGEPOWDER = 342
-MOVE_RAGINGBULL = 343
-MOVE_RAGINGFURY = 344
-MOVE_RAINDANCE = 345
-MOVE_RAPIDSPIN = 346
-MOVE_RAZORSHELL = 347
-MOVE_RECOVER = 348
-MOVE_RECYCLE = 349
-MOVE_REFLECT = 350
-MOVE_REFLECTTYPE = 351
-MOVE_REST = 352
-MOVE_REVERSAL = 353
-MOVE_REVIVALBLESSING = 354
-MOVE_RISINGVOLTAGE = 355
-MOVE_ROAR = 356
-MOVE_ROCKBLAST = 357
-MOVE_ROCKPOLISH = 358
-MOVE_ROCKSLIDE = 359
-MOVE_ROCKTOMB = 360
-MOVE_ROCKWRECKER = 361
-MOVE_ROLEPLAY = 362
-MOVE_ROOST = 363
-MOVE_ROUND = 364
-MOVE_SACREDSWORD = 365
-MOVE_SAFEGUARD = 366
-MOVE_SALTCURE = 367
-MOVE_SANDSTORM = 368
-MOVE_SANDTOMB = 369
-MOVE_SCALD = 370
-MOVE_SCALESHOT = 371
-MOVE_SCARYFACE = 372
-MOVE_SCORCHINGSANDS = 373
-MOVE_SCREECH = 374
-MOVE_SEEDBOMB = 375
-MOVE_SEISMICTOSS = 376
-MOVE_SELFDESTRUCT = 377
-MOVE_SHADOWBALL = 378
-MOVE_SHADOWCLAW = 379
-MOVE_SHADOWPUNCH = 380
-MOVE_SHADOWSNEAK = 381
-MOVE_SHEDTAIL = 382
-MOVE_SHEERCOLD = 383
-MOVE_SHELLSIDEARM = 384
-MOVE_SHELLSMASH = 385
-MOVE_SHELTER = 386
-MOVE_SHIFTGEAR = 387
-MOVE_SIMPLEBEAM = 388
-MOVE_SING = 389
-MOVE_SKILLSWAP = 390
-MOVE_SKITTERSMACK = 391
-MOVE_SKYATTACK = 392
-MOVE_SLACKOFF = 393
-MOVE_SLASH = 394
-MOVE_SLEEPPOWDER = 395
-MOVE_SLEEPTALK = 396
-MOVE_SLUDGEBOMB = 397
-MOVE_SLUDGEWAVE = 398
-MOVE_SMACKDOWN = 399
-MOVE_SMARTSTRIKE = 400
-MOVE_SNAPTRAP = 401
-MOVE_SNARL = 402
-MOVE_SNIPESHOT = 403
-MOVE_SNORE = 404
-MOVE_SNOWSCAPE = 405
-MOVE_SOAK = 406
-MOVE_SOLARBEAM = 407
-MOVE_SOLARBLADE = 408
-MOVE_SPARKLINGARIA = 409
-MOVE_SPEEDSWAP = 410
-MOVE_SPICYEXTRACT = 411
-MOVE_SPIKES = 412
-MOVE_SPIKYSHIELD = 413
-MOVE_SPIRITBREAK = 414
-MOVE_SPIRITSHACKLE = 415
-MOVE_SPITE = 416
-MOVE_SPITUP = 417
-MOVE_STEALTHROCK = 418
-MOVE_STEELBEAM = 419
-MOVE_STEELROLLER = 420
-MOVE_STEELWING = 421
-MOVE_STICKYWEB = 422
-MOVE_STOCKPILE = 423
-MOVE_STOMPINGTANTRUM = 424
-MOVE_STONEAXE = 425
-MOVE_STONEEDGE = 426
-MOVE_STOREDPOWER = 427
-MOVE_STORMTHROW = 428
-MOVE_STRENGTHSAP = 429
-MOVE_STRINGSHOT = 430
-MOVE_STRUGGLE = 431
-MOVE_STRUGGLEBUG = 432
-MOVE_STUFFCHEEKS = 433
-MOVE_STUNSPORE = 434
-MOVE_SUBSTITUTE = 435
-MOVE_SUCKERPUNCH = 436
-MOVE_SUNNYDAY = 437
-MOVE_SUPERCELLSLAM = 438
-MOVE_SUPERFANG = 439
-MOVE_SUPERPOWER = 440
-MOVE_SURF = 441
-MOVE_SWAGGER = 442
-MOVE_SWALLOW = 443
-MOVE_SWEETKISS = 444
-MOVE_SWEETSCENT = 445
-MOVE_SWITCHEROO = 446
-MOVE_SWORDSDANCE = 447
-MOVE_SYNTHESIS = 448
-MOVE_SYRUPBOMB = 449
-MOVE_TAILSLAP = 450
-MOVE_TAILWIND = 451
-MOVE_TAUNT = 452
-MOVE_TEARFULLOOK = 453
-MOVE_TEATIME = 454
-MOVE_TEETERDANCE = 455
-MOVE_TEMPERFLARE = 456
-MOVE_TERRAINPULSE = 457
-MOVE_THIEF = 458
-MOVE_THRASH = 459
-MOVE_THROATCHOP = 460
-MOVE_THUNDER = 461
-MOVE_THUNDERBOLT = 462
-MOVE_THUNDERFANG = 463
-MOVE_THUNDERPUNCH = 464
-MOVE_THUNDERWAVE = 465
-MOVE_TICKLE = 466
-MOVE_TIDYUP = 467
-MOVE_TOPSYTURVY = 468
-MOVE_TORCHSONG = 469
-MOVE_TORMENT = 470
-MOVE_TOXIC = 471
-MOVE_TOXICSPIKES = 472
-MOVE_TOXICTHREAD = 473
-MOVE_TRAILBLAZE = 474
-MOVE_TRANSFORM = 475
-MOVE_TRIATTACK = 476
-MOVE_TRICK = 477
-MOVE_TRICKORTREAT = 478
-MOVE_TRICKROOM = 479
-MOVE_TRIPLEARROWS = 480
-MOVE_TRIPLEAXEL = 481
-MOVE_TROPKICK = 482
-MOVE_TWINBEAM = 483
-MOVE_UPPERHAND = 484
-MOVE_UPROAR = 485
-MOVE_UTURN = 486
-MOVE_VACUUMWAVE = 487
-MOVE_VENOSHOCK = 488
-MOVE_VOLTSWITCH = 489
-MOVE_VOLTTACKLE = 490
-MOVE_WATERFALL = 491
-MOVE_WATERPULSE = 492
-MOVE_WATERSHURIKEN = 493
-MOVE_WATERSPOUT = 494
-MOVE_WAVECRASH = 495
-MOVE_WEATHERBALL = 496
-MOVE_WHIRLPOOL = 497
-MOVE_WHIRLWIND = 498
-MOVE_WIDEGUARD = 499
-MOVE_WILDCHARGE = 500
-MOVE_WILLOWISP = 501
-MOVE_WISH = 502
-MOVE_WONDERROOM = 503
-MOVE_WOODHAMMER = 504
-MOVE_WORRYSEED = 505
-MOVE_WRAP = 506
-MOVE_XSCISSOR = 507
-MOVE_YAWN = 508
-MOVE_ZAPCANNON = 509
-MOVE_ZENHEADBUTT = 510
-MOVE_ZINGZAP = 511
+MOVE_CONVERSION = 79
+MOVE_CONVERSION2 = 80
+MOVE_COPYCAT = 81
+MOVE_CORROSIVEGAS = 82
+MOVE_COSMICPOWER = 83
+MOVE_COTTONGUARD = 84
+MOVE_COTTONSPORE = 85
+MOVE_COUNTER = 86
+MOVE_COURTCHANGE = 87
+MOVE_COVET = 88
+MOVE_CRABHAMMER = 89
+MOVE_CROSSCHOP = 90
+MOVE_CROSSPOISON = 91
+MOVE_CRUNCH = 92
+MOVE_CRUSHCLAW = 93
+MOVE_CRUSHGRIP = 94
+MOVE_CURSE = 95
+MOVE_DARKESTLARIAT = 96
+MOVE_DARKPULSE = 97
+MOVE_DAZZLINGGLEAM = 98
+MOVE_DECORATE = 99
+MOVE_DEFOG = 100
+MOVE_DESTINYBOND = 101
+MOVE_DETECT = 102
+MOVE_DIG = 103
+MOVE_DIRECLAW = 104
+MOVE_DISABLE = 105
+MOVE_DISCHARGE = 106
+MOVE_DIVE = 107
+MOVE_DOODLE = 108
+MOVE_DOUBLEEDGE = 109
+MOVE_DOUBLEHIT = 110
+MOVE_DOUBLESHOCK = 111
+MOVE_DOUBLETEAM = 112
+MOVE_DRACOMETEOR = 113
+MOVE_DRAGONCHEER = 114
+MOVE_DRAGONCLAW = 115
+MOVE_DRAGONDANCE = 116
+MOVE_DRAGONDARTS = 117
+MOVE_DRAGONENERGY = 118
+MOVE_DRAGONPULSE = 119
+MOVE_DRAGONRUSH = 120
+MOVE_DRAGONTAIL = 121
+MOVE_DRAININGKISS = 122
+MOVE_DRAINPUNCH = 123
+MOVE_DRILLPECK = 124
+MOVE_DRILLRUN = 125
+MOVE_DRUMBEATING = 126
+MOVE_DUALWINGBEAT = 127
+MOVE_DYNAMICPUNCH = 128
+MOVE_EARTHPOWER = 129
+MOVE_EARTHQUAKE = 130
+MOVE_EERIEIMPULSE = 131
+MOVE_EERIESPELL = 132
+MOVE_ELECTRICTERRAIN = 133
+MOVE_ELECTRIFY = 134
+MOVE_ELECTROBALL = 135
+MOVE_ELECTROSHOT = 136
+MOVE_ELECTROWEB = 137
+MOVE_ENCORE = 138
+MOVE_ENDEAVOR = 139
+MOVE_ENDURE = 140
+MOVE_ENERGYBALL = 141
+MOVE_ENTRAINMENT = 142
+MOVE_ERUPTION = 143
+MOVE_EXPANDINGFORCE = 144
+MOVE_EXPLOSION = 145
+MOVE_EXTRASENSORY = 146
+MOVE_EXTREMESPEED = 147
+MOVE_FACADE = 148
+MOVE_FAIRYLOCK = 149
+MOVE_FAKEOUT = 150
+MOVE_FAKETEARS = 151
+MOVE_FEATHERDANCE = 152
+MOVE_FEINT = 153
+MOVE_FELLSTINGER = 154
+MOVE_FICKLEBEAM = 155
+MOVE_FIERYDANCE = 156
+MOVE_FINALGAMBIT = 157
+MOVE_FIREBLAST = 158
+MOVE_FIREFANG = 159
+MOVE_FIRELASH = 160
+MOVE_FIREPUNCH = 161
+MOVE_FIRESPIN = 162
+MOVE_FIRSTIMPRESSION = 163
+MOVE_FISSURE = 164
+MOVE_FLAIL = 165
+MOVE_FLAMECHARGE = 166
+MOVE_FLAMETHROWER = 167
+MOVE_FLAREBLITZ = 168
+MOVE_FLASHCANNON = 169
+MOVE_FLATTER = 170
+MOVE_FLING = 171
+MOVE_FLIPTURN = 172
+MOVE_FLOWERTRICK = 173
+MOVE_FLY = 174
+MOVE_FLYINGPRESS = 175
+MOVE_FOCUSBLAST = 176
+MOVE_FOCUSENERGY = 177
+MOVE_FOCUSPUNCH = 178
+MOVE_FOLLOWME = 179
+MOVE_FORESTSCURSE = 180
+MOVE_FOULPLAY = 181
+MOVE_FREEZEDRY = 182
+MOVE_FRENZYPLANT = 183
+MOVE_FROSTBREATH = 184
+MOVE_FUTURESIGHT = 185
+MOVE_GASTROACID = 186
+MOVE_GIGADRAIN = 187
+MOVE_GIGAIMPACT = 188
+MOVE_GIGATONHAMMER = 189
+MOVE_GLAIVERUSH = 190
+MOVE_GLARE = 191
+MOVE_GRASSKNOT = 192
+MOVE_GRASSYGLIDE = 193
+MOVE_GRASSYTERRAIN = 194
+MOVE_GRAVAPPLE = 195
+MOVE_GRAVITY = 196
+MOVE_GROWTH = 197
+MOVE_GUARDSPLIT = 198
+MOVE_GUARDSWAP = 199
+MOVE_GUILLOTINE = 200
+MOVE_GUNKSHOT = 201
+MOVE_GYROBALL = 202
+MOVE_HAMMERARM = 203
+MOVE_HARDPRESS = 204
+MOVE_HAZE = 205
+MOVE_HEADLONGRUSH = 206
+MOVE_HEADSMASH = 207
+MOVE_HEALBELL = 208
+MOVE_HEALINGWISH = 209
+MOVE_HEALPULSE = 210
+MOVE_HEATCRASH = 211
+MOVE_HEATWAVE = 212
+MOVE_HEAVYSLAM = 213
+MOVE_HELPINGHAND = 214
+MOVE_HEX = 215
+MOVE_HIGHHORSEPOWER = 216
+MOVE_HIGHJUMPKICK = 217
+MOVE_HORNDRILL = 218
+MOVE_HORNLEECH = 219
+MOVE_HOWL = 220
+MOVE_HURRICANE = 221
+MOVE_HYDROCANNON = 222
+MOVE_HYDROPUMP = 223
+MOVE_HYPERBEAM = 224
+MOVE_HYPERVOICE = 225
+MOVE_HYPNOSIS = 226
+MOVE_ICEBEAM = 227
+MOVE_ICEFANG = 228
+MOVE_ICEHAMMER = 229
+MOVE_ICEPUNCH = 230
+MOVE_ICESHARD = 231
+MOVE_ICESPINNER = 232
+MOVE_ICICLECRASH = 233
+MOVE_ICICLESPEAR = 234
+MOVE_ICYWIND = 235
+MOVE_IMPRISON = 236
+MOVE_INFERNALPARADE = 237
+MOVE_INFERNO = 238
+MOVE_INFESTATION = 239
+MOVE_INGRAIN = 240
+MOVE_INSTRUCT = 241
+MOVE_IRONDEFENSE = 242
+MOVE_IRONHEAD = 243
+MOVE_IRONTAIL = 244
+MOVE_JAWLOCK = 245
+MOVE_JETPUNCH = 246
+MOVE_KINGSSHIELD = 247
+MOVE_KNOCKOFF = 248
+MOVE_KOWTOWCLEAVE = 249
+MOVE_LASHOUT = 250
+MOVE_LASTRESORT = 251
+MOVE_LASTRESPECTS = 252
+MOVE_LAVAPLUME = 253
+MOVE_LEAFBLADE = 254
+MOVE_LEAFSTORM = 255
+MOVE_LEECHLIFE = 256
+MOVE_LEECHSEED = 257
+MOVE_LIFEDEW = 258
+MOVE_LIGHTOFRUIN = 259
+MOVE_LIGHTSCREEN = 260
+MOVE_LIQUIDATION = 261
+MOVE_LOCKON = 262
+MOVE_LOWKICK = 263
+MOVE_LOWSWEEP = 264
+MOVE_LUMINACRASH = 265
+MOVE_LUNGE = 266
+MOVE_LUSTERPURGE = 267
+MOVE_MACHPUNCH = 268
+MOVE_MAGICPOWDER = 269
+MOVE_MAGICROOM = 270
+MOVE_MAGMASTORM = 271
+MOVE_MAGNETICFLUX = 272
+MOVE_MAGNETRISE = 273
+MOVE_MAKEITRAIN = 274
+MOVE_MATCHAGOTCHA = 275
+MOVE_MEANLOOK = 276
+MOVE_MEGAHORN = 277
+MOVE_MEGAKICK = 278
+MOVE_MEMENTO = 279
+MOVE_METALBURST = 280
+MOVE_METALSOUND = 281
+MOVE_METEORASSAULT = 282
+MOVE_METEORBEAM = 283
+MOVE_METEORMASH = 284
+MOVE_MILKDRINK = 285
+MOVE_MINIMIZE = 286
+MOVE_MIRRORCOAT = 287
+MOVE_MISTBALL = 288
+MOVE_MISTYEXPLOSION = 289
+MOVE_MISTYTERRAIN = 290
+MOVE_MOONBLAST = 291
+MOVE_MOONLIGHT = 292
+MOVE_MORNINGSUN = 293
+MOVE_MORTALSPIN = 294
+MOVE_MOUNTAINGALE = 295
+MOVE_MUDDYWATER = 296
+MOVE_MUDSHOT = 297
+MOVE_MUDSLAP = 298
+MOVE_MYSTICALFIRE = 299
+MOVE_NASTYPLOT = 300
+MOVE_NIGHTDAZE = 301
+MOVE_NIGHTSHADE = 302
+MOVE_NIGHTSLASH = 303
+MOVE_NOBLEROAR = 304
+MOVE_NORETREAT = 305
+MOVE_NUZZLE = 306
+MOVE_OCTOLOCK = 307
+MOVE_ORDERUP = 308
+MOVE_OUTRAGE = 309
+MOVE_OVERDRIVE = 310
+MOVE_OVERHEAT = 311
+MOVE_PAINSPLIT = 312
+MOVE_PARABOLICCHARGE = 313
+MOVE_PARTINGSHOT = 314
+MOVE_PAYBACK = 315
+MOVE_PERISHSONG = 316
+MOVE_PETALBLIZZARD = 317
+MOVE_PETALDANCE = 318
+MOVE_PHANTOMFORCE = 319
+MOVE_PINMISSILE = 320
+MOVE_PLAYROUGH = 321
+MOVE_PLUCK = 322
+MOVE_POISONFANG = 323
+MOVE_POISONJAB = 324
+MOVE_POISONPOWDER = 325
+MOVE_POLLENPUFF = 326
+MOVE_POLTERGEIST = 327
+MOVE_POPULATIONBOMB = 328
+MOVE_POUNCE = 329
+MOVE_POWERGEM = 330
+MOVE_POWERSPLIT = 331
+MOVE_POWERSWAP = 332
+MOVE_POWERTRICK = 333
+MOVE_POWERTRIP = 334
+MOVE_POWERWHIP = 335
+MOVE_PROTECT = 336
+MOVE_PSYCHIC = 337
+MOVE_PSYCHICFANGS = 338
+MOVE_PSYCHICNOISE = 339
+MOVE_PSYCHICTERRAIN = 340
+MOVE_PSYCHOCUT = 341
+MOVE_PSYCHUP = 342
+MOVE_PSYSHIELDBASH = 343
+MOVE_PSYSHOCK = 344
+MOVE_PYROBALL = 345
+MOVE_QUASH = 346
+MOVE_QUICKATTACK = 347
+MOVE_QUICKGUARD = 348
+MOVE_QUIVERDANCE = 349
+MOVE_RAGEFIST = 350
+MOVE_RAGEPOWDER = 351
+MOVE_RAGINGBULL = 352
+MOVE_RAGINGFURY = 353
+MOVE_RAINDANCE = 354
+MOVE_RAPIDSPIN = 355
+MOVE_RAZORSHELL = 356
+MOVE_RECOVER = 357
+MOVE_RECYCLE = 358
+MOVE_REFLECT = 359
+MOVE_REFLECTTYPE = 360
+MOVE_REST = 361
+MOVE_REVERSAL = 362
+MOVE_REVIVALBLESSING = 363
+MOVE_RISINGVOLTAGE = 364
+MOVE_ROAR = 365
+MOVE_ROCKBLAST = 366
+MOVE_ROCKPOLISH = 367
+MOVE_ROCKSLIDE = 368
+MOVE_ROCKTOMB = 369
+MOVE_ROCKWRECKER = 370
+MOVE_ROLEPLAY = 371
+MOVE_ROOST = 372
+MOVE_ROUND = 373
+MOVE_SACREDSWORD = 374
+MOVE_SAFEGUARD = 375
+MOVE_SALTCURE = 376
+MOVE_SANDSTORM = 377
+MOVE_SANDTOMB = 378
+MOVE_SCALD = 379
+MOVE_SCALESHOT = 380
+MOVE_SCARYFACE = 381
+MOVE_SCORCHINGSANDS = 382
+MOVE_SCREECH = 383
+MOVE_SEEDBOMB = 384
+MOVE_SEISMICTOSS = 385
+MOVE_SELFDESTRUCT = 386
+MOVE_SHADOWBALL = 387
+MOVE_SHADOWCLAW = 388
+MOVE_SHADOWPUNCH = 389
+MOVE_SHADOWSNEAK = 390
+MOVE_SHEDTAIL = 391
+MOVE_SHEERCOLD = 392
+MOVE_SHELLSIDEARM = 393
+MOVE_SHELLSMASH = 394
+MOVE_SHELTER = 395
+MOVE_SHIFTGEAR = 396
+MOVE_SIMPLEBEAM = 397
+MOVE_SING = 398
+MOVE_SKILLSWAP = 399
+MOVE_SKITTERSMACK = 400
+MOVE_SKYATTACK = 401
+MOVE_SLACKOFF = 402
+MOVE_SLASH = 403
+MOVE_SLEEPPOWDER = 404
+MOVE_SLEEPTALK = 405
+MOVE_SLUDGEBOMB = 406
+MOVE_SLUDGEWAVE = 407
+MOVE_SMACKDOWN = 408
+MOVE_SMARTSTRIKE = 409
+MOVE_SNAPTRAP = 410
+MOVE_SNARL = 411
+MOVE_SNIPESHOT = 412
+MOVE_SNORE = 413
+MOVE_SNOWSCAPE = 414
+MOVE_SOAK = 415
+MOVE_SOLARBEAM = 416
+MOVE_SOLARBLADE = 417
+MOVE_SPARKLINGARIA = 418
+MOVE_SPEEDSWAP = 419
+MOVE_SPICYEXTRACT = 420
+MOVE_SPIKES = 421
+MOVE_SPIKYSHIELD = 422
+MOVE_SPIRITBREAK = 423
+MOVE_SPIRITSHACKLE = 424
+MOVE_SPITE = 425
+MOVE_SPITUP = 426
+MOVE_STEALTHROCK = 427
+MOVE_STEELBEAM = 428
+MOVE_STEELROLLER = 429
+MOVE_STEELWING = 430
+MOVE_STICKYWEB = 431
+MOVE_STOCKPILE = 432
+MOVE_STOMPINGTANTRUM = 433
+MOVE_STONEAXE = 434
+MOVE_STONEEDGE = 435
+MOVE_STOREDPOWER = 436
+MOVE_STORMTHROW = 437
+MOVE_STRENGTHSAP = 438
+MOVE_STRINGSHOT = 439
+MOVE_STRUGGLE = 440
+MOVE_STRUGGLEBUG = 441
+MOVE_STUFFCHEEKS = 442
+MOVE_STUNSPORE = 443
+MOVE_SUBSTITUTE = 444
+MOVE_SUCKERPUNCH = 445
+MOVE_SUNNYDAY = 446
+MOVE_SUPERCELLSLAM = 447
+MOVE_SUPERFANG = 448
+MOVE_SUPERPOWER = 449
+MOVE_SURF = 450
+MOVE_SWAGGER = 451
+MOVE_SWALLOW = 452
+MOVE_SWEETKISS = 453
+MOVE_SWEETSCENT = 454
+MOVE_SWITCHEROO = 455
+MOVE_SWORDSDANCE = 456
+MOVE_SYNTHESIS = 457
+MOVE_SYRUPBOMB = 458
+MOVE_TAILSLAP = 459
+MOVE_TAILWIND = 460
+MOVE_TAUNT = 461
+MOVE_TEARFULLOOK = 462
+MOVE_TEATIME = 463
+MOVE_TEETERDANCE = 464
+MOVE_TEMPERFLARE = 465
+MOVE_TERRAINPULSE = 466
+MOVE_THIEF = 467
+MOVE_THRASH = 468
+MOVE_THROATCHOP = 469
+MOVE_THUNDER = 470
+MOVE_THUNDERBOLT = 471
+MOVE_THUNDERCAGE = 472
+MOVE_THUNDERFANG = 473
+MOVE_THUNDERPUNCH = 474
+MOVE_THUNDERWAVE = 475
+MOVE_TICKLE = 476
+MOVE_TIDYUP = 477
+MOVE_TOPSYTURVY = 478
+MOVE_TORCHSONG = 479
+MOVE_TORMENT = 480
+MOVE_TOXIC = 481
+MOVE_TOXICSPIKES = 482
+MOVE_TOXICTHREAD = 483
+MOVE_TRAILBLAZE = 484
+MOVE_TRANSFORM = 485
+MOVE_TRIATTACK = 486
+MOVE_TRICK = 487
+MOVE_TRICKORTREAT = 488
+MOVE_TRICKROOM = 489
+MOVE_TRIPLEARROWS = 490
+MOVE_TRIPLEAXEL = 491
+MOVE_TROPKICK = 492
+MOVE_TWINBEAM = 493
+MOVE_UPPERHAND = 494
+MOVE_UPROAR = 495
+MOVE_UTURN = 496
+MOVE_VACUUMWAVE = 497
+MOVE_VENOSHOCK = 498
+MOVE_VOLTSWITCH = 499
+MOVE_VOLTTACKLE = 500
+MOVE_WATERFALL = 501
+MOVE_WATERPULSE = 502
+MOVE_WATERSHURIKEN = 503
+MOVE_WATERSPOUT = 504
+MOVE_WAVECRASH = 505
+MOVE_WEATHERBALL = 506
+MOVE_WHIRLPOOL = 507
+MOVE_WHIRLWIND = 508
+MOVE_WIDEGUARD = 509
+MOVE_WILDCHARGE = 510
+MOVE_WILLOWISP = 511
+MOVE_WISH = 512
+MOVE_WONDERROOM = 513
+MOVE_WOODHAMMER = 514
+MOVE_WORRYSEED = 515
+MOVE_WRAP = 516
+MOVE_XSCISSOR = 517
+MOVE_YAWN = 518
+MOVE_ZAPCANNON = 519
+MOVE_ZENHEADBUTT = 520
+MOVE_ZINGZAP = 521
 ABILITY_NONE = 0
 ABILITY_ADAPTABILITY = 1
 ABILITY_AERILATE = 2
@@ -1130,371 +1182,395 @@ ABILITY_CHEEKPOUCH = 16
 ABILITY_CHLOROPHYLL = 17
 ABILITY_CLEARBODY = 18
 ABILITY_CLOUDNINE = 19
-ABILITY_COMPETITIVE = 20
-ABILITY_COMPOUNDEYES = 21
-ABILITY_CONTRARY = 22
-ABILITY_CORROSION = 23
-ABILITY_CUDCHEW = 24
-ABILITY_CURIOUSMEDICINE = 25
-ABILITY_CURSEDBODY = 26
-ABILITY_CUTECHARM = 27
-ABILITY_DAMP = 28
-ABILITY_DEFIANT = 29
-ABILITY_DISGUISE = 30
-ABILITY_DRAGONIZE = 31
-ABILITY_DRIZZLE = 32
-ABILITY_DROUGHT = 33
-ABILITY_DRYSKIN = 34
-ABILITY_EARLYBIRD = 35
-ABILITY_EARTHEATER = 36
-ABILITY_EELEVATE = 37
-ABILITY_EFFECTSPORE = 38
-ABILITY_ELECTRICSURGE = 39
-ABILITY_ELECTROMORPHOSIS = 40
-ABILITY_EMERGENCYEXIT = 41
-ABILITY_FAIRYAURA = 42
-ABILITY_FILTER = 43
-ABILITY_FIREMANE = 44
-ABILITY_FLAMEBODY = 45
-ABILITY_FLASHFIRE = 46
-ABILITY_FLOWERVEIL = 47
-ABILITY_FLUFFY = 48
-ABILITY_FORECAST = 49
-ABILITY_FOREWARN = 50
-ABILITY_FRIENDGUARD = 51
-ABILITY_FRISK = 52
-ABILITY_FURCOAT = 53
-ABILITY_GALEWINGS = 54
-ABILITY_GLUTTONY = 55
-ABILITY_GOODASGOLD = 56
-ABILITY_GOOEY = 57
-ABILITY_GRASSPELT = 58
-ABILITY_GRASSYSURGE = 59
-ABILITY_GUARDDOG = 60
-ABILITY_GUTS = 61
-ABILITY_HARVEST = 62
-ABILITY_HEALER = 63
-ABILITY_HEATPROOF = 64
-ABILITY_HEAVYMETAL = 65
-ABILITY_HOSPITALITY = 66
-ABILITY_HUGEPOWER = 67
-ABILITY_HUNGERSWITCH = 68
-ABILITY_HUSTLE = 69
-ABILITY_HYDRATION = 70
-ABILITY_HYPERCUTTER = 71
-ABILITY_ICEBODY = 72
-ABILITY_ILLUMINATE = 73
-ABILITY_ILLUSION = 74
-ABILITY_IMMUNITY = 75
-ABILITY_IMPOSTER = 76
-ABILITY_INFILTRATOR = 77
-ABILITY_INNARDSOUT = 78
-ABILITY_INNERFOCUS = 79
-ABILITY_INSOMNIA = 80
-ABILITY_INTIMIDATE = 81
-ABILITY_IRONFIST = 82
-ABILITY_JUSTIFIED = 83
-ABILITY_KEENEYE = 84
-ABILITY_KLUTZ = 85
-ABILITY_LEAFGUARD = 86
-ABILITY_LEVITATE = 87
-ABILITY_LIBERO = 88
-ABILITY_LIGHTMETAL = 89
-ABILITY_LIGHTNINGROD = 90
-ABILITY_LIMBER = 91
-ABILITY_LIQUIDOOZE = 92
-ABILITY_LIQUIDVOICE = 93
-ABILITY_LONGREACH = 94
-ABILITY_MAGICBOUNCE = 95
-ABILITY_MAGICGUARD = 96
-ABILITY_MAGICIAN = 97
-ABILITY_MAGMAARMOR = 98
-ABILITY_MARVELSCALE = 99
-ABILITY_MEGALAUNCHER = 100
-ABILITY_MEGASOL = 101
-ABILITY_MERCILESS = 102
-ABILITY_MIMICRY = 103
-ABILITY_MINUS = 104
-ABILITY_MIRRORARMOR = 105
-ABILITY_MOLDBREAKER = 106
-ABILITY_MOODY = 107
-ABILITY_MOTORDRIVE = 108
-ABILITY_MOXIE = 109
-ABILITY_MULTISCALE = 110
-ABILITY_MUMMY = 111
-ABILITY_NATURALCURE = 112
-ABILITY_NOGUARD = 113
-ABILITY_OBLIVIOUS = 114
-ABILITY_OPPORTUNIST = 115
-ABILITY_OVERCOAT = 116
-ABILITY_OVERGROW = 117
-ABILITY_OWNTEMPO = 118
-ABILITY_PARENTALBOND = 119
-ABILITY_PICKPOCKET = 120
-ABILITY_PICKUP = 121
-ABILITY_PIERCINGDRILL = 122
-ABILITY_PIXILATE = 123
-ABILITY_PLUS = 124
-ABILITY_POISONHEAL = 125
-ABILITY_POISONPOINT = 126
-ABILITY_POISONTOUCH = 127
-ABILITY_PRANKSTER = 128
-ABILITY_PRESSURE = 129
-ABILITY_PROTEAN = 130
-ABILITY_PSYCHICSURGE = 131
-ABILITY_PUNKROCK = 132
-ABILITY_PUREPOWER = 133
-ABILITY_PURIFYINGSALT = 134
-ABILITY_QUEENLYMAJESTY = 135
-ABILITY_QUICKDRAW = 136
-ABILITY_QUICKFEET = 137
-ABILITY_RAINDISH = 138
-ABILITY_RATTLED = 139
-ABILITY_RECEIVER = 140
-ABILITY_RECKLESS = 141
-ABILITY_REFRIGERATE = 142
-ABILITY_REGENERATOR = 143
-ABILITY_RIPEN = 144
-ABILITY_RIVALRY = 145
-ABILITY_ROCKHEAD = 146
-ABILITY_ROUGHSKIN = 147
-ABILITY_RUNAWAY = 148
-ABILITY_SANDFORCE = 149
-ABILITY_SANDRUSH = 150
-ABILITY_SANDSPIT = 151
-ABILITY_SANDSTREAM = 152
-ABILITY_SANDVEIL = 153
-ABILITY_SAPSIPPER = 154
-ABILITY_SCRAPPY = 155
-ABILITY_SCREENCLEANER = 156
-ABILITY_SEEDSOWER = 157
-ABILITY_SHADOWTAG = 158
-ABILITY_SHARPNESS = 159
-ABILITY_SHEDSKIN = 160
-ABILITY_SHEERFORCE = 161
-ABILITY_SHELLARMOR = 162
-ABILITY_SHIELDDUST = 163
-ABILITY_SKILLLINK = 164
-ABILITY_SLUSHRUSH = 165
-ABILITY_SNIPER = 166
-ABILITY_SNOWCLOAK = 167
-ABILITY_SNOWWARNING = 168
-ABILITY_SOLARPOWER = 169
-ABILITY_SOLIDROCK = 170
-ABILITY_SOUNDPROOF = 171
-ABILITY_SPEEDBOOST = 172
-ABILITY_SPICYSPRAY = 173
-ABILITY_STAKEOUT = 174
-ABILITY_STALL = 175
-ABILITY_STALWART = 176
-ABILITY_STAMINA = 177
-ABILITY_STANCECHANGE = 178
-ABILITY_STATIC = 179
-ABILITY_STEADFAST = 180
-ABILITY_STEELYSPIRIT = 181
-ABILITY_STENCH = 182
-ABILITY_STICKYHOLD = 183
-ABILITY_STRONGJAW = 184
-ABILITY_STURDY = 185
-ABILITY_SUCTIONCUPS = 186
-ABILITY_SUPERLUCK = 187
-ABILITY_SUPERSWEETSYRUP = 188
-ABILITY_SUPREMEOVERLORD = 189
-ABILITY_SURGESURFER = 190
-ABILITY_SWARM = 191
-ABILITY_SWEETVEIL = 192
-ABILITY_SWIFTSWIM = 193
-ABILITY_SYMBIOSIS = 194
-ABILITY_SYNCHRONIZE = 195
-ABILITY_TANGLEDFEET = 196
-ABILITY_TECHNICIAN = 197
-ABILITY_TELEPATHY = 198
-ABILITY_THERMALEXCHANGE = 199
-ABILITY_THICKFAT = 200
-ABILITY_TORRENT = 201
-ABILITY_TOUGHCLAWS = 202
-ABILITY_TOXICDEBRIS = 203
-ABILITY_TRACE = 204
-ABILITY_UNAWARE = 205
-ABILITY_UNBURDEN = 206
-ABILITY_UNNERVE = 207
-ABILITY_UNSEENFIST = 208
-ABILITY_VITALSPIRIT = 209
-ABILITY_VOLTABSORB = 210
-ABILITY_WANDERINGSPIRIT = 211
-ABILITY_WATERABSORB = 212
-ABILITY_WATERBUBBLE = 213
-ABILITY_WEAKARMOR = 214
-ABILITY_WHITESMOKE = 215
-ABILITY_ZEROTOHERO = 216
-ABILITY_SIMPLE = 217
+ABILITY_COLORCHANGE = 20
+ABILITY_COMMANDER = 21
+ABILITY_COMPETITIVE = 22
+ABILITY_COMPOUNDEYES = 23
+ABILITY_CONTRARY = 24
+ABILITY_CORROSION = 25
+ABILITY_COSTAR = 26
+ABILITY_CUDCHEW = 27
+ABILITY_CURIOUSMEDICINE = 28
+ABILITY_CURSEDBODY = 29
+ABILITY_CUTECHARM = 30
+ABILITY_DAMP = 31
+ABILITY_DEFIANT = 32
+ABILITY_DISGUISE = 33
+ABILITY_DOWNLOAD = 34
+ABILITY_DRAGONIZE = 35
+ABILITY_DRAGONSMAW = 36
+ABILITY_DRIZZLE = 37
+ABILITY_DROUGHT = 38
+ABILITY_DRYSKIN = 39
+ABILITY_EARLYBIRD = 40
+ABILITY_EARTHEATER = 41
+ABILITY_EELEVATE = 42
+ABILITY_EFFECTSPORE = 43
+ABILITY_ELECTRICSURGE = 44
+ABILITY_ELECTROMORPHOSIS = 45
+ABILITY_EMERGENCYEXIT = 46
+ABILITY_FAIRYAURA = 47
+ABILITY_FILTER = 48
+ABILITY_FIREMANE = 49
+ABILITY_FLAMEBODY = 50
+ABILITY_FLASHFIRE = 51
+ABILITY_FLOWERVEIL = 52
+ABILITY_FLUFFY = 53
+ABILITY_FORECAST = 54
+ABILITY_FOREWARN = 55
+ABILITY_FRIENDGUARD = 56
+ABILITY_FRISK = 57
+ABILITY_FURCOAT = 58
+ABILITY_GALEWINGS = 59
+ABILITY_GLUTTONY = 60
+ABILITY_GOODASGOLD = 61
+ABILITY_GOOEY = 62
+ABILITY_GRASSPELT = 63
+ABILITY_GRASSYSURGE = 64
+ABILITY_GUARDDOG = 65
+ABILITY_GUTS = 66
+ABILITY_HARVEST = 67
+ABILITY_HEALER = 68
+ABILITY_HEATPROOF = 69
+ABILITY_HEAVYMETAL = 70
+ABILITY_HOSPITALITY = 71
+ABILITY_HUGEPOWER = 72
+ABILITY_HUNGERSWITCH = 73
+ABILITY_HUSTLE = 74
+ABILITY_HYDRATION = 75
+ABILITY_HYPERCUTTER = 76
+ABILITY_ICEBODY = 77
+ABILITY_ILLUMINATE = 78
+ABILITY_ILLUSION = 79
+ABILITY_IMMUNITY = 80
+ABILITY_IMPOSTER = 81
+ABILITY_INFILTRATOR = 82
+ABILITY_INNARDSOUT = 83
+ABILITY_INNERFOCUS = 84
+ABILITY_INSOMNIA = 85
+ABILITY_INTIMIDATE = 86
+ABILITY_IRONFIST = 87
+ABILITY_JUSTIFIED = 88
+ABILITY_KEENEYE = 89
+ABILITY_KLUTZ = 90
+ABILITY_LEAFGUARD = 91
+ABILITY_LEVITATE = 92
+ABILITY_LIBERO = 93
+ABILITY_LIGHTMETAL = 94
+ABILITY_LIGHTNINGROD = 95
+ABILITY_LIMBER = 96
+ABILITY_LIQUIDOOZE = 97
+ABILITY_LIQUIDVOICE = 98
+ABILITY_LONGREACH = 99
+ABILITY_MAGICBOUNCE = 100
+ABILITY_MAGICGUARD = 101
+ABILITY_MAGICIAN = 102
+ABILITY_MAGMAARMOR = 103
+ABILITY_MARVELSCALE = 104
+ABILITY_MEGALAUNCHER = 105
+ABILITY_MEGASOL = 106
+ABILITY_MERCILESS = 107
+ABILITY_MIMICRY = 108
+ABILITY_MINUS = 109
+ABILITY_MIRRORARMOR = 110
+ABILITY_MOLDBREAKER = 111
+ABILITY_MOODY = 112
+ABILITY_MOTORDRIVE = 113
+ABILITY_MOXIE = 114
+ABILITY_MULTISCALE = 115
+ABILITY_MUMMY = 116
+ABILITY_NATURALCURE = 117
+ABILITY_NOGUARD = 118
+ABILITY_OBLIVIOUS = 119
+ABILITY_OPPORTUNIST = 120
+ABILITY_OVERCOAT = 121
+ABILITY_OVERGROW = 122
+ABILITY_OWNTEMPO = 123
+ABILITY_PARENTALBOND = 124
+ABILITY_PICKPOCKET = 125
+ABILITY_PICKUP = 126
+ABILITY_PIERCINGDRILL = 127
+ABILITY_PIXILATE = 128
+ABILITY_PLUS = 129
+ABILITY_POISONHEAL = 130
+ABILITY_POISONPOINT = 131
+ABILITY_POISONTOUCH = 132
+ABILITY_PRANKSTER = 133
+ABILITY_PRESSURE = 134
+ABILITY_PROTEAN = 135
+ABILITY_PSYCHICSURGE = 136
+ABILITY_PUNKROCK = 137
+ABILITY_PUREPOWER = 138
+ABILITY_PURIFYINGSALT = 139
+ABILITY_QUEENLYMAJESTY = 140
+ABILITY_QUICKDRAW = 141
+ABILITY_QUICKFEET = 142
+ABILITY_RAINDISH = 143
+ABILITY_RATTLED = 144
+ABILITY_RECEIVER = 145
+ABILITY_RECKLESS = 146
+ABILITY_REFRIGERATE = 147
+ABILITY_REGENERATOR = 148
+ABILITY_RIPEN = 149
+ABILITY_RIVALRY = 150
+ABILITY_ROCKHEAD = 151
+ABILITY_ROUGHSKIN = 152
+ABILITY_RUNAWAY = 153
+ABILITY_SANDFORCE = 154
+ABILITY_SANDRUSH = 155
+ABILITY_SANDSPIT = 156
+ABILITY_SANDSTREAM = 157
+ABILITY_SANDVEIL = 158
+ABILITY_SAPSIPPER = 159
+ABILITY_SCRAPPY = 160
+ABILITY_SCREENCLEANER = 161
+ABILITY_SEEDSOWER = 162
+ABILITY_SHADOWTAG = 163
+ABILITY_SHARPNESS = 164
+ABILITY_SHEDSKIN = 165
+ABILITY_SHEERFORCE = 166
+ABILITY_SHELLARMOR = 167
+ABILITY_SHIELDDUST = 168
+ABILITY_SKILLLINK = 169
+ABILITY_SLOWSTART = 170
+ABILITY_SLUSHRUSH = 171
+ABILITY_SNIPER = 172
+ABILITY_SNOWCLOAK = 173
+ABILITY_SNOWWARNING = 174
+ABILITY_SOLARPOWER = 175
+ABILITY_SOLIDROCK = 176
+ABILITY_SOUNDPROOF = 177
+ABILITY_SPECIALORDER = 178
+ABILITY_SPEEDBOOST = 179
+ABILITY_SPICYSPRAY = 180
+ABILITY_STAKEOUT = 181
+ABILITY_STALL = 182
+ABILITY_STALWART = 183
+ABILITY_STAMINA = 184
+ABILITY_STANCECHANGE = 185
+ABILITY_STATIC = 186
+ABILITY_STEADFAST = 187
+ABILITY_STEELYSPIRIT = 188
+ABILITY_STENCH = 189
+ABILITY_STICKYHOLD = 190
+ABILITY_STORMDRAIN = 191
+ABILITY_STRONGJAW = 192
+ABILITY_STURDY = 193
+ABILITY_SUCTIONCUPS = 194
+ABILITY_SUPERLUCK = 195
+ABILITY_SUPERSWEETSYRUP = 196
+ABILITY_SUPREMEOVERLORD = 197
+ABILITY_SURGESURFER = 198
+ABILITY_SWARM = 199
+ABILITY_SWEETVEIL = 200
+ABILITY_SWIFTSWIM = 201
+ABILITY_SYMBIOSIS = 202
+ABILITY_SYNCHRONIZE = 203
+ABILITY_TANGLEDFEET = 204
+ABILITY_TECHNICIAN = 205
+ABILITY_TELEPATHY = 206
+ABILITY_THERMALEXCHANGE = 207
+ABILITY_THICKFAT = 208
+ABILITY_TORRENT = 209
+ABILITY_TOUGHCLAWS = 210
+ABILITY_TOXICBOOST = 211
+ABILITY_TOXICDEBRIS = 212
+ABILITY_TRACE = 213
+ABILITY_TRANSISTOR = 214
+ABILITY_UNAWARE = 215
+ABILITY_UNBURDEN = 216
+ABILITY_UNNERVE = 217
+ABILITY_UNSEENFIST = 218
+ABILITY_VITALSPIRIT = 219
+ABILITY_VOLTABSORB = 220
+ABILITY_WANDERINGSPIRIT = 221
+ABILITY_WATERABSORB = 222
+ABILITY_WATERBUBBLE = 223
+ABILITY_WATERCOMPACTION = 224
+ABILITY_WATERVEIL = 225
+ABILITY_WEAKARMOR = 226
+ABILITY_WHITESMOKE = 227
+ABILITY_ZEROTOHERO = 228
+ABILITY_SIMPLE = 229
 ITEM_NONE = 0
 ITEM_ABOMASITE = 1
 ITEM_ABSOLITE = 2
 ITEM_ABSOLITEZ = 3
-ITEM_AERODACTYLITE = 4
-ITEM_AGGRONITE = 5
-ITEM_AIRBALLOON = 6
-ITEM_ALAKAZITE = 7
-ITEM_ALTARIANITE = 8
-ITEM_AMPHAROSITE = 9
-ITEM_ASPEARBERRY = 10
-ITEM_AUDINITE = 11
-ITEM_BABIRIBERRY = 12
-ITEM_BANETTITE = 13
-ITEM_BARBARACITE = 14
-ITEM_BAXCALIBRITE = 15
-ITEM_BEEDRILLITE = 16
-ITEM_BIGROOT = 17
-ITEM_BINDINGBAND = 18
-ITEM_BLACKBELT = 19
-ITEM_BLACKGLASSES = 20
-ITEM_BLASTOISINITE = 21
-ITEM_BLAZIKENITE = 22
-ITEM_BRIGHTPOWDER = 23
-ITEM_CAMERUPTITE = 24
-ITEM_CHANDELURITE = 25
-ITEM_CHARCOAL = 26
-ITEM_CHARIZARDITEX = 27
-ITEM_CHARIZARDITEY = 28
-ITEM_CHARTIBERRY = 29
-ITEM_CHERIBERRY = 30
-ITEM_CHESNAUGHTITE = 31
-ITEM_CHESTOBERRY = 32
-ITEM_CHILANBERRY = 33
-ITEM_CHIMECHITE = 34
-ITEM_CHOICESCARF = 35
-ITEM_CHOPLEBERRY = 36
-ITEM_CLEFABLITE = 37
-ITEM_COBABERRY = 38
-ITEM_COLBURBERRY = 39
-ITEM_CRABOMINITE = 40
-ITEM_DAMPROCK = 41
-ITEM_DELPHOXITE = 42
-ITEM_DRAGALGITE = 43
-ITEM_DRAGONFANG = 44
-ITEM_DRAGONINITE = 45
-ITEM_DRAMPANITE = 46
-ITEM_EELEKTROSSITE = 47
-ITEM_EJECTBUTTON = 48
-ITEM_ELECTRICSEED = 49
-ITEM_EMBOARITE = 50
-ITEM_EXCADRITE = 51
-ITEM_EXPERTBELT = 52
-ITEM_FAIRYFEATHER = 53
-ITEM_FALINKSITE = 54
-ITEM_FERALIGITE = 55
-ITEM_FLOETTITE = 56
-ITEM_FOCUSBAND = 57
-ITEM_FOCUSSASH = 58
-ITEM_FROSLASSITE = 59
-ITEM_GALLADITE = 60
-ITEM_GARCHOMPITE = 61
-ITEM_GARCHOMPITEZ = 62
-ITEM_GARDEVOIRITE = 63
-ITEM_GENGARITE = 64
-ITEM_GLALITITE = 65
-ITEM_GLIMMORANITE = 66
-ITEM_GOLISOPITE = 67
-ITEM_GOLURKITE = 68
-ITEM_GRASSYSEED = 69
-ITEM_GRENINJITE = 70
-ITEM_GYARADOSITE = 71
-ITEM_HABANBERRY = 72
-ITEM_HARDSTONE = 73
-ITEM_HAWLUCHANITE = 74
-ITEM_HEATROCK = 75
-ITEM_HERACRONITE = 76
-ITEM_HOUNDOOMINITE = 77
-ITEM_ICYROCK = 78
-ITEM_IRONBALL = 79
-ITEM_KANGASKHANITE = 80
-ITEM_KASIBBERRY = 81
-ITEM_KEBIABERRY = 82
-ITEM_KINGSROCK = 83
-ITEM_LEEK = 84
-ITEM_LEFTOVERS = 85
-ITEM_LEPPABERRY = 86
-ITEM_LIFEORB = 87
-ITEM_LIGHTBALL = 88
-ITEM_LIGHTCLAY = 89
-ITEM_LOPUNNITE = 90
-ITEM_LUCARIONITE = 91
-ITEM_LUCARIONITEZ = 92
-ITEM_LUMBERRY = 93
-ITEM_MAGNET = 94
-ITEM_MALAMARITE = 95
-ITEM_MANECTITE = 96
-ITEM_MAWILITE = 97
-ITEM_MEDICHAMITE = 98
-ITEM_MEGANIUMITE = 99
-ITEM_MENTALHERB = 100
-ITEM_MEOWSTICITE = 101
-ITEM_METAGROSSITE = 102
-ITEM_METALCOAT = 103
-ITEM_METRONOME = 104
-ITEM_MIRACLESEED = 105
-ITEM_MISTYSEED = 106
-ITEM_MUSCLEBAND = 107
-ITEM_MYSTICWATER = 108
-ITEM_NEVERMELTICE = 109
-ITEM_NORMALGEM = 110
-ITEM_OCCABERRY = 111
-ITEM_ORANBERRY = 112
-ITEM_PASSHOBERRY = 113
-ITEM_PAYAPABERRY = 114
-ITEM_PECHABERRY = 115
-ITEM_PERSIMBERRY = 116
-ITEM_PIDGEOTITE = 117
-ITEM_PINSIRITE = 118
-ITEM_POISONBARB = 119
-ITEM_PSYCHICSEED = 120
-ITEM_PYROARITE = 121
-ITEM_QUICKCLAW = 122
-ITEM_RAICHUNITEX = 123
-ITEM_RAICHUNITEY = 124
-ITEM_RAWSTBERRY = 125
-ITEM_REDCARD = 126
-ITEM_RINDOBERRY = 127
-ITEM_ROCKYHELMET = 128
-ITEM_ROSELIBERRY = 129
-ITEM_SABLENITE = 130
-ITEM_SALAMENCITE = 131
-ITEM_SCEPTILITE = 132
-ITEM_SCIZORITE = 133
-ITEM_SCOLIPITE = 134
-ITEM_SCOPELENS = 135
-ITEM_SCOVILLAINITE = 136
-ITEM_SCRAFTINITE = 137
-ITEM_SHARPBEAK = 138
-ITEM_SHARPEDONITE = 139
-ITEM_SHEDSHELL = 140
-ITEM_SHELLBELL = 141
-ITEM_SHUCABERRY = 142
-ITEM_SILKSCARF = 143
-ITEM_SILVERPOWDER = 144
-ITEM_SITRUSBERRY = 145
-ITEM_SKARMORITE = 146
-ITEM_SLOWBRONITE = 147
-ITEM_SMOOTHROCK = 148
-ITEM_SOFTSAND = 149
-ITEM_SPELLTAG = 150
-ITEM_STARAPTITE = 151
-ITEM_STARMINITE = 152
-ITEM_STEELIXITE = 153
-ITEM_SWAMPERTITE = 154
-ITEM_TANGABERRY = 155
-ITEM_TERRAINEXTENDER = 156
-ITEM_TWISTEDSPOON = 157
-ITEM_TYRANITARITE = 158
-ITEM_VENUSAURITE = 159
-ITEM_VICTREEBELITE = 160
-ITEM_WACANBERRY = 161
-ITEM_WHITEHERB = 162
-ITEM_WIDELENS = 163
-ITEM_WISEGLASSES = 164
-ITEM_YACHEBERRY = 165
-ITEM_ZOOMLENS = 166
+ITEM_ADRENALINEORB = 4
+ITEM_AERODACTYLITE = 5
+ITEM_AGGRONITE = 6
+ITEM_AIRBALLOON = 7
+ITEM_ALAKAZITE = 8
+ITEM_ALTARIANITE = 9
+ITEM_AMPHAROSITE = 10
+ITEM_ASPEARBERRY = 11
+ITEM_ASSAULTVEST = 12
+ITEM_AUDINITE = 13
+ITEM_BABIRIBERRY = 14
+ITEM_BANETTITE = 15
+ITEM_BARBARACITE = 16
+ITEM_BAXCALIBRITE = 17
+ITEM_BEEDRILLITE = 18
+ITEM_BIGROOT = 19
+ITEM_BINDINGBAND = 20
+ITEM_BLACKBELT = 21
+ITEM_BLACKGLASSES = 22
+ITEM_BLASTOISINITE = 23
+ITEM_BLAZIKENITE = 24
+ITEM_BRIGHTPOWDER = 25
+ITEM_CAMERUPTITE = 26
+ITEM_CHANDELURITE = 27
+ITEM_CHARCOAL = 28
+ITEM_CHARIZARDITEX = 29
+ITEM_CHARIZARDITEY = 30
+ITEM_CHARTIBERRY = 31
+ITEM_CHERIBERRY = 32
+ITEM_CHESNAUGHTITE = 33
+ITEM_CHESTOBERRY = 34
+ITEM_CHILANBERRY = 35
+ITEM_CHIMECHITE = 36
+ITEM_CHOICEBAND = 37
+ITEM_CHOICESCARF = 38
+ITEM_CHOICESPECS = 39
+ITEM_CHOPLEBERRY = 40
+ITEM_CLEFABLITE = 41
+ITEM_COBABERRY = 42
+ITEM_COLBURBERRY = 43
+ITEM_CRABOMINITE = 44
+ITEM_DAMPROCK = 45
+ITEM_DELPHOXITE = 46
+ITEM_DRAGALGITE = 47
+ITEM_DRAGONFANG = 48
+ITEM_DRAGONINITE = 49
+ITEM_DRAMPANITE = 50
+ITEM_EELEKTROSSITE = 51
+ITEM_EJECTBUTTON = 52
+ITEM_ELECTRICSEED = 53
+ITEM_EMBOARITE = 54
+ITEM_EXCADRITE = 55
+ITEM_EXPERTBELT = 56
+ITEM_FAIRYFEATHER = 57
+ITEM_FALINKSITE = 58
+ITEM_FERALIGITE = 59
+ITEM_FLAMEORB = 60
+ITEM_FLOETTITE = 61
+ITEM_FOCUSBAND = 62
+ITEM_FOCUSSASH = 63
+ITEM_FROSLASSITE = 64
+ITEM_GALLADITE = 65
+ITEM_GARCHOMPITE = 66
+ITEM_GARCHOMPITEZ = 67
+ITEM_GARDEVOIRITE = 68
+ITEM_GENGARITE = 69
+ITEM_GLALITITE = 70
+ITEM_GLIMMORANITE = 71
+ITEM_GOLISOPITE = 72
+ITEM_GOLURKITE = 73
+ITEM_GRASSYSEED = 74
+ITEM_GRENINJITE = 75
+ITEM_GYARADOSITE = 76
+ITEM_HABANBERRY = 77
+ITEM_HARDSTONE = 78
+ITEM_HAWLUCHANITE = 79
+ITEM_HEATRANITE = 80
+ITEM_HEATROCK = 81
+ITEM_HERACRONITE = 82
+ITEM_HOUNDOOMINITE = 83
+ITEM_ICYROCK = 84
+ITEM_IRONBALL = 85
+ITEM_KANGASKHANITE = 86
+ITEM_KASIBBERRY = 87
+ITEM_KEBIABERRY = 88
+ITEM_KINGSROCK = 89
+ITEM_LATIASITE = 90
+ITEM_LATIOSITE = 91
+ITEM_LEEK = 92
+ITEM_LEFTOVERS = 93
+ITEM_LEPPABERRY = 94
+ITEM_LIFEORB = 95
+ITEM_LIGHTBALL = 96
+ITEM_LIGHTCLAY = 97
+ITEM_LOPUNNITE = 98
+ITEM_LUCARIONITE = 99
+ITEM_LUCARIONITEZ = 100
+ITEM_LUMBERRY = 101
+ITEM_MAGNET = 102
+ITEM_MALAMARITE = 103
+ITEM_MANECTITE = 104
+ITEM_MAWILITE = 105
+ITEM_MEDICHAMITE = 106
+ITEM_MEGANIUMITE = 107
+ITEM_MENTALHERB = 108
+ITEM_MEOWSTICITE = 109
+ITEM_METAGROSSITE = 110
+ITEM_METALCOAT = 111
+ITEM_METRONOME = 112
+ITEM_MIRACLESEED = 113
+ITEM_MIRRORHERB = 114
+ITEM_MISTYSEED = 115
+ITEM_MUSCLEBAND = 116
+ITEM_MYSTICWATER = 117
+ITEM_NEVERMELTICE = 118
+ITEM_NORMALGEM = 119
+ITEM_OCCABERRY = 120
+ITEM_ORANBERRY = 121
+ITEM_PASSHOBERRY = 122
+ITEM_PAYAPABERRY = 123
+ITEM_PECHABERRY = 124
+ITEM_PERSIMBERRY = 125
+ITEM_PIDGEOTITE = 126
+ITEM_PINSIRITE = 127
+ITEM_POISONBARB = 128
+ITEM_PSYCHICSEED = 129
+ITEM_PYROARITE = 130
+ITEM_QUICKCLAW = 131
+ITEM_RAICHUNITEX = 132
+ITEM_RAICHUNITEY = 133
+ITEM_RAWSTBERRY = 134
+ITEM_REDCARD = 135
+ITEM_RINDOBERRY = 136
+ITEM_ROCKYHELMET = 137
+ITEM_ROSELIBERRY = 138
+ITEM_SABLENITE = 139
+ITEM_SALAMENCITE = 140
+ITEM_SCEPTILITE = 141
+ITEM_SCIZORITE = 142
+ITEM_SCOLIPITE = 143
+ITEM_SCOPELENS = 144
+ITEM_SCOVILLAINITE = 145
+ITEM_SCRAFTINITE = 146
+ITEM_SHARPBEAK = 147
+ITEM_SHARPEDONITE = 148
+ITEM_SHEDSHELL = 149
+ITEM_SHELLBELL = 150
+ITEM_SHUCABERRY = 151
+ITEM_SILKSCARF = 152
+ITEM_SILVERPOWDER = 153
+ITEM_SITRUSBERRY = 154
+ITEM_SKARMORITE = 155
+ITEM_SLOWBRONITE = 156
+ITEM_SMOOTHROCK = 157
+ITEM_SOFTSAND = 158
+ITEM_SPELLTAG = 159
+ITEM_STARAPTITE = 160
+ITEM_STARMINITE = 161
+ITEM_STEELIXITE = 162
+ITEM_SWAMPERTITE = 163
+ITEM_TANGABERRY = 164
+ITEM_TATSUGIRINITE = 165
+ITEM_TERRAINEXTENDER = 166
+ITEM_TOXICORB = 167
+ITEM_TWISTEDSPOON = 168
+ITEM_TYRANITARITE = 169
+ITEM_VENUSAURITE = 170
+ITEM_VICTREEBELITE = 171
+ITEM_WACANBERRY = 172
+ITEM_WEAKNESSPOLICY = 173
+ITEM_WHITEHERB = 174
+ITEM_WIDELENS = 175
+ITEM_WISEGLASSES = 176
+ITEM_YACHEBERRY = 177
+ITEM_ZOOMLENS = 178
 NATURE_ADAMANT = 0
 NATURE_BASHFUL = 1
 NATURE_BOLD = 2
@@ -1520,7 +1596,7 @@ NATURE_RELAXED = 21
 NATURE_SASSY = 22
 NATURE_SERIOUS = 23
 NATURE_TIMID = 24
-NS, NM, NA, NI, NC, NNAT = 397, 512, 218, 167, 105, 25
+NS, NM, NA, NI, NC, NNAT = 430, 522, 230, 179, 105, 25
 
 # TypeId: 0 none, 1..18, 19 = ??? (typeless)
 TYPE_NONE = 0
@@ -1663,11 +1739,11 @@ COND_PSYCHICTERRAIN = 104
 
 # unified EffectId ranges (03 §1)
 MOVE_BASE = 1
-ABILITY_BASE = 512
-ITEM_BASE = 729
-COND_BASE = 895
-ACTION_BASE = 999
-NEFFECT = 1011
+ABILITY_BASE = 522
+ITEM_BASE = 751
+COND_BASE = 929
+ACTION_BASE = 1033
+NEFFECT = 1045
 ACTION_KINDS = ('switch', 'instaswitch', 'megaEvo', 'beforeTurn', 'beforeTurnMove', 'revivalblessing', 'priorityChargeMove', 'start', 'team', 'residual', 'runSwitch', 'commit')
 
 # move table enums

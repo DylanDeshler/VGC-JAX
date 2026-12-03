@@ -257,6 +257,12 @@
    "mega": "greninjamega"
   }
  ],
+ "greninjabond": [
+  {
+   "item": "greninjite",
+   "mega": "greninjamega"
+  }
+ ],
  "gyarados": [
   {
    "item": "gyaradosite",
@@ -267,6 +273,12 @@
   {
    "item": "hawluchanite",
    "mega": "hawluchamega"
+  }
+ ],
+ "heatran": [
+  {
+   "item": "heatranite",
+   "mega": "heatranmega"
   }
  ],
  "heracross": [
@@ -285,6 +297,18 @@
   {
    "item": "kangaskhanite",
    "mega": "kangaskhanmega"
+  }
+ ],
+ "latias": [
+  {
+   "item": "latiasite",
+   "mega": "latiasmega"
+  }
+ ],
+ "latios": [
+  {
+   "item": "latiosite",
+   "mega": "latiosmega"
   }
  ],
  "lopunny": [
@@ -463,6 +487,24 @@
    "mega": "swampertmega"
   }
  ],
+ "tatsugiri": [
+  {
+   "item": "tatsugirinite",
+   "mega": "tatsugiricurlymega"
+  }
+ ],
+ "tatsugiridroopy": [
+  {
+   "item": "tatsugirinite",
+   "mega": "tatsugiridroopymega"
+  }
+ ],
+ "tatsugiristretchy": [
+  {
+   "item": "tatsugirinite",
+   "mega": "tatsugiristretchymega"
+  }
+ ],
  "tyranitar": [
   {
    "item": "tyranitarite",
@@ -493,24 +535,6 @@
    "mega": "dianciemega"
   }
  ],
- "heatran": [
-  {
-   "item": "heatranite",
-   "mega": "heatranmega"
-  }
- ],
- "latias": [
-  {
-   "item": "latiasite",
-   "mega": "latiasmega"
-  }
- ],
- "latios": [
-  {
-   "item": "latiosite",
-   "mega": "latiosmega"
-  }
- ],
  "magearna": [
   {
    "item": "magearnite",
@@ -531,24 +555,6 @@
   {
    "item": "mewtwonitey",
    "mega": "mewtwomegay"
-  }
- ],
- "tatsugiri": [
-  {
-   "item": "tatsugirinite",
-   "mega": "tatsugiricurlymega"
-  }
- ],
- "tatsugiridroopy": [
-  {
-   "item": "tatsugirinite",
-   "mega": "tatsugiridroopymega"
-  }
- ],
- "tatsugiristretchy": [
-  {
-   "item": "tatsugirinite",
-   "mega": "tatsugiristretchymega"
   }
  ],
  "zeraora": [
