@@ -638,3 +638,25 @@ if MH:
          ps="data/mods/champions/items.ts mirrorherb.onAnyAfterMove")(_mh_any)
     _mhh(ids.HOOK_AFTERMEGA, ieff("mirrorherb"), prefix=ids.PFX_ANY,
          ps="data/mods/champions/items.ts mirrorherb.onAnyAfterMega")(_mh_any)
+
+
+# ------------------------------------------------------------------ Conversion
+if getattr(ids, "MOVE_CONVERSION", -1) > 0:
+    @handler(ids.HOOK_HIT, ids.MOVE_BASE + ids.MOVE_CONVERSION - 1, ps="data/moves.ts conversion.onHit")
+    def conversion_hit(hc, st, dex, rng):
+        """type = the type of the target's first move slot; target.hasType(type) (setType cannot fail: no
+        Terastallization in Champions) -> false (the did-nothing '-fail'); else setType(type) (addedType cleared),
+        '-start' target 'typechange' Type (START move = Conversion, v2 = 1, as Soak)."""
+        from vgcjax.battle import events as EV
+        from vgcjax.battle import results as RS
+        from vgcjax.battle.util import mset
+        t = jnp.clip(hc.target, 0, 7)
+        m = st.mons
+        mt = dex.move_type[mget(m.move_ids, t)[0].astype(I32)].astype(I32)
+        ty = mget(m.types, t).astype(I32)
+        has = (ty[0] == mt) | (ty[1] == mt) | (mget(m.added_type, t).astype(I32) == mt)
+        new = jnp.stack([mt, jnp.int32(-1)]).astype(m.types.dtype)
+        m = m.replace(types=mset(m.types, t, new, ~has), added_type=mset(m.added_type, t, 0, ~has))
+        st = EV.emit(st.replace(mons=m), ~has, EV.EV_START, actor=t, move=ids.MOVE_BASE + ids.MOVE_CONVERSION - 1,
+                     v1=-1, v2=1)
+        return hc.ret(RS.R(RS.BOOL, 0), has), st, rng

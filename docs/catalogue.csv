@@ -1025,7 +1025,7 @@ SYSTEM,damage_formula,Exact integer damage pipeline,SYSTEM,v0,,,,,,,,,impl,d6014
 SYSTEM,accuracy_evasion_ohko,"Accuracy stages, evasion, OHKO rules (legal in Reg M-C)",SYSTEM,v0,,,,,,,,,impl,d601443,,
 SYSTEM,legal_masks,Exact PS-acceptance-equivalent masks + joint constraints,SYSTEM,v0,,,,,,,,,impl,d601443,,
 SYSTEM,turn_cap,max_turns + tiebreak; PS 1000-turn tie in conformance mode,SYSTEM,v0,,,,,,,,,impl,d601443,,
-MOVE,conversion,Conversion,CUSTOM,v2,onHit,1,5,,,,,Reg M-D addition (ADR-109),todo,dd7a835,,
+MOVE,conversion,Conversion,CUSTOM,v2,onHit,1,5,,,,,Reg M-D addition (ADR-109),impl,dd7a835,,
 MOVE,conversion2,Conversion 2,CUSTOM,v2,onHit,1,20,,,,,Reg M-D addition (ADR-109),todo,dd7a835,,
 MOVE,crushgrip,Crush Grip,CUSTOM,v1,basePowerCallback,1,7,,,,,Reg M-D addition (ADR-109),impl,dd7a835,,
 MOVE,doodle,Doodle,CUSTOM,v2,onHit,1,21,,,,,Reg M-D addition (ADR-109),todo,dd7a835,,
