@@ -26,7 +26,8 @@ SUPPORTED_REFS = {
 EXTRA: dict[str, set[str]] = {
     # cosmetic formes without their own Pokedex entry (not in the v0 list; same data as the base species)
     "species": {"alcremiesaltedcream"},
-    "moves": {"protect", "detect", "wideguard", "fakeout", "feint",     # effects/protect.py (Quick Guard: no learner yet)
+    "moves": {"crushgrip", "dragonenergy", "magmastorm", "thundercage",   # Reg M-D (callbacks / partial trap)
+              "protect", "detect", "wideguard", "fakeout", "feint",     # effects/protect.py (Quick Guard: no learner yet)
               "tailwind", "trickroom", "reflect", "lightscreen",         # effects/field.py
               "sunnyday", "raindance", "sandstorm", "snowscape",         # effects/weather.py
               "weatherball", "thunder", "hurricane", "blizzard",

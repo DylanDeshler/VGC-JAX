@@ -46,7 +46,8 @@ def base_power(st, dex, u, move, targets, bp, hit=1):
     failed_last = mget(m.move_last_turn_result, u) == 2     # moveLastTurnResult === false (state.MR_FALSE)
     out = jnp.where((is_("stompingtantrum") | is_("temperflare")) & failed_last, bp * 2, out)
     hp, mx = mget(m.hp, u).astype(I32), mget(m.maxhp, u).astype(I32)
-    out = jnp.where(is_("eruption") | is_("waterspout"), jnp.maximum((bp * hp) // jnp.maximum(mx, 1), 1), out)
+    out = jnp.where(is_("eruption") | is_("waterspout") | is_("dragonenergy"),        # Dragon Energy: same formula
+                    jnp.maximum((bp * hp) // jnp.maximum(mx, 1), 1), out)
     out = jnp.where(is_("acrobatics") & (mget(m.item, u) == 0), bp * 2, out)
     pos = jnp.sum(jnp.maximum(mget(m.boosts, u).astype(I32), 0))
     out = jnp.where(is_("powertrip") | is_("storedpower"), bp + 20 * pos, out)
@@ -65,6 +66,9 @@ def base_power(st, dex, u, move, targets, bp, hit=1):
     thp, tmx = mget(m.hp, t).astype(I32), jnp.maximum(mget(m.maxhp, t).astype(I32), 1)
     hpb = ((100 * (100 * ((thp * 4096) // tmx)) + 2047) // 4096) // 100
     out = jnp.where(is_("hardpress"), jnp.maximum(hpb, 1), out)
+    # Crush Grip (Reg M-D): floor(floor((120 * (100 * floor(hp * 4096 / maxhp)) + 2047) / 4096) / 100) || 1
+    cgb = ((120 * (100 * ((thp * 4096) // tmx)) + 2047) // 4096) // 100
+    out = jnp.where(is_("crushgrip"), jnp.maximum(cgb, 1), out)
     # Gyro Ball: floor(25 * target.getStat('spe') / pokemon.getStat('spe')) + 1, capped at 150 (division by 0 -> 1)
     if mid("gyroball") > 0:
         from vgcjax.battle import common as C_
