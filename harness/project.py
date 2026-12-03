@@ -108,10 +108,18 @@ def _volatiles(st, side: int, b: int) -> dict:
                 tw = _twoturn_move_volatile(v6)
             if name == "roost":
                 # roost.onType sets effectState.typeWas = pokemon.types on every getTypes() call, and
-                # oracle/lib/project.js calls getTypes() before projecting volatiles: the species' types
+                # oracle/lib/project.js calls getTypes() before projecting volatiles. The engine keeps the filtered
+                # types while roosting (effects/moves_b2.py roost_start / roost_end): the real ones are the species'
+                # when Start removed Flying from them, else the current ones (a setType such as Soak replaced them)
                 from vgcjax.core.dex import load_tables_np
                 sp = int(st.mons.species[side, b])
-                out[name]["typeWas"] = [TYPE_NAMES[int(t)] for t in load_tables_np()["species_types"][sp] if int(t) > 0]
+                spt = [int(t) for t in load_tables_np()["species_types"][sp]]
+                cur = [int(t) for t in st.mons.types[side, b]]
+                kept = [t for t in spt if t > 0 and t != ids.TYPE_FLYING] or [ids.TYPE_NORMAL]
+                filt = (kept + [0, 0])[:2]
+                untouched = ids.TYPE_FLYING in spt and [max(t, 0) for t in cur] == filt
+                real = spt if untouched else cur
+                out[name]["typeWas"] = [TYPE_NAMES[t] for t in real if t > 0]
                 out[name] = dict(sorted(out[name].items()))
     for mv, state in tw.items():
         # a move volatile that is a real volatile (Phantom Force) keeps its own duration: it ticks separately (the
