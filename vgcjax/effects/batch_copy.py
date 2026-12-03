@@ -93,6 +93,28 @@ if mid("psychup") > 0:
         return hc, st, rng
 
 
+# ------------------------------------------------------------------ Doodle (Reg M-D)
+if mid("doodle") > 0:
+    @handler(ids.HOOK_HIT, int(C.eff_move(mid("doodle"))), ps="data/moves.ts doodle.onHit")
+    def doodle_hit(hc, st, dex, rng):
+        """The failure half of onHit: no ally-or-self takes the target's ability (its ability failroleplay, or every
+        candidate skipped / setAbility false) -> '-fail' source, attrLastMove('[still]'), NOT_FAIL. The ability
+        changes run in post_hit."""
+        t, u = jnp.clip(hc.target, 0, 7), jnp.clip(hc.source, 0, 7)
+        m = st.mons
+        tab = mget(m.ability, t).astype(I32)
+        side = u // 4
+        act = st.sides.active[side].astype(I32)
+        prefs = side * 4 + jnp.maximum(act, 0)
+        pab = mget(m.ability, prefs).astype(I32)
+        ok = (act >= 0) & (mget(m.hp, prefs) > 0) & (pab != tab) & ~_flag(dex, pab, ids.AF_CANTSUPPRESS) & \
+            ~_flag(dex, tab, ids.AF_CANTSUPPRESS)
+        fail = _flag(dex, tab, ids.AF_FAILROLEPLAY) | ~jnp.any(ok)
+        st = EV.emit(st, fail, EV.EV_FAIL, actor=u)
+        st = EV.attr_last_move(st, fail, EV.F_STILL)
+        return hc.ret(RS.R(RS.NOTFAIL, 0), fail), st, rng
+
+
 # ------------------------------------------------------------------ Baton Pass
 if mid("batonpass") > 0:
     @handler(ids.HOOK_HIT, int(C.eff_move(mid("batonpass"))), ps="data/moves.ts batonpass.onHit")
@@ -342,7 +364,8 @@ def post_hit(st, dex, rng, u, t, move, on):
     u = jnp.clip(jnp.asarray(u, I32), 0, 7)
     t = jnp.clip(jnp.asarray(t, I32), 0, 7)
     from vgcjax.effects import batch_reactive as BR
-    sa_moves = [mid(x) for x in ("skillswap", "worryseed", "transform", "simplebeam", "entrainment") if mid(x) > 0]
+    sa_moves = [mid(x) for x in ("skillswap", "worryseed", "transform", "simplebeam", "entrainment", "doodle")
+                if mid(x) > 0]
     sa_on = on & jnp.any(jnp.asarray(sa_moves or [-1], I32) == move)
     st = BR.mold_unmask(st, jnp.stack([u, t]), sa_on)      # Mold Breaker's mask is not pokemon.ability in PS
     zero = jnp.zeros((), bool)
@@ -369,9 +392,29 @@ def post_hit(st, dex, rng, u, t, move, on):
     st = STS.cure_status(st, t, ws & (mget(st.mons.status, t) == ids.COND_SLP))
     refs = jnp.stack([jnp.where(ss | sbe, t, u), u])
     ons = jnp.stack([ss | start0 | sbe, ss])
+    # Doodle onHit (data/moves.ts doodle; the failroleplay '-fail' / NOT_FAIL is its Hit handler, doodle_hit): for each
+    # of source.alliesAndSelf() (hp > 0, slot order) without the target's ability and not cantsuppress (neither old
+    # nor new: setAbility) -> setAbility(target.ability, null, Doodle): End(old), new ability + abilityState,
+    # '-ability' X New Old '[from] move: Doodle', Start(new); each mon in turn (the loop below)
+    dd_on = jnp.zeros(2, bool)
+    if mid("doodle") > 0:
+        tab = mget(st.mons.ability, t).astype(I32)
+        dd = on & (move == mid("doodle")) & ~_flag(dex, tab, ids.AF_FAILROLEPLAY) & \
+            ~_flag(dex, tab, ids.AF_CANTSUPPRESS)
+        side = u // 4
+        act = st.sides.active[side].astype(I32)
+        prefs = side * 4 + jnp.maximum(act, 0)
+        pab = mget(st.mons.ability, prefs).astype(I32)
+        dd_on = dd & (act >= 0) & (mget(st.mons.hp, prefs) > 0) & (pab != tab) & ~_flag(dex, pab, ids.AF_CANTSUPPRESS)
+        refs = jnp.where(dd, prefs, refs)
+        ons = jnp.where(dd, dd_on, ons)
 
     def body(i, c):
         st_, rng_ = c
+        if mid("doodle") > 0:
+            st_ = AB.end_vec(st_, refs[i][None], dd_on[i][None])
+            st_ = _new_ability(st_, refs[i], tab, dd_on[i])
+            st_ = EV.emit(st_, dd_on[i], EV.EV_ABILITY, actor=refs[i], move=ids.ABILITY_BASE + tab - 1)
         return AB.switch_in_vec(st_, dex, rng_, refs[i], ons[i], start=True)
     st, rng = jax.lax.fori_loop(0, 2, body, (st, rng))
     st = BR.mold_remask(st, jnp.stack([u, t]), sa_on)

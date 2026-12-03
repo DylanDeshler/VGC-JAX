@@ -505,7 +505,7 @@ function install(battle, prng) {
 		}
 		case 'MOVE_FICKLE_BEAM':
 			actor = ref(c.actorObj); target = ref(c.targetObj); subject = am?.id ?? null; h = hit; break;
-		case 'MOVE_SHELLSIDEARM_TIE': case 'MOVE_ACUPRESSURE_STAT':
+		case 'MOVE_SHELLSIDEARM_TIE': case 'MOVE_ACUPRESSURE_STAT': case 'MOVE_CONVERSION2_TYPE':
 			actor = ref(c.actorObj); target = ref(c.targetObj); subject = am?.id ?? null; break;
 		case 'MOVE_CALL_PICK':
 			actor = ref(c.actorObj); subject = am?.id ?? null; break;

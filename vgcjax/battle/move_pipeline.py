@@ -1454,6 +1454,9 @@ def move_begin_front(st, dex, rng, cfg, side, b, move_slot, move_id, target_loc,
     from vgcjax.effects import disables as DS
     st, rng = DS.choice_lock(st, dex, rng, u, move, go_rm & ~is_struggle, bounced=bnc)
     a_type, a_bp, a_acc = modified_type_bp(st, dex, u, target, move, source_effect)
+    m = st.mons                                    # lastMoveUsed is the ActiveMove: its type after ModifyType
+    st = st.replace(mons=m.replace(last_move_used_type=mset(
+        m.last_move_used_type, u, jnp.where(is_struggle, T.TYPE_TYPELESS, a_type).astype(I8), go_rm)))
     from vgcjax.effects import move_callbacks as MC
     # Stance Change onModifyMove (priority 1): an Aegislash using a damaging move (or King's Shield) changes to
     # Aegislash-Blade (Aegislash) -> formeChange (setSpecies, '-formechange' X forme: the traces show no '[from]',

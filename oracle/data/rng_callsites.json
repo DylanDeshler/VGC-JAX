@@ -9,9 +9,9 @@
  "legalSpeciesCount": 382,
  "summary": {
   "total": 88,
-  "reachable": 52,
+  "reachable": 53,
   "conditional": 2,
-  "unreachable": 34
+  "unreachable": 33
  },
  "kinds": {
   "SPEED_TIE (primitive)": [
@@ -149,6 +149,9 @@
   ],
   "MULTIHIT_COUNT": [
    "data/mods/champions/scripts.ts:530"
+  ],
+  "MOVE_CONVERSION2_TYPE": [
+   "data/moves.ts:2842"
   ]
  },
  "contextFields": {
@@ -1548,16 +1551,17 @@
    "outcome": "index",
    "context": {
     "actor": "A",
-    "target": null,
+    "target": "ev.target",
     "key": [
      "turn",
      "kind",
      "actor",
-     "target"
+     "target",
+     "move"
     ]
    },
-   "reachable": "no",
-   "notes": "Past.",
+   "reachable": "yes",
+   "notes": "Reg M-D: Porygon-Z learns it (ADR-110).",
    "dexAvailability": "Past",
    "dexReachable": false
   },

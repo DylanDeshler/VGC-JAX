@@ -43,3 +43,6 @@ stagereq:impl:item:mirrorherb+ability:intimidate
 stagereq:impl:ability:opportunist
 stagereq:impl:ability:opportunist+item:mirrorherb
 stagereq:impl:move:conversion
+stagereq:impl:move:conversion2
+stagereq:impl:move:conversion2+move:conversion
+stagereq:impl:move:doodle

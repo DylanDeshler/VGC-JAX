@@ -660,3 +660,47 @@ if getattr(ids, "MOVE_CONVERSION", -1) > 0:
         st = EV.emit(st.replace(mons=m), ~has, EV.EV_START, actor=t, move=ids.MOVE_BASE + ids.MOVE_CONVERSION - 1,
                      v1=-1, v2=1)
         return hc.ret(RS.R(RS.BOOL, 0), has), st, rng
+
+
+# ------------------------------------------------------------------ Conversion 2
+# this.dex.types.names() order (Champions, PS dd7a835): alphabetical, Stellar included (it resists nothing)
+_C2_ORDER = tuple(getattr(ids, f"TYPE_{n.upper()}") for n in ("Bug", "Dark", "Dragon", "Electric", "Fairy", "Fighting",
+                                                               "Fire", "Flying", "Ghost", "Grass", "Ground", "Ice",
+                                                               "Normal", "Poison", "Psychic", "Rock", "Steel", "Water"))
+
+if getattr(ids, "MOVE_CONVERSION2", -1) > 0 and "MOVE_CONVERSION2_TYPE" in ids.DRAW_KINDS:
+    @handler(ids.HOOK_HIT, ids.MOVE_BASE + ids.MOVE_CONVERSION2 - 1, ps="data/moves.ts conversion2.onHit")
+    def conversion2_hit(hc, st, dex, rng):
+        """onHit(target, source): !target.lastMoveUsed -> false; attackType = lastMoveUsed.type (after ModifyType:
+        Mons.last_move_used_type); possibleTypes = types.names() the source lacks (hasType: types + addedType) whose
+        damageTaken[attackType] is 2 (resist) or 3 (immune); none -> false; sample(possibleTypes)
+        (MOVE_CONVERSION2_TYPE: actor = source, target = target, subject = the move; ADR-110); source.setType(type)
+        (cannot fail: no Terastallization) -> '-start' source 'typechange' Type (START move = Conversion 2, v2 = 1).
+        A false result is the did-nothing '-fail'."""
+        from vgcjax.battle import common as C
+        from vgcjax.battle import events as EV
+        from vgcjax.battle import results as RS
+        from vgcjax.battle.util import mset
+        from vgcjax.core import rng as R
+        t = jnp.clip(hc.target, 0, 7)
+        u = jnp.clip(hc.source, 0, 7)
+        m = st.mons
+        used = mget(m.last_move_used, t) > 0
+        at = mget(m.last_move_used_type, t).astype(I32)
+        order = jnp.asarray(_C2_ORDER, I32)
+        code = dex.type_damage_taken[order, jnp.clip(at, 0, dex.type_damage_taken.shape[1] - 1)].astype(I32)
+        ty = mget(m.types, u).astype(I32)
+        has = (order == ty[0]) | (order == ty[1]) | (order == mget(m.added_type, u).astype(I32))
+        ok = ((code == 2) | (code == 3)) & ~has & (at > 0) & (at != ids.TYPE_TYPELESS)
+        n = jnp.sum(ok.astype(I32))
+        go = used & (n > 0)
+        key = C.dkey(st, ids.DK_MOVE_CONVERSION2_TYPE, actor=u, target=t,
+                     subject=ids.MOVE_BASE + ids.MOVE_CONVERSION2 - 1)
+        i, rng = R.sample(rng, key, n, active=go)
+        rank = jnp.cumsum(ok.astype(I32)) - 1
+        new_t = jnp.sum(jnp.where(ok & (rank == i), order, 0))
+        new = jnp.stack([new_t, jnp.int32(-1)]).astype(m.types.dtype)
+        m = m.replace(types=mset(m.types, u, new, go), added_type=mset(m.added_type, u, 0, go))
+        st = EV.emit(st.replace(mons=m), go, EV.EV_START, actor=u, move=ids.MOVE_BASE + ids.MOVE_CONVERSION2 - 1,
+                     v1=-1, v2=1)
+        return hc.ret(RS.R(RS.BOOL, 0), ~go), st, rng

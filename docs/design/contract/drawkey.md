@@ -110,6 +110,7 @@ Inline switch-ins (drags inside a move's tail, Red Card) **inherit** the enclosi
 | MOVE_SHELLSIDEARM_TIE | `moves.ts:16232` | bool | user | target | move | 0 | 0 |
 | MOVE_ACUPRESSURE_STAT | `moves.ts:155` | index | user | target | move | 0 | 0 |
 | MOVE_CALL_PICK | Sleep Talk `moves.ts:16887` | index | user | −1 | move | 0 | 0 |
+| MOVE_CONVERSION2_TYPE (ADR-110) | `moves.ts:2842` (dd7a835) | index into `types.names()` resists of `lastMoveUsed.type` the user lacks | user | target | move | 0 | 0 |
 
 **Value translation.** The harness converts PS `sample` indices into the engine domain: list index → side·4+b, brought index, or table index.
 
@@ -138,7 +139,7 @@ The engine skips them when its own arguments are degenerate. If the engine's arg
 ## 8. Unreachable kinds in Reg M-C at d601443 (assert; any occurrence is a `HARNESS`/`UNMAPPED` error)
 - **G-Max and Dynamax:** GMAX*, SPEED_TIE_DYNAMAX_END.
 - **Other generations:** QUICK_CLAW_GEN2/3; gen<5 and Loaded Dice multihit; base par/slp/frz/Healer/Dire Claw (overridden by [C]).
-- **No legal user:** MOVE_MAGNITUDE, MOVE_PRESENT, MOVE_PSYWAVE, MOVE_CONVERSION2_TYPE, ITEM_STARF_STAT, Toxic Chain, Neutralizing Gas end-sort, Metronome / Assist call picks.
+- **No legal user:** MOVE_MAGNITUDE, MOVE_PRESENT, MOVE_PSYWAVE, ITEM_STARF_STAT, Toxic Chain, Neutralizing Gas end-sort, Metronome / Assist call picks.
 - **Rule not in format:** RULE_CATEGORY_SWAP.
 
 ## 9. Comparison semantics (07 §1.3)

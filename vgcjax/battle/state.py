@@ -144,6 +144,7 @@ class Mons:
     speed: jax.Array               # i16 cached pokemon.speed (signed)
     last_move: jax.Array           # i16 MoveId
     last_move_used: jax.Array      # i16
+    last_move_used_type: jax.Array  # i8 lastMoveUsed.type: the ActiveMove's type after ModifyType (Conversion 2)
     last_move_target_loc: jax.Array  # i8
     move_this_turn: jax.Array      # i16
     move_this_turn_result: jax.Array  # i8 MR_*
@@ -435,7 +436,7 @@ def empty_mons() -> Mons:
         vol_dur=_z(s + (NV,), I16), vol_fx=_z(s + (NVF, 4), I16), fainted=_z(s, bool), faint_queued=_z(s, bool), is_active=_z(s, bool),
         active_turns=_z(s, I16), active_move_actions=_z(s, I16), newly_switched=_z(s, bool),
         being_called_back=_z(s, bool), is_started=_z(s, bool), switch_flag=_z(s, I16),
-        force_switch_flag=_z(s, bool), speed=_z(s, I16), last_move=_z(s, I16), last_move_used=_z(s, I16),
+        force_switch_flag=_z(s, bool), speed=_z(s, I16), last_move=_z(s, I16), last_move_used=_z(s, I16), last_move_used_type=_z(s, I8),
         last_move_target_loc=_z(s, I8), move_this_turn=_z(s, I16), move_this_turn_result=_z(s, I8),
         move_last_turn_result=_z(s, I8), hurt_this_turn=_z(s, I16, -1), last_damage=_z(s, I16),
         times_attacked=_z(s, I8), attacked_by=_z(s, I16), stats_raised_this_turn=_z(s, bool), stats_lowered_this_turn=_z(s, bool),
