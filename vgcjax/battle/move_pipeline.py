@@ -131,10 +131,11 @@ def living_ally(st, u):
     return jnp.where((r >= 0) & (mget(st.mons.hp, r) > 0) & ~mget(st.mons.fainted, r), r, -1)
 
 
-def get_random_target(st, dex, rng, u, move, phase, on):
+def get_random_target(st, dex, rng, u, move, phase, on, tt=None):
     """PS: sim/battle.ts:2506-2538 getRandomTarget. Spread / side targets only make a nominal (don't-care) draw,
-    which the engine does not make (contract §6). Returns (ref | -1, rng)."""
-    tt = dex.move_target[move]
+    which the engine does not make (contract §6). `tt`: the target type when the caller's ActiveMove changed it
+    (resolveAction's [C] Curse 'self'). Returns (ref | -1, rng)."""
+    tt = dex.move_target[move] if tt is None else tt
     selfish = _in(tt, (T.TARGET_SELF, T.TARGET_ALL, T.TARGET_ALLYSIDE, T.TARGET_ALLYTEAM, T.TARGET_ADJACENTALLYORSELF))
     ally = living_ally(st, u)
     refs, ok = living_foes(st, u)
@@ -982,7 +983,10 @@ def spread_move_hit(st, dex, rng, cfg, u, move, targets, tvalid, spread, hit_no,
     full = hp2 >= mx2
     heal_amt = (2 * mx2 * heal_n + heal_d) // (2 * heal_d)
     heal_amt = jnp.where((heal_amt > 0) & (heal_amt <= 1), 1, heal_amt)
-    hok = do_heal & ~full & (heal_amt != 0) & (hp2 > 0) & mget(m.is_active, targets) & (hp2 < mx2)
+    # battle.heal's runEvent('TryHeal') (after the move's own full-hp check): Heal Block -> false -> '-fail' source
+    # [still] (PS sim/battle-actions.ts runMoveEffects heal: !d && d !== 0 && d !== null)
+    hblk = do_heal & ~full & (heal_amt != 0) & BD.heal_blocked(st, targets)
+    hok = do_heal & ~full & (heal_amt != 0) & (hp2 > 0) & mget(m.is_active, targets) & (hp2 < mx2) & ~hblk
     new_h = jnp.minimum(mx2, hp2 + heal_amt)
     st = st.replace(mons=m.replace(hp=mset_many(m.hp, targets, new_h, hok)))
     hr = RS.where(heal_amt == 0, RS.R(RS.NUM, 0), RS.where(hok, RS.R(RS.NUM, new_h - hp2), RS.R(RS.BOOL, 0)))
@@ -1012,6 +1016,8 @@ def spread_move_hit(st, dex, rng, cfg, u, move, targets, tvalid, spread, hit_no,
         st = EV.emit(st, hok[j], EV.EV_HEAL, actor=targets[j], v1=ph, v2=chh)
         st = EV.emit(st, fail_full[j], EV.EV_FAIL, actor=targets[j], flags=EV.F_HEAL)
         st = EV.attr_last_move(st, fail_full[j], EV.F_STILL)
+        st = EV.emit(st, hblk[j], EV.EV_FAIL, actor=u)
+        st = EV.attr_last_move(st, hblk[j], EV.F_STILL)
         cj = cont[j]
         dj = (did[0][j], did[1][j])
         tj = (tags[j], vals[j])
