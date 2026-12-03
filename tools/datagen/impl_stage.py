@@ -65,7 +65,9 @@ EXTRA: dict[str, set[str]] = {
               "flail", "metalburst",                                                  # effects/batch9a.py
               "healbell", "thrash", "futuresight", "saltcure", "safeguard", "acupressure", "gravapple", "burnup",
               "morningsun"},                                                           # effects/batch9b.py
-    "abilities": {"imposter", "protean", "libero",                              # effects/batch_copy.py
+    "abilities": {"toxicboost", "transistor", "dragonsmaw", "waterveil", "watercompaction", "specialorder",
+                  "stormdrain", "download",                                         # Reg M-D (batch_md)
+                  "imposter", "protean", "libero",                              # effects/batch_copy.py
                   "magicbounce", "queenlymajesty", "sturdy", "stancechange", "parentalbond", "trace", "unaware", "lightningrod", "mirrorarmor", "toxicdebris", "drought", "drizzle", "sandstream", "snowwarning", "electricsurge", "grassysurge", "psychicsurge",
                   "mistysurge", "cloudnine", "intimidate", "pressure", "unnerve", "frisk",    # effects/abilities.py
                   "technician", "toughclaws", "ironfist", "sharpness", "megalauncher", "strongjaw", "reckless",
@@ -99,6 +101,7 @@ EXTRA: dict[str, set[str]] = {
                   "slushrush", "mummy", "seedsower", "analytic", "curiousmedicine"},         # effects/batch9c.py
                                                                                               # effects/ability_blocks.py
     "items": {"choiceband", "choicespecs", "assaultvest", "flameorb", "toxicorb", "weaknesspolicy",  # Reg M-D (batch_md)
+              "latiasite", "latiosite", "heatranite",
               "kangaskhanite", "lumberry", "sceptilite", "bindingband", "blackbelt", "blackglasses", "charcoal", "dragonfang", "fairyfeather", "hardstone", "magnet", "metalcoat",
               "miracleseed", "mysticwater", "nevermeltice", "poisonbarb", "sharpbeak", "silkscarf", "silverpowder",
               "softsand", "spelltag", "twistedspoon", "lifeorb", "expertbelt", "leftovers", "rockyhelmet",

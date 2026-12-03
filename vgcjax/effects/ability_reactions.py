@@ -89,14 +89,16 @@ def try_hit(st, dex, rng, targets, tv, th, u, move, mtype):
     live0 = tv & RS.truthy((tt, tvv)) & (targets != u)
     sap_all = live0 & _is(ab_all, "sapsipper") & (mtype == ids.TYPE_GRASS)
     md_all = live0 & _is(ab_all, "motordrive") & (mtype == ids.TYPE_ELECTRIC)
-    lr_all = live0 & _is(ab_all, "lightningrod") & (mtype == ids.TYPE_ELECTRIC)          # Lightning Rod: +1 SpA
+    sd_all = live0 & _is(ab_all, "stormdrain") & (mtype == ids.TYPE_WATER)              # Storm Drain: +1 SpA
+    lr_all = (live0 & _is(ab_all, "lightningrod") & (mtype == ids.TYPE_ELECTRIC)) | sd_all  # Lightning Rod: +1 SpA
     z = jnp.zeros((T, 7), I32)
     dlt = jnp.where(sap_all[:, None], z.at[:, 0].set(1), jnp.where(lr_all[:, None], z.at[:, 2].set(1),
                                                                    z.at[:, 4].set(1)))
     mb_any = jnp.zeros(T, bool)
     st, br_all, bmsgs = MP.boost_v(st, targets, dlt, sap_all | md_all | lr_all, source=u,
                                    ab_msg=jnp.where(sap_all, aeff("sapsipper"), jnp.where(
-                                       lr_all, aeff("lightningrod"), aeff("motordrive"))), simple=True)  # +1
+                                       lr_all, jnp.where(sd_all, aeff("stormdrain"), aeff("lightningrod")),
+                                       aeff("motordrive"))), simple=True)  # +1
     for prio in (1, 0):
         for j in range(targets.shape[0]):
             t = jnp.clip(targets[j], 0, 7)
@@ -129,7 +131,8 @@ def try_hit(st, dex, rng, targets, tv, th, u, move, mtype):
                 md = md_all[j] | lr_all[j]
                 st = MP.emit_boost(st, bmsgs, t, j, mask=md)
                 st = EV.emit(st, md & ~RS.truthy((br_all[0][j], br_all[1][j])), EV.EV_IMMUNE, actor=t,
-                             v1=jnp.where(lr_all[j], aeff("lightningrod"), aeff("motordrive")))
+                             v1=jnp.where(lr_all[j], jnp.where(sd_all[j], aeff("stormdrain"), aeff("lightningrod")),
+                                          aeff("motordrive")))
                 hit = hit | md
                 if aid("flashfire") > 0 and "flashfire" in ids.CONDITIONS:
                     ff = live & other & _is(ab, "flashfire") & (mtype == ids.TYPE_FIRE)
@@ -184,10 +187,12 @@ def damaging_hit_boosts(st, dex, targets, damaged, u, move, mtype):
     jus = damaged & _is(ab, "justified") & (mtype == ids.TYPE_DARK)
     rat = damaged & _is(ab, "rattled") & ((mtype == ids.TYPE_DARK) | (mtype == ids.TYPE_BUG) | (mtype == ids.TYPE_GHOST))
     te = damaged & _is(ab, "thermalexchange") & (mtype == ids.TYPE_FIRE)
+    wc = damaged & _is(ab, "watercompaction") & (mtype == ids.TYPE_WATER)     # Water Compaction: Water +2 Def
     z = jnp.zeros((targets.shape[0], 7), I32)
     d = jnp.where(sta[:, None], z.at[:, 1].set(1), jnp.where(wa[:, None], z.at[:, 1].set(-1).at[:, 4].set(2),
-                  jnp.where((jus | te)[:, None], z.at[:, 0].set(1), z.at[:, 4].set(1))))
-    on = sta | wa | jus | rat | te
+                  jnp.where((jus | te)[:, None], z.at[:, 0].set(1), jnp.where(wc[:, None], z.at[:, 1].set(2),
+                                                                          z.at[:, 4].set(1)))))
+    on = sta | wa | jus | rat | te | wc
     src = jnp.where(wa, tcl, u)
     st, _, msgs = MP.boost_v(st, targets, d, on, source=src, ab_msg=ids.ABILITY_BASE + ab - 1)
     return st, msgs, on

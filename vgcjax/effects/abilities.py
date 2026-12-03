@@ -160,6 +160,8 @@ def switch_in_vec(st, dex, rng, u, on, start=False, _traced=False):
         it = mget(st.mons.item, frefs[j]).astype(I32)
         st = EV.emit(st, frisk & foe_up[j] & (it > 0), EV.EV_ITEM, actor=frefs[j], target=u,
                      move=ids.ITEM_BASE + it - 1, v1=aeff("frisk"), flags=EV.F_FROM_ABILITY)
+    from vgcjax.effects import batch_md as BMD            # Special Order / Download onStart (Reg M-D)
+    st = BMD.start_boosts(st, r, ab, on)
     from vgcjax.effects import batch_reactive as BR       # Mold Breaker / Supreme Overlord onStart
     st = BR.switch_in(st, r, ab, on)
     from vgcjax.effects import batch7b as B7              # Gluttony onStart

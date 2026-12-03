@@ -79,3 +79,59 @@ def weakness_policy(st, t, damaged, formula, type_mod):
     go = jnp.asarray(damaged) & formula & (type_mod > 0) & holds(st, r, "weaknesspolicy") & (mget(m.hp, r) > 0) & \
         mget(m.is_active, r)
     return use_item(st, r, go, boosts=WP_BOOSTS, boost_source=r)
+
+
+# ------------------------------------------------------------------ Toxic Boost / Transistor / Dragon's Maw
+def _aid(name):
+    return ids.ABILITIES.index(name) if name in ids.ABILITIES else -1
+
+
+def _aeff(name):
+    return ids.ABILITY_BASE + _aid(name) - 1
+
+
+if _aid("toxicboost") > 0:
+    @mod("BasePower", _aeff("toxicboost"), ps="data/mods/champions/abilities.ts toxicboost.onBasePower")
+    def toxic_boost(ctx, h):
+        """onBasePower (priority 19), the attacker's: psn / tox and a Physical move -> chainModify(2) (Champions)."""
+        stt = mget(ctx.st.mons.status, jnp.clip(h, 0, 7)).astype(I32)
+        phys = ctx.dex.move_category[ctx.move] == ids.CAT_PHYSICAL
+        return ((stt == ids.COND_PSN) | (stt == ids.COND_TOX)) & jnp.broadcast_to(phys, jnp.shape(h)), \
+            jnp.asarray(8192, I32), None
+
+for _name, _ty, _m in (("transistor", "TYPE_ELECTRIC", 5325), ("dragonsmaw", "TYPE_DRAGON", 6144)):
+    if _aid(_name) > 0:
+        def _typed(ctx, h, _ty=_ty, _m=_m):
+            """onModifyAtk / onModifySpA (priority 5): move.type === X -> chainModify."""
+            return jnp.broadcast_to(ctx.mtype == getattr(ids, _ty), jnp.shape(h)), jnp.asarray(_m, I32), None
+        mod("ModifyAtk", _aeff(_name), ps=f"data/abilities.ts {_name}.onModifyAtk")(_typed)
+        mod("ModifySpA", _aeff(_name), ps=f"data/abilities.ts {_name}.onModifySpA")(_typed)
+
+
+# ------------------------------------------------------------------ Special Order / Download (onStart)
+def start_boosts(st, r, ab, on):
+    """Special Order onStart: boost({spa: 1}). Download onStart: the foes' boosted, unmodified Def and SpD totals
+    (getStat(stat, false, true)) -> Def total >= SpD total (and > 0): +1 SpA, else (SpD total > 0) +1 Atk. Both are
+    the holder's own non-secondary ability boosts ('-ability' X Name 'boost' before the first change)."""
+    from vgcjax.battle import move_pipeline as MP
+    from vgcjax.core import stats as ST
+    so = jnp.asarray(on) & (ab == _aid("specialorder")) if _aid("specialorder") > 0 else jnp.zeros((), bool)
+    dl = jnp.asarray(on) & (ab == _aid("download")) if _aid("download") > 0 else jnp.zeros((), bool)
+    if _aid("specialorder") <= 0 and _aid("download") <= 0:
+        return st
+    m = st.mons
+    r = jnp.clip(jnp.asarray(r, I32), 0, 7)
+    fs = 1 - r // 4
+    act = st.sides.active[fs].astype(I32)
+    frefs = fs * 4 + jnp.maximum(act, 0)
+    live = (act >= 0) & ~mget(m.fainted, frefs) & mget(m.is_active, frefs)
+    stats, boosts = mget(m.stats, frefs).astype(I32), mget(m.boosts, frefs).astype(I32)
+    tdef = jnp.sum(jnp.where(live, ST.boosted(stats[:, 1], boosts[:, 1]), 0))
+    tspd = jnp.sum(jnp.where(live, ST.boosted(stats[:, 3], boosts[:, 3]), 0))
+    dl_spa = dl & (tdef > 0) & (tdef >= tspd)
+    dl_atk = dl & ~dl_spa & (tspd > 0)
+    d = jnp.zeros(7, I32).at[2].set((so | dl_spa).astype(I32)).at[0].set(dl_atk.astype(I32))
+    go = so | dl_spa | dl_atk
+    eff = jnp.where(so, _aeff("specialorder"), _aeff("download"))
+    st, _ = MP.boost(st, r, d, go, primary=True, source=r, effect=eff, ab_msg=eff, simple=True)
+    return st
