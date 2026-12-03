@@ -249,13 +249,8 @@ def end_vec(st, refs, on):
         words = words.at[:, k // 32].set(words[:, k // 32] & ~np.uint32(1 << (k % 32)))
         hit = jnp.broadcast_to(on, refs.shape) & (ab == aid("unburden"))
         st = st.replace(mons=m.replace(vol_bits=mset_many(m.vol_bits, refs, words, hit)))
-    # Flash Fire onEnd: removeVolatile('flashfire') -> '-end' X 'ability: Flash Fire' '[silent]'
-    if aid("flashfire") > 0 and "flashfire" in ids.CONDITIONS:
-        c = CO.cid("flashfire")
-        for k in range(refs.shape[0]):
-            hit = on[k] & (ab[k] == aid("flashfire")) & CO.has_volatile(st, refs[k], c) & (mget(st.mons.hp, refs[k]) > 0)
-            st = EV.emit(st, hit, EV.EV_END, actor=refs[k], move=CO.eff("flashfire"), v1=-1)
-            st = CO._set_vol_bit(st, refs[k], c, False, hit)
+    # Flash Fire: no onEnd in Champions (data/mods/champions/abilities.ts flashfire, PS dd7a835: the boost is
+    # permanent; the volatile only leaves with the mon)
     from vgcjax.effects import batch_reactive as BR       # Supreme Overlord onEnd
     return BR.ability_end(st, refs, on)
 

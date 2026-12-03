@@ -1767,7 +1767,11 @@ def move_end(st, dex, rng, cfg):
     pb = parental_bond(st, dex, u, move, ex.spread_hit)
     st = EV.emit(st, run_rest & ((mh[0] > 0) | pb | BD.is_beat_up(move)) & (dex.move_smart_target[move] != 1) &
                  ~(pb & (hit_count == 1)), EV.EV_HITCOUNT, actor=targets[0], v1=hit_count)
-    st = apply_recoil(st, dex, u, move, ex.total, run_rest & (ex.total > 0))
+    # applyRecoilDamage when move.totalDamage, or (PS dd7a835, sim/battle-actions.ts) Struggle with a target whose
+    # damage[i] is 0 (its last hit result was not a nonzero number: damage[i] = md === true || !md ? 0 : md)
+    zero_t = tv & ~(RS.is_num((ex.lt, ex.lv)) & (ex.lv != 0))
+    sr = (dex.move_struggle_recoil[move] == 1) & jnp.any(zero_t) & ~ex.null_damage
+    st = apply_recoil(st, dex, u, move, ex.total, run_rest & ((ex.total > 0) | sr))
     # gotAttacked / timesAttacked
     m = st.mons
     # [C] scripts.ts:560-565: only targets still in targetsCopy after the LAST hit (a substitute hit nulls it: not

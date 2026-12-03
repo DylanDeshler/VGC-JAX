@@ -281,8 +281,8 @@ def _set_status(st, dex, rng, ref, status, on, source, eff):
 
 # ------------------------------------------------------------------ Flash Fire volatile (onModifyAtk / SpA mods)
 def _flash_fire_mod(ctx, h):
-    """flashfire condition: a Fire move from a Flash Fire holder -> chainModify(1.5)."""
-    ok = (ctx.mtype == ids.TYPE_FIRE) & _is(mget(ctx.st.mons.ability, jnp.clip(h, 0, 7)), "flashfire")
+    """flashfire condition (Champions, PS dd7a835: no hasAbility check): a Fire move -> chainModify(1.5)."""
+    ok = jnp.broadcast_to(ctx.mtype == ids.TYPE_FIRE, jnp.shape(h))
     return ok, jnp.asarray(6144, I32), None
 
 

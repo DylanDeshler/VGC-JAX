@@ -147,6 +147,23 @@ if mid("lastresort") > 0:
         return hc.ret(RS.R(RS.BOOL, 0), ~ok), st, rng
 
 
+if mid("lastresort") > 0:
+    @handler(ids.HOOK_DISABLEMOVE, meff("lastresort"), ps="data/mods/champions/moves.ts lastresort.onDisableMove (dd7a835)")
+    def lastresort_disable_move(hc, st, dex, rng):
+        """Champions (PS dd7a835): fewer than 2 move slots, or a move slot other than Last Resort not used yet ->
+        disableMove('lastresort')."""
+        u = jnp.clip(hc.target, 0, 7)
+        m = st.mons
+        mids = mget(m.move_ids, u).astype(I32)
+        used = mget(m.move_used, u)
+        known = mids > 0
+        is_lr = mids == mid("lastresort")
+        dis_all = (jnp.sum(known.astype(I32)) < 2) | jnp.any(known & ~is_lr & ~used)
+        d = mget(m.move_disabled, u)
+        new = jnp.where(is_lr & dis_all & (d != 1), 1, d)
+        return hc, st.replace(mons=m.replace(move_disabled=mset(m.move_disabled, u, new.astype(d.dtype), True))), rng
+
+
 # ================================================================== Synthesis / Moonlight
 def _weather_heal(hc, st, dex, rng):
     """onHit(pokemon): pokemon.effectiveWeather() Sun / Desolate Land -> 0.667, Rain / Primordial Sea / Sandstorm /
