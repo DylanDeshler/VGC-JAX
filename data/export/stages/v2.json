@@ -241,6 +241,8 @@
   "charge",
   "chillyreception",
   "choicelock",
+  "commanded",
+  "commanding",
   "confusion",
   "counter",
   "curse",
@@ -1483,7 +1485,7 @@
      "DATA_PLUS_COMMON": 27
     },
     "condition": {
-     "CUSTOM": 88,
+     "CUSTOM": 90,
      "DATA_ONLY": 3,
      "DATA_PLUS_COMMON": 12
     },
@@ -1498,15 +1500,15 @@
      "DATA_PLUS_COMMON": 82
     }
    },
-   "loc": 7445,
-   "n_conditions": 103,
-   "n_custom_entities": 500,
-   "n_distinct_templates": 782,
-   "n_handler_fns": 1163
+   "loc": 7463,
+   "n_conditions": 105,
+   "n_custom_entities": 502,
+   "n_distinct_templates": 786,
+   "n_handler_fns": 1169
   },
   "counts": {
    "abilities": 228,
-   "conditions": 103,
+   "conditions": 105,
    "items": 178,
    "moves": 520,
    "species": 415

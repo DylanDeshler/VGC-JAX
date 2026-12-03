@@ -4,7 +4,7 @@ ID spaces (03 §1) are stage-independent; stage support lives in tables.npz `sup
 """
 # ruff: noqa
 
-DATA_VERSION = "538b7854c5029588"
+DATA_VERSION = "2dd48f0c1109ee98"
 PS_COMMIT = "dd7a835cdc34cc02cbbfbc5c2e5dd6e21179ed24"
 FORMAT = "gen9championsvgc2026regmd"
 
@@ -191,18 +191,18 @@ ITEMS = (
 CONDITIONS = (
     "none", "brn", "par", "psn", "tox", "slp", "frz", "fnt",
     "allyswitch", "aquaring", "attract", "banefulbunker", "beakblast", "bounce", "charge", "chillyreception",
-    "choicelock", "confusion", "counter", "curse", "destinybond", "dig", "disable", "dive",
-    "dragoncheer", "electrify", "encore", "endure", "flashfire", "flinch", "fling", "fly",
-    "focusenergy", "focuspunch", "followme", "gastroacid", "gem", "glaiverush", "healblock", "helpinghand",
-    "imprison", "ingrain", "kingsshield", "leechseed", "lockedmove", "lockon", "magnetrise", "metronome",
-    "minimize", "mirrorcoat", "mustrecharge", "noretreat", "octolock", "partiallytrapped", "perishsong", "phantomforce",
-    "powertrick", "protect", "ragepowder", "roost", "saltcure", "smackdown", "sparklingaria", "spikyshield",
-    "stall", "stockpile", "substitute", "syrupbomb", "taunt", "throatchop", "torment", "trapped",
-    "twoturnmove", "unburden", "uproar", "yawn", "auroraveil", "lightscreen", "quickguard", "reflect",
-    "safeguard", "spikes", "stealthrock", "stickyweb", "tailwind", "toxicspikes", "wideguard", "futuremove",
-    "healingwish", "healreplacement", "revivalblessing", "wish", "fairylock", "gravity", "magicroom", "trickroom",
-    "wonderroom", "raindance", "sandstorm", "snowscape", "sunnyday", "electricterrain", "grassyterrain", "mistyterrain",
-    "psychicterrain",
+    "choicelock", "commanded", "commanding", "confusion", "counter", "curse", "destinybond", "dig",
+    "disable", "dive", "dragoncheer", "electrify", "encore", "endure", "flashfire", "flinch",
+    "fling", "fly", "focusenergy", "focuspunch", "followme", "gastroacid", "gem", "glaiverush",
+    "healblock", "helpinghand", "imprison", "ingrain", "kingsshield", "leechseed", "lockedmove", "lockon",
+    "magnetrise", "metronome", "minimize", "mirrorcoat", "mustrecharge", "noretreat", "octolock", "partiallytrapped",
+    "perishsong", "phantomforce", "powertrick", "protect", "ragepowder", "roost", "saltcure", "smackdown",
+    "sparklingaria", "spikyshield", "stall", "stockpile", "substitute", "syrupbomb", "taunt", "throatchop",
+    "torment", "trapped", "twoturnmove", "unburden", "uproar", "yawn", "auroraveil", "lightscreen",
+    "quickguard", "reflect", "safeguard", "spikes", "stealthrock", "stickyweb", "tailwind", "toxicspikes",
+    "wideguard", "futuremove", "healingwish", "healreplacement", "revivalblessing", "wish", "fairylock", "gravity",
+    "magicroom", "trickroom", "wonderroom", "raindance", "sandstorm", "snowscape", "sunnyday", "electricterrain",
+    "grassyterrain", "mistyterrain", "psychicterrain",
 )
 NATURES = (
     "adamant", "bashful", "bold", "brave", "calm", "careful", "docile", "gentle",
@@ -1596,7 +1596,7 @@ NATURE_RELAXED = 21
 NATURE_SASSY = 22
 NATURE_SERIOUS = 23
 NATURE_TIMID = 24
-NS, NM, NA, NI, NC, NNAT = 430, 522, 230, 179, 105, 25
+NS, NM, NA, NI, NC, NNAT = 430, 522, 230, 179, 107, 25
 
 # TypeId: 0 none, 1..18, 19 = ??? (typeless)
 TYPE_NONE = 0
@@ -1624,12 +1624,12 @@ IMMUNITY_KEYS = ('brn', 'par', 'psn', 'tox', 'frz', 'sandstorm', 'hail', 'powder
 
 # ConditionId kind sub-ranges [start, end)
 STATUS_BASE, STATUS_END = 1, 8
-VOL_BASE, VOL_END = 8, 76
-SIDE_BASE, SIDE_END = 76, 87
-SLOT_BASE, SLOT_END = 87, 92
-PW_BASE, PW_END = 92, 97
-WEATHER_BASE, WEATHER_END = 97, 101
-TERRAIN_BASE, TERRAIN_END = 101, 105
+VOL_BASE, VOL_END = 8, 78
+SIDE_BASE, SIDE_END = 78, 89
+SLOT_BASE, SLOT_END = 89, 94
+PW_BASE, PW_END = 94, 99
+WEATHER_BASE, WEATHER_END = 99, 103
+TERRAIN_BASE, TERRAIN_END = 103, 107
 COND_KINDS = ('STATUS', 'VOL', 'SIDE', 'SLOT', 'PW', 'WEATHER', 'TERRAIN')
 COND_NONE = 0
 COND_BRN = 1
@@ -1648,102 +1648,104 @@ COND_BOUNCE = 13
 COND_CHARGE = 14
 COND_CHILLYRECEPTION = 15
 COND_CHOICELOCK = 16
-COND_CONFUSION = 17
-COND_COUNTER = 18
-COND_CURSE = 19
-COND_DESTINYBOND = 20
-COND_DIG = 21
-COND_DISABLE = 22
-COND_DIVE = 23
-COND_DRAGONCHEER = 24
-COND_ELECTRIFY = 25
-COND_ENCORE = 26
-COND_ENDURE = 27
-COND_FLASHFIRE = 28
-COND_FLINCH = 29
-COND_FLING = 30
-COND_FLY = 31
-COND_FOCUSENERGY = 32
-COND_FOCUSPUNCH = 33
-COND_FOLLOWME = 34
-COND_GASTROACID = 35
-COND_GEM = 36
-COND_GLAIVERUSH = 37
-COND_HEALBLOCK = 38
-COND_HELPINGHAND = 39
-COND_IMPRISON = 40
-COND_INGRAIN = 41
-COND_KINGSSHIELD = 42
-COND_LEECHSEED = 43
-COND_LOCKEDMOVE = 44
-COND_LOCKON = 45
-COND_MAGNETRISE = 46
-COND_METRONOME = 47
-COND_MINIMIZE = 48
-COND_MIRRORCOAT = 49
-COND_MUSTRECHARGE = 50
-COND_NORETREAT = 51
-COND_OCTOLOCK = 52
-COND_PARTIALLYTRAPPED = 53
-COND_PERISHSONG = 54
-COND_PHANTOMFORCE = 55
-COND_POWERTRICK = 56
-COND_PROTECT = 57
-COND_RAGEPOWDER = 58
-COND_ROOST = 59
-COND_SALTCURE = 60
-COND_SMACKDOWN = 61
-COND_SPARKLINGARIA = 62
-COND_SPIKYSHIELD = 63
-COND_STALL = 64
-COND_STOCKPILE = 65
-COND_SUBSTITUTE = 66
-COND_SYRUPBOMB = 67
-COND_TAUNT = 68
-COND_THROATCHOP = 69
-COND_TORMENT = 70
-COND_TRAPPED = 71
-COND_TWOTURNMOVE = 72
-COND_UNBURDEN = 73
-COND_UPROAR = 74
-COND_YAWN = 75
-COND_AURORAVEIL = 76
-COND_LIGHTSCREEN = 77
-COND_QUICKGUARD = 78
-COND_REFLECT = 79
-COND_SAFEGUARD = 80
-COND_SPIKES = 81
-COND_STEALTHROCK = 82
-COND_STICKYWEB = 83
-COND_TAILWIND = 84
-COND_TOXICSPIKES = 85
-COND_WIDEGUARD = 86
-COND_FUTUREMOVE = 87
-COND_HEALINGWISH = 88
-COND_HEALREPLACEMENT = 89
-COND_REVIVALBLESSING = 90
-COND_WISH = 91
-COND_FAIRYLOCK = 92
-COND_GRAVITY = 93
-COND_MAGICROOM = 94
-COND_TRICKROOM = 95
-COND_WONDERROOM = 96
-COND_RAINDANCE = 97
-COND_SANDSTORM = 98
-COND_SNOWSCAPE = 99
-COND_SUNNYDAY = 100
-COND_ELECTRICTERRAIN = 101
-COND_GRASSYTERRAIN = 102
-COND_MISTYTERRAIN = 103
-COND_PSYCHICTERRAIN = 104
+COND_COMMANDED = 17
+COND_COMMANDING = 18
+COND_CONFUSION = 19
+COND_COUNTER = 20
+COND_CURSE = 21
+COND_DESTINYBOND = 22
+COND_DIG = 23
+COND_DISABLE = 24
+COND_DIVE = 25
+COND_DRAGONCHEER = 26
+COND_ELECTRIFY = 27
+COND_ENCORE = 28
+COND_ENDURE = 29
+COND_FLASHFIRE = 30
+COND_FLINCH = 31
+COND_FLING = 32
+COND_FLY = 33
+COND_FOCUSENERGY = 34
+COND_FOCUSPUNCH = 35
+COND_FOLLOWME = 36
+COND_GASTROACID = 37
+COND_GEM = 38
+COND_GLAIVERUSH = 39
+COND_HEALBLOCK = 40
+COND_HELPINGHAND = 41
+COND_IMPRISON = 42
+COND_INGRAIN = 43
+COND_KINGSSHIELD = 44
+COND_LEECHSEED = 45
+COND_LOCKEDMOVE = 46
+COND_LOCKON = 47
+COND_MAGNETRISE = 48
+COND_METRONOME = 49
+COND_MINIMIZE = 50
+COND_MIRRORCOAT = 51
+COND_MUSTRECHARGE = 52
+COND_NORETREAT = 53
+COND_OCTOLOCK = 54
+COND_PARTIALLYTRAPPED = 55
+COND_PERISHSONG = 56
+COND_PHANTOMFORCE = 57
+COND_POWERTRICK = 58
+COND_PROTECT = 59
+COND_RAGEPOWDER = 60
+COND_ROOST = 61
+COND_SALTCURE = 62
+COND_SMACKDOWN = 63
+COND_SPARKLINGARIA = 64
+COND_SPIKYSHIELD = 65
+COND_STALL = 66
+COND_STOCKPILE = 67
+COND_SUBSTITUTE = 68
+COND_SYRUPBOMB = 69
+COND_TAUNT = 70
+COND_THROATCHOP = 71
+COND_TORMENT = 72
+COND_TRAPPED = 73
+COND_TWOTURNMOVE = 74
+COND_UNBURDEN = 75
+COND_UPROAR = 76
+COND_YAWN = 77
+COND_AURORAVEIL = 78
+COND_LIGHTSCREEN = 79
+COND_QUICKGUARD = 80
+COND_REFLECT = 81
+COND_SAFEGUARD = 82
+COND_SPIKES = 83
+COND_STEALTHROCK = 84
+COND_STICKYWEB = 85
+COND_TAILWIND = 86
+COND_TOXICSPIKES = 87
+COND_WIDEGUARD = 88
+COND_FUTUREMOVE = 89
+COND_HEALINGWISH = 90
+COND_HEALREPLACEMENT = 91
+COND_REVIVALBLESSING = 92
+COND_WISH = 93
+COND_FAIRYLOCK = 94
+COND_GRAVITY = 95
+COND_MAGICROOM = 96
+COND_TRICKROOM = 97
+COND_WONDERROOM = 98
+COND_RAINDANCE = 99
+COND_SANDSTORM = 100
+COND_SNOWSCAPE = 101
+COND_SUNNYDAY = 102
+COND_ELECTRICTERRAIN = 103
+COND_GRASSYTERRAIN = 104
+COND_MISTYTERRAIN = 105
+COND_PSYCHICTERRAIN = 106
 
 # unified EffectId ranges (03 §1)
 MOVE_BASE = 1
 ABILITY_BASE = 522
 ITEM_BASE = 751
 COND_BASE = 929
-ACTION_BASE = 1033
-NEFFECT = 1045
+ACTION_BASE = 1035
+NEFFECT = 1047
 ACTION_KINDS = ('switch', 'instaswitch', 'megaEvo', 'beforeTurn', 'beforeTurnMove', 'revivalblessing', 'priorityChargeMove', 'start', 'team', 'residual', 'runSwitch', 'commit')
 
 # move table enums
