@@ -38,7 +38,7 @@ t0:
 
 t1: t0
 	node oracle/bin/oracle.js check-callsites
-	node --test oracle/test/
+	node --test oracle/test/*.test.js
 	$(PYTEST) -m "not slow" -n 4
 
 t2:
