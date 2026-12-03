@@ -306,7 +306,9 @@ def _red_card(st, dex, t, u, move, on):
         (mget(m.hp, tt) > 0) & (dex.move_category[move] != ids.CAT_STATUS) & mget(m.is_active, u) & \
         (F.can_switch(st, u // 4) > 0) & ~mget(m.force_switch_flag, u) & ~mget(m.force_switch_flag, tt)
     st = IT.use_item(st, tt, go)
-    gd = go & _ab(st, u, "guarddog")
+    from vgcjax.effects import batch_md as BMD           # commanded / commanding onDragOut (priority 2): false
+    cmd = go & BMD.drag_out_blocked(st, u)
+    gd = go & ~cmd & _ab(st, u, "guarddog")
     st = EV.emit(st, gd, EV.EV_ACTIVATE, actor=u, move=aeff("guarddog"))
     m = st.mons
-    return st.replace(mons=m.replace(force_switch_flag=mset(m.force_switch_flag, u, True, go & ~gd)))
+    return st.replace(mons=m.replace(force_switch_flag=mset(m.force_switch_flag, u, True, go & ~gd & ~cmd)))

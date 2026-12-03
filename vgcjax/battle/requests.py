@@ -68,7 +68,8 @@ def move_slot_mask(st, dex, side, slot):
     b = st.sides.active[side, slot].astype(I32)
     u = side * 4 + jnp.maximum(b, 0)
     m = st.mons
-    present = (b >= 0) & ~mget(m.fainted, u)
+    from vgcjax.effects import batch_md as BMD             # auto-pass: fainted or commanding (sim/side.ts:1322-1328)
+    present = (b >= 0) & ~mget(m.fainted, u) & ~BMD.is_commanding(st, u)
     moves = mget(m.move_ids, u)
     usable = usable_slots(st, u)
     struggle, shown = struggle_state(st, u)

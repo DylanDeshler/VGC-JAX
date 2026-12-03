@@ -55,7 +55,8 @@ def set_state_field(st, ref, name, key, value, on):
 SWITCH_IN = ("drought", "drizzle", "sandstream", "snowwarning", "electricsurge", "grassysurge", "psychicsurge",
              "mistysurge", "cloudnine", "intimidate", "pressure", "unnerve", "frisk", "fairyaura", "hospitality", "trace",
              "moldbreaker", "supremeoverlord",                 # these two: effects/batch_reactive.py switch_in
-             "zerotohero")                                     # effects/batch8c.py (onSwitchIn)
+             "zerotohero",                                     # effects/batch8c.py (onSwitchIn)
+             "specialorder", "download")                       # effects/batch_md.py start_boosts (Reg M-D)
 WEATHER_SETTERS = {"drought": "sunnyday", "drizzle": "raindance", "sandstream": "sandstorm", "snowwarning": "snowscape"}
 TERRAIN_SETTERS = {"electricsurge": "electricterrain", "grassysurge": "grassyterrain", "psychicsurge": "psychicterrain",
                    "mistysurge": "mistyterrain"}
@@ -162,6 +163,7 @@ def switch_in_vec(st, dex, rng, u, on, start=False, _traced=False):
                      move=ids.ITEM_BASE + it - 1, v1=aeff("frisk"), flags=EV.F_FROM_ABILITY)
     from vgcjax.effects import batch_md as BMD            # Special Order / Download onStart (Reg M-D)
     st = BMD.start_boosts(st, r, ab, on)
+    st, rng = BMD.commander_update(st, dex, rng, r, is_("commander"))   # Commander onStart / onAnySwitchIn
     from vgcjax.effects import batch_reactive as BR       # Mold Breaker / Supreme Overlord onStart
     st = BR.switch_in(st, r, ab, on)
     from vgcjax.effects import batch7b as B7              # Gluttony onStart

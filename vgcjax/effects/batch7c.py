@@ -534,7 +534,8 @@ if SHED:
         u = jnp.clip(hc.target, 0, 7)
         m = st.mons
         hp, mx = mget(m.hp, u).astype(I32), mget(m.maxhp, u).astype(I32)
-        f1 = F.can_switch(st, u // 4) <= 0
+        from vgcjax.effects import batch_md as BMD      # || source.volatiles['commanded'] (Reg M-D)
+        f1 = (F.can_switch(st, u // 4) <= 0) | BMD.is_commanded(st, u)
         f2 = ~f1 & CO.has_volatile(st, u, CO.cid("substitute"))
         f3 = ~f1 & ~f2 & (hp <= (mx + 1) // 2)
         st = EV.emit(st, f1, EV.EV_FAIL, actor=u)

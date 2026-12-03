@@ -27,6 +27,7 @@ EXTRA: dict[str, set[str]] = {
     # cosmetic formes without their own Pokedex entry (not in the v0 list; same data as the base species)
     "species": {"alcremiesaltedcream"},
     "moves": {"crushgrip", "dragonenergy", "magmastorm", "thundercage",   # Reg M-D (callbacks / partial trap)
+              "orderup",                                                # Reg M-D (batch_md Commander)
               "protect", "detect", "wideguard", "fakeout", "feint",     # effects/protect.py (Quick Guard: no learner yet)
               "tailwind", "trickroom", "reflect", "lightscreen",         # effects/field.py
               "sunnyday", "raindance", "sandstorm", "snowscape",         # effects/weather.py
@@ -67,7 +68,7 @@ EXTRA: dict[str, set[str]] = {
               "healbell", "thrash", "futuresight", "saltcure", "safeguard", "acupressure", "gravapple", "burnup",
               "morningsun"},                                                           # effects/batch9b.py
     "abilities": {"toxicboost", "transistor", "dragonsmaw", "waterveil", "watercompaction", "specialorder",
-                  "stormdrain", "download",                                         # Reg M-D (batch_md)
+                  "stormdrain", "download", "commander",                            # Reg M-D (batch_md)
                   "imposter", "protean", "libero",                              # effects/batch_copy.py
                   "magicbounce", "queenlymajesty", "sturdy", "stancechange", "parentalbond", "trace", "unaware", "lightningrod", "mirrorarmor", "toxicdebris", "drought", "drizzle", "sandstream", "snowwarning", "electricsurge", "grassysurge", "psychicsurge",
                   "mistysurge", "cloudnine", "intimidate", "pressure", "unnerve", "frisk",    # effects/abilities.py
@@ -119,7 +120,8 @@ EXTRA: dict[str, set[str]] = {
               "ironball", "shellbell", "leppaberry",                                          # effects/batch8b.py
               "kingsrock", "persimberry"},                                                    # effects/batch9c.py
                                                                                               # effects/items.py
-    "conditions": {"protect", "stall", "wideguard", "quickguard", "tailwind", "trickroom", "reflect", "lightscreen",
+    "conditions": {"commanding", "commanded",                                 # Reg M-D (batch_md Commander)
+                   "protect", "stall", "wideguard", "quickguard", "tailwind", "trickroom", "reflect", "lightscreen",
                    "sunnyday", "raindance", "sandstorm", "snowscape",
                    "electricterrain", "grassyterrain", "psychicterrain", "mistyterrain",
                    "taunt", "choicelock", "followme", "ragepowder", "helpinghand",

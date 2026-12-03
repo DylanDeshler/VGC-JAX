@@ -24,7 +24,7 @@ from vgcjax.effects import hooks as H
 
 I8, I16, I32, U32 = jnp.int8, jnp.int16, jnp.int32, jnp.uint32
 K_RES = 16          # listed handlers per Residual walk (overflow -> ERR_OVERFLOW_RESIDUAL)
-K_SWITCHIN = 12     # listed handlers per SwitchIn walk (4 leads: ability + item + White Herb's onAnySwitchIn rows)
+K_SWITCHIN = 14     # listed handlers per SwitchIn walk (4 leads: ability + item + White Herb / Commander onAnySwitchIn)
 G_TIES = 4          # tie groups per walk
 ORDER_LAST = 32767   # == tools/datagen/codegen.py ORDER_LAST: a callback without an order and a row without a
                     # callback both sort at PS's `order || 4294967296` (sim/battle.ts comparePriority): they tie

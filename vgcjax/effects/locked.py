@@ -206,11 +206,16 @@ def semi_invulnerable(st, dex, u, targets, move):
     """runEvent('Invulnerability', target, source, move) === false for targets [T]: the target holds a move volatile
     with onInvulnerability false (Phantom Force: data/moves.ts phantomforce.condition; Fly: data/moves.ts:5922-5927,
     except FLY_HITS) and No Guard (onAny, priority 1, returns 0) is not held by the user or the target; Helping Hand
-    skips the step (sim/battle-actions.ts:684)."""
-    if not HAS_PF:
-        return jnp.zeros(jnp.shape(targets), bool)
-    from vgcjax.battle import move_pipeline as MP
+    skips the step (sim/battle-actions.ts:684). A commanding target (Reg M-D Commander) is always false: the hit step
+    checks volatiles['commanding'] before the event (sim/battle-actions.ts:691-692), and its onInvulnerability: false
+    (data/conditions.ts:844) covers the manual runEvent callers (No Guard's onAny 0 not modelled there)."""
+    from vgcjax.effects import batch_md as BMD
     t = jnp.clip(jnp.asarray(targets, I32), 0, 7)
+    hh = move == getattr(ids, "MOVE_HELPINGHAND", -999)
+    cmd = BMD.is_commanding(st, t) & ~hh & (jnp.asarray(targets) >= 0)
+    if not HAS_PF:
+        return cmd
+    from vgcjax.battle import move_pipeline as MP
     held = jnp.zeros(t.shape, bool)
     for n in REAL_VOLS:
         h = CO.has_volatile(st, t, CO.cid(n))
@@ -218,7 +223,6 @@ def semi_invulnerable(st, dex, u, targets, move):
             for x in FLY_HITS:
                 h = h & (move != x)
         held = held | h
-    hh = move == getattr(ids, "MOVE_HELPINGHAND", -999)
     # gen >= 8: Toxic used by a Poison type skips the event (PS :689-690)
     tx = (move == getattr(ids, "MOVE_TOXIC", -999)) & jnp.any(mget(st.mons.types, jnp.clip(u, 0, 7)) == ids.TYPE_POISON)
-    return held & ~MP.no_guard(st, u, t) & ~hh & ~tx & (jnp.asarray(targets) >= 0)
+    return (held & ~MP.no_guard(st, u, t) & ~hh & ~tx & (jnp.asarray(targets) >= 0)) | cmd

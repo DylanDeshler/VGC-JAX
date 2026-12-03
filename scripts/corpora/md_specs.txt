@@ -28,3 +28,6 @@ stagereq:impl:item:flameorb+ability:toxicboost
 stagereq:impl:item:toxicorb+ability:toxicboost
 stagereq:impl:item:weaknesspolicy+move:surf
 stagereq:impl:ability:stormdrain+move:surf
+stagereq:impl:ability:commander+species:dondozo
+stagereq:impl:ability:commander+move:orderup
+stagereq:impl:move:orderup

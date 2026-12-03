@@ -241,6 +241,8 @@ if iid("ejectbutton") > 0:
         go = (s >= 0) & (s != t) & (mget(m.hp, tt) > 0) & (dex.move_category[move] != ids.CAT_STATUS) & \
             (F.can_switch(st, tt // 4) > 0) & ~mget(m.force_switch_flag, tt) & ~mget(m.being_called_back, tt) & \
             ~pending & (mget(m.item, tt) == iid("ejectbutton"))
+        from vgcjax.effects import batch_md as BMD      # commanding / commanded -> return (Reg M-D)
+        go = go & ~BMD.drag_out_blocked(st, tt)
         st = st.replace(mons=m.replace(switch_flag=mset(m.switch_flag, tt, 1, go)))
         st = use_item(st, tt, go)
         return hc, st, rng

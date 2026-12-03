@@ -102,7 +102,8 @@ if mid("batonpass") > 0:
         (battle/move_pipeline.py has_self). selfSwitch 'copyvolatile': copy_volatile_from at the switch-in."""
         from vgcjax.battle import faint as F
         t = jnp.clip(hc.target, 0, 7)
-        fail = F.can_switch(st, t // 4) == 0
+        from vgcjax.effects import batch_md as BMD      # || target.volatiles['commanded'] (Reg M-D)
+        fail = (F.can_switch(st, t // 4) == 0) | BMD.is_commanded(st, t)
         st = EV.attr_last_move(st, fail, EV.F_STILL)
         st = EV.emit(st, fail, EV.EV_FAIL, actor=t)
         return hc.ret(RS.R(RS.NOTFAIL, 0), fail), st, rng

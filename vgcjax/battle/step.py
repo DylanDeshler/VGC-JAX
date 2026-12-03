@@ -109,6 +109,9 @@ def resolve_loc(st, dex, u, move_id, loc, rng=None, on=True, ord_=0):
     ally = MP.living_ally(st, u)
     foes, fok = MP.living_foes(st, u)
     foe_loc = jnp.where(fok[0], 1, jnp.where(fok[1], 2, 1))
+    from vgcjax.effects import batch_md as BMD      # [C] scripts.ts:133: foes.filter(!volatiles['commanding'])
+    fok = fok & ~BMD.is_commanding(st, foes)
+    foe_loc = jnp.where(fok[0], 1, jnp.where(fok[1], 2, foe_loc))
     if rng is not None:
         need = jnp.asarray(on) & (loc == 0) & ~selfish & (tt != ids.TARGET_ADJACENTALLY)
         key = C.dkey(st, ids.DK_RANDOM_TARGET, actor=u, subject=C.eff_move(move_id), ord=ord_)
@@ -462,10 +465,12 @@ def end_turn(st, dex, cfg, on) -> S.State:
             from vgcjax.effects import batch_utility as BU      # the trapped volatile (No Retreat): tryTrap()
             from vgcjax.effects import batch7c as B7            # Octolock onTrapPokemon: tryTrap()
             from vgcjax.effects import batch8a as B8A           # Fairy Lock onTrapPokemon: tryTrap()
+            from vgcjax.effects import batch_md as BMD          # commanded / commanding: trapped = true
             st = st.replace(mons=m.replace(trapped=mset(m.trapped, r, 1, ev_on & (VO.partially_trapped(st, r) |
                                                                                     BU.trapped_volatile(st, dex, r) |
                                                                                     B7.octolock_trapped(st, r) |
-                                                                                    B8A.fairylock_trapped(st, dex, r)))))
+                                                                                    B8A.fairylock_trapped(st, dex, r) |
+                                                                                    BMD.commander_trapped(st, r)))))
             m = st.mons
             st = st.replace(mons=m.replace(trapped=mset(m.trapped, r, 2, ev_on & AR.shadow_tagged(st, dex, r) &
                                                          (mget(m.trapped, r) == 0))))
