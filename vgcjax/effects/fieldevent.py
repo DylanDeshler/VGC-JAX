@@ -354,6 +354,9 @@ def field_event(st, dex, rng, event: str, on, targets=None):
             from vgcjax.effects import items as IT          # items' onStart (terrain seeds), undispatched
             st, rng = IT.seed(st, dex, rng, h, run & (e >= ir[0]) & (e < ir[1]) & (pfx[j] == ids.PFX_ON))
             st, rng = IT.white_herb(st, dex, rng, h, run & (e == IT.ieff("whiteherb")))   # onStart / onAnySwitchIn
+            from vgcjax.effects import batch_md as BMD          # Mirror Herb onAnySwitchIn (Reg M-D)
+            if BMD.MH:
+                st = BMD.mirror_herb_use(st, h, run & (e == IT.ieff("mirrorherb")) & (pfx[j] == ids.PFX_ANY))
             from vgcjax.effects import batch_forme as BF        # Air Balloon onStart
             st = BF.air_balloon_start(st, h, run & (e == IT.ieff("airballoon")) & (pfx[j] == ids.PFX_ON))
             from vgcjax.effects import batch7a as B7            # Metronome onStart

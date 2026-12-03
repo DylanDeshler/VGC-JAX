@@ -37,3 +37,6 @@ stagereq:impl:ability:colorchange
 stagereq:impl:ability:battlebond
 stagereq:impl:item:adrenalineorb
 stagereq:impl:item:adrenalineorb+ability:intimidate
+stagereq:impl:item:mirrorherb
+stagereq:impl:item:mirrorherb+move:swordsdance
+stagereq:impl:item:mirrorherb+ability:intimidate

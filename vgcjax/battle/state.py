@@ -93,6 +93,9 @@ class Sides:
     side_cond_state: jax.Array     # i16[2,NSC,4] duration, layers, seq, extra
     slot_cond_bits: jax.Array      # u32[2,2]
     slot_cond_state: jax.Array     # i16[2,2,NSL,6]
+    mh_pend: jax.Array             # i16[2,7] Mirror Herb onFoeAfterBoost boosts pending for side s's holders (effects/
+                                   #     batch_md.py: merged into their itemState at the herb's triggers)
+    mh_pos: jax.Array              # i8[2,7] the first pending boost's key order
 
 
 @struct.dataclass
@@ -164,6 +167,8 @@ class Mons:
                                    #     -1 for the active Mold Breaker mover
     hero_msg: jax.Array            # bool pokemon.heroMessageDisplayed (Zero to Hero, effects/batch8c.py); also
                                    #     pokemon.bondTriggered (Battle Bond, effects/batch_md.py): disjoint species
+    mh_order: jax.Array            # i32 Mirror Herb effectState.boosts key insertion order: 3-bit rank per stat
+                                   #     (effects/batch_md.py; the values live in item_state)
     dmg_by: jax.Array              # i16[2,4,8,4] attackedBy: per source ref the latest numeric entry (seq (0 none),
                                    #     damage, slot side*2+pos, thisTurn); effects/batch9a.py got_attacked
 
@@ -436,7 +441,7 @@ def empty_mons() -> Mons:
         times_attacked=_z(s, I8), attacked_by=_z(s, I16), stats_raised_this_turn=_z(s, bool), stats_lowered_this_turn=_z(s, bool),
         used_item_this_turn=_z(s, bool), trapped=_z(s, I8), can_mega=_z(s, bool), weight_hg=_z(s, I16),
         previously_switched_in=_z(s, I8), transformed=_z(s, bool), base_slots=_z(s + (4,), I16),
-        mold_saved=_z(s, I16), hero_msg=_z(s, bool), dmg_by=_z(s + (8, 4), I16))
+        mold_saved=_z(s, I16), hero_msg=_z(s, bool), mh_order=_z(s, I32), dmg_by=_z(s + (8, 4), I16))
 
 
 def empty_scratch() -> Scratch:
@@ -463,7 +468,7 @@ def empty_state(team: Team) -> State:
                   active=_z((2, 2), I8, -1), pokemon_left=_z(2, I8, 6), total_fainted=_z(2, I8),
                   fainted_this_turn=_z(2, bool), fainted_last_turn=_z(2, bool), mega_used=_z(2, bool),
                   side_cond_bits=_z(2, U32), side_cond_state=_z((2, NSC, 4), I16), slot_cond_bits=_z((2, 2), U32),
-                  slot_cond_state=_z((2, 2, NSL, 6), I16))
+                  slot_cond_state=_z((2, 2, NSL, 6), I16), mh_pend=_z((2, 7), I16), mh_pos=_z((2, 7), I8))
     field = Field(weather=_z((), I16), weather_state=_z(3, I16), terrain=_z((), I16), terrain_state=_z(3, I16),
                   pw_bits=_z((), U32), pw_state=_z((NPW, 3), I16))
     return State(meta=meta, team=team, sides=sides, mons=empty_mons(), field=field, queue=empty_queue(),

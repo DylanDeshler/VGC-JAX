@@ -163,6 +163,9 @@ if mid("bellydrum") > 0:
                       stats_lowered_this_turn=mset(m.stats_lowered_this_turn, t, True, changed & contrary))
         st = st.replace(mons=m)
         st = EV.emit(st, changed, EV.EV_SETBOOST, actor=t, v1=0, v2=new, move=meff("bellydrum"))
+        from vgcjax.effects import batch_md as BMD      # AfterBoost: a foe's Mirror Herb
+        st = BMD.mirror_herb_foe_after_boost(st, jnp.asarray(t, I32)[None], jnp.zeros((1, 7), I32).at[0, 0].set(
+            new - atk), None, meff("bellydrum"), changed)
         st = EV.emit(st, go & ~changed, EV.EV_BOOST, actor=t, v1=0, v2=0, flags=EV.F_UNBOOST)
         return hc.ret(RS.R(RS.BOOL, 0), fail), st, rng
 

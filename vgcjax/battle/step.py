@@ -529,6 +529,8 @@ def micro(st, dex, rng, cfg):
     # tied entries share an order class, so the head's kind gives the step_tag of the SELECT tie record
     st = C.set_step(st, _lookup(STEP_TAG, hk, ids.STEP_COMMIT), -1, -1, 0, go)
     st, rng, idx, passes = Q.select(st, dex, rng, go)
+    from vgcjax.effects import batch_md as BMD          # Mirror Herb: pending foe boosts belong to one action
+    st = BMD.mirror_herb_clear(st, go)
     q = st.queue
     kind = q.kind[idx]
     ref = Q.entry_ref(q)[idx]

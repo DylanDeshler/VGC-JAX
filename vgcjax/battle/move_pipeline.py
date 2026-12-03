@@ -449,6 +449,13 @@ def boost_v(st, targets, deltas7, on, order=None, primary=False, source=-1, effe
     r = RS.where(hp <= 0, RS.R(RS.NUM, 0), RS.where(~active | ~foe_left, RS.R(RS.BOOL, 0),
                                                     RS.where(success, RS.R(RS.BOOL, 1), RS.R(RS.NULL))))
     st = st.replace(mons=m)
+    # AfterBoost: a foe's Mirror Herb onFoeAfterBoost collects the positive keys (Reg M-D; with the nested Guard Dog /
+    # Defiant / Competitive / Rattled boosts, each its own AfterBoost)
+    from vgcjax.effects import batch_md as BMD
+    if BMD.MH:
+        amts = capped.at[:, 0].add(g_amt).at[jnp.arange(T), rstat].add(jnp.sum(pre["react_amt"], axis=1)) \
+            .at[:, 4].add(ra)
+        st = BMD.mirror_herb_foe_after_boost(st, targets, amts, order, effect, go)
     if mir_on:
         # one bouncing target per boost and, for a multi-stat bounce, no TryBoost message on the source: the nested
         # boosts are then exactly PS's per-stat calls (other cases raise ERR_UNSUPPORTED_EFFECT)
@@ -1184,6 +1191,7 @@ def spread_move_hit(st, dex, rng, cfg, u, move, targets, tvalid, spread, hit_no,
         tmsgs.append(msg)
     m = st.mons
     cur_u = mget(m.boosts, u).astype(I32)
+    cur_u0 = cur_u
     base_u = (mget(m.hp, u) > 0) & mget(m.is_active, u) & (st.sides.pokemon_left[1 - side_of(u)] > 0)
     up = down = applied = jnp.zeros((), bool)
     smsgs = {}
@@ -1202,6 +1210,10 @@ def spread_move_hit(st, dex, rng, cfg, u, move, targets, tvalid, spread, hit_no,
                   stats_raised_this_turn=mset(m.stats_raised_this_turn, u, True, up),
                   stats_lowered_this_turn=mset(m.stats_lowered_this_turn, u, True, down))
     st = st.replace(mons=m)
+    from vgcjax.effects import batch_md as BMD          # the self boosts' AfterBoost: a foe's Mirror Herb
+    if BMD.MH:
+        st = BMD.mirror_herb_foe_after_boost(st, jnp.asarray(u, I32)[None], (cur_u - cur_u0)[None], None,
+                                             C.eff_move(move), applied)
     # secondary status per secondary index, every target at once (k = 0 then 1: both may hit one target)
     sec_msgs = []
     for k in range(2):

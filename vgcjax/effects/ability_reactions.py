@@ -315,7 +315,10 @@ def anger_point(st, t, crit, on):
     changed = go & (b[0] < 6)
     st = st.replace(mons=m.replace(boosts=mset(m.boosts, r, b.at[0].set(6), go),
                                    stats_raised_this_turn=mset(m.stats_raised_this_turn, r, True, changed)))
-    return EV.emit(st, changed, EV.EV_SETBOOST, actor=r, v1=0, v2=6, move=aeff("angerpoint"))
+    st = EV.emit(st, changed, EV.EV_SETBOOST, actor=r, v1=0, v2=6, move=aeff("angerpoint"))
+    from vgcjax.effects import batch_md as BMD          # AfterBoost: a foe's Mirror Herb
+    return BMD.mirror_herb_foe_after_boost(st, r[None], jnp.zeros((1, 7), I32).at[0, 0].set(6 - b[0].astype(I32)),
+                                           None, aeff("angerpoint"), changed)
 
 
 def steadfast(st, r, on):

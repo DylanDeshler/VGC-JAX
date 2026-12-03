@@ -104,7 +104,7 @@ EXTRA: dict[str, set[str]] = {
                   "slushrush", "mummy", "seedsower", "analytic", "curiousmedicine"},         # effects/batch9c.py
                                                                                               # effects/ability_blocks.py
     "items": {"choiceband", "choicespecs", "assaultvest", "flameorb", "toxicorb", "weaknesspolicy",  # Reg M-D (batch_md)
-              "adrenalineorb",
+              "adrenalineorb", "mirrorherb",
               "latiasite", "latiosite", "heatranite",
               "kangaskhanite", "lumberry", "sceptilite", "bindingband", "blackbelt", "blackglasses", "charcoal", "dragonfang", "fairyfeather", "hardstone", "magnet", "metalcoat",
               "miracleseed", "mysticwater", "nevermeltice", "poisonbarb", "sharpbeak", "silkscarf", "silverpowder",

@@ -37,11 +37,12 @@ def holds(st, refs, name):
                                                                                                     bool)
 
 
-def use_item(st, ref, on, boosts=None, boost_source=None):
+def use_item(st, ref, on, boosts=None, boost_source=None, boost_order=None):
     """PS: sim/pokemon.ts:1833-1871 useItem (UseItem: no Reg M-C handler): '-enditem' X item; item.boosts ->
     battle.boost(item.boosts, this, source, item) while the item is still held; lastItem = item; item = '';
     usedItemThisTurn = true (itemState cleared); runEvent('AfterUseItem'): Unburden, Symbiosis. `boosts` i32[7] (the
-    item's boosts, or None) and `boost_source` (source, default the holder: event.target)."""
+    item's boosts, or None) and `boost_source` (source, default the holder: event.target); `boost_order`: their key
+    order (Mirror Herb's onUse boost), default canonical."""
     m = st.mons
     r = jnp.clip(jnp.asarray(ref, I32), 0, 7)
     it = mget(m.item, r).astype(I32)
@@ -49,7 +50,7 @@ def use_item(st, ref, on, boosts=None, boost_source=None):
     st = EV.emit(st, go, EV.EV_ENDITEM, actor=r, move=ids.ITEM_BASE + it - 1)
     if boosts is not None:
         from vgcjax.battle import move_pipeline as MP
-        st, _ = MP.boost(st, r, jnp.asarray(boosts, I32), go, primary=True,
+        st, _ = MP.boost(st, r, jnp.asarray(boosts, I32), go, order=boost_order, primary=True,
                          source=r if boost_source is None else boost_source, effect=ids.ITEM_BASE + it - 1,
                          simple=True)                                    # positive item boosts only
     m = st.mons
@@ -130,6 +131,7 @@ def residual(st, dex, rng, h, on):
     st, rng = STS.effect_heal(st, dex, rng, r, mget(st.mons.maxhp, r) // 16, ieff("leftovers"), go)
     from vgcjax.effects import batch_md as BMD                          # Flame / Toxic Orb (order 28, sub 3)
     st, rng = BMD.orb_residual(st, dex, rng, r, on)
+    st = BMD.mirror_herb_use(st, r, on)                                # Mirror Herb onResidual (order 29)
     return white_herb(st, dex, rng, r, on)                              # White Herb onResidual (order 29)
 
 

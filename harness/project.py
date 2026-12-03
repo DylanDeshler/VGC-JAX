@@ -145,6 +145,14 @@ def _twoturn_move_volatile(s) -> dict:
     return {mv: dict(sorted(out.items()))}
 
 
+def _mirror_ready(st, side: int, b: int) -> bool:
+    """Mirror Herb itemState.ready (effects/batch_md.py: item_state[1] bit 12); the boosts object is nested (the
+    oracle's projection drops nested objects)."""
+    it = int(st.mons.item[side, b])
+    return "mirrorherb" in ids.ITEMS and it == ids.ITEMS.index("mirrorherb") and \
+        bool((int(st.mons.item_state[side, b, 1]) & 0xFFFF) >> 12 & 1)
+
+
 def _pokemon(st, side: int, b: int) -> dict:
     m = st.mons
     g = lambda arr: arr[side, b]  # noqa: E731
@@ -180,7 +188,7 @@ def _pokemon(st, side: int, b: int) -> dict:
         "stats": {k: int(v) for k, v in zip(STAT5, g(m.stats))},
         "volatiles": _volatiles(st, side, b),
         "item": ids.ITEMS[item] if item else "",
-        "itemState": {} if item else None,
+        "itemState": (({"ready": True} if _mirror_ready(st, side, b) else {}) if item else None),
         "lastItem": ids.ITEMS[int(g(m.last_item))] if int(g(m.last_item)) else "",
         "ability": ids.ABILITIES[int(g(m.ability))],
         "abilityState": _ability_state(int(g(m.ability_state_of)), g(m.ability_state)),
