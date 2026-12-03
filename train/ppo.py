@@ -1,5 +1,12 @@
-"""PPO self-play core: one jitted `train_step` = rollout (env + current policy + league opponents, lax.scan) + GAE +
-minibatch epochs; one jitted `evaluate` for baseline / rating matches. No host round-trips inside either.
+"""PPO self-play core: `train_step` = rollout (env + current policy + league opponents) + GAE + minibatch epochs;
+`evaluate` for baseline / rating matches.
+
+Executables (Trainer(split=True), the default): the engine is compiled once, as a batched env step [num_envs] shared by
+the rollout and the evaluation (plus one batched reset); the policy, transition-recording, update and evaluation
+bookkeeping programs carry no engine, and a host loop dispatches them per env step (arrays stay on device; the
+dispatch cost is small next to an engine step). This keeps host compile memory to one engine program: the fused
+alternative (split=False: one jitted train_step with a lax.scan rollout, one jitted evaluate) compiles the engine into
+each, which peaked at 28.8 GB host RAM on the 30 GB GPU box. Both give identical results.
 
 Layout. B envs, each with a fixed learner seat (alternating 0 / 1 by env index when seat_random, else 0); the other seat
 is the opponent. Envs are split into G contiguous groups (num_opp_groups). Each group has a current opponent: the
@@ -142,7 +149,7 @@ def gae(reward, value, done, trunc, v_final, dmask, last_value, gamma, lam):
 
 class Trainer:
     def __init__(self, cfg: PPOConfig, env, model: P.Policy, optimizer_kind="muon", max_grad_norm=1.0,
-                 muon_momentum=0.95, beta1=0.9, beta2=0.95, weight_decay=0.0):
+                 muon_momentum=0.95, beta1=0.9, beta2=0.95, weight_decay=0.0, split=True):
         self.cfg, self.env, self.model = cfg, env, model
         assert cfg.num_envs % cfg.num_opp_groups == 0
         self.B, self.G = cfg.num_envs, cfg.num_opp_groups
@@ -152,9 +159,32 @@ class Trainer:
         self.opt_kw = dict(max_grad_norm=max_grad_norm, momentum=muon_momentum, b1=beta1, b2=beta2,
                            weight_decay=weight_decay, kind=optimizer_kind)
         self.opt = None
-        self.train_step = jax.jit(self._train_step, donate_argnums=(0, 1))
-        self.evaluate = jax.jit(self._evaluate, static_argnums=(4, 5))
-        self.init_carry = jax.jit(self._init_carry)
+        self.split = split
+        if not split:                  # one fused program per call (each carries its own copy of the engine)
+            self.train_step = jax.jit(self._train_step, donate_argnums=(0, 1))
+            self.evaluate = jax.jit(self._evaluate, static_argnums=(4, 5))
+            self.init_carry = jax.jit(self._init_carry)
+            return
+        # split (default): the engine is compiled once, as one batched env step [B] (and one reset [B]) shared by the
+        # rollout and the evaluation; the policy / bookkeeping / update programs carry no engine. Host loop over steps
+        # (one dispatch per program per step; arrays stay on device)
+        B = self.B
+        self._env_step = jax.jit(lambda es, a, k: jax.vmap(env.step)(es, a, jax.random.split(k, B)),
+                                 donate_argnums=(0,))
+        self._env_reset = jax.jit(lambda k: jax.vmap(env.reset)(jax.random.split(k, B)))
+        self._keys = jax.jit(lambda k: (lambda ks: (ks[0], jax.random.split(ks[1], cfg.num_steps), ks[2], ks[3]))(
+            jax.random.split(k, 4)))
+        self._act = jax.jit(self._act_fn)
+        self._post = jax.jit(self._post_fn, donate_argnums=(4,))
+        self._update = jax.jit(self._update_fn, donate_argnums=(0, 1))
+        self._carry_from = jax.jit(self._carry_from_fn)
+        self._eval_act = jax.jit(self._eval_act_fn)
+        self._eval_book = jax.jit(self._eval_book_fn)
+        self._eval_sum = jax.jit(self._eval_sum_fn)
+        self._buf = None
+        self.train_step = self._train_step_split
+        self.evaluate = self._evaluate_split
+        self.init_carry = self._init_carry_split
 
     # ------------------------------------------------------------------ init
     def init_state(self, key, sample_obs, hp=None):
@@ -176,6 +206,17 @@ class Trainer:
         opp = self._sample_opps(k_opp, ts)
         return Carry(env_state=es, out=out, learner_seat=seat, opp_cur=opp, opp_prev=opp,
                      uses_prev=jnp.zeros(self.B, bool), phi=phi_of(out.shaping, self.cfg.shaping_coef))
+
+    def _carry_from_fn(self, es, out, key, ts: TrainState):
+        seat = (jnp.arange(self.B) % 2).astype(I32) if self.cfg.seat_random else jnp.zeros(self.B, I32)
+        opp = self._sample_opps(key, ts)
+        return Carry(env_state=es, out=out, learner_seat=seat, opp_cur=opp, opp_prev=opp,
+                     uses_prev=jnp.zeros(self.B, bool), phi=phi_of(out.shaping, self.cfg.shaping_coef))
+
+    def _init_carry_split(self, key, ts: TrainState):
+        k_env, k_opp = jax.random.split(key)
+        es, out = self._env_reset(k_env)
+        return self._carry_from(es, out, k_opp, ts)
 
     def _sample_opps(self, key, ts: TrainState):
         c = self.cfg
@@ -216,6 +257,67 @@ class Trainer:
         a_cur = jax.vmap(group)(tmap(lambda h: h[jnp.maximum(carry.opp_cur, 0)], ts.hof), o, ks).reshape(self.B)
         a_prev = jax.vmap(group)(tmap(lambda h: h[jnp.maximum(carry.opp_prev, 0)], ts.hof), o, ks).reshape(self.B)
         return jnp.where(carry.uses_prev, a_prev, a_cur)
+
+    def _act_fn(self, ts: TrainState, cr: Carry, k):
+        """The players' actions for one env step (the scan body's first half). Returns (actions, extras, k_e)."""
+        c = self.cfg
+        k_c, k_o, k_e = jax.random.split(k, 3)
+        own = jnp.arange(2)[None, :] == cr.learner_seat[:, None]                      # [B,2]
+        obs = cr.out.obs
+        slot = self.env_opp_slot(cr)
+        is_latest = slot < 0
+        a_c, lp, v = self._policy_both(ts.params, obs, k_c)
+        a_o = self._opp_actions(ts, cr, obs, k_o)
+        use_snap = ~own & ~is_latest[:, None]
+        actions = jnp.where(use_snap, a_o[:, None], a_c)
+        trainable_seat = own | (is_latest[:, None] & c.train_both_seats)
+        return actions, dict(logp=lp, value=v, slot=slot, trainable=trainable_seat), k_e
+
+    def _record(self, ts: TrainState, cr: Carry, actions, ex, out, stats):
+        """The scan body's second half: (new carry fields, transition, info) after env.step."""
+        c = self.cfg
+        done = out.terminated | out.truncated
+        phi_next = phi_of(out.shaping, c.shaping_coef)
+        r = out.reward + jnp.where(done[:, None], 0.0, c.gamma * phi_next) - cr.phi
+        if c.bootstrap_truncation:
+            ff = tmap(lambda x: x.reshape((-1,) + x.shape[2:]), out.final_obs)
+            vf = jax.vmap(lambda o: P.value_only(self.model, ts.params, o))(ff).reshape(self.B, 2)
+            vf = jnp.where(out.truncated[:, None], vf, 0.0)
+        else:
+            vf = jnp.zeros((self.B, 2), F32)
+        tr = dict(obs=cr.out.obs, action=actions, logp=ex["logp"], value=ex["value"], reward=r, done=done,
+                  trunc=out.truncated, v_final=vf, mask=cr.out.has_decision & ex["trainable"])
+        lr_ = seat_take(out.reward, cr.learner_seat)
+        info = dict(done=done, trunc=out.truncated, learner_r=lr_, slot=ex["slot"], turns=stats.turns.astype(F32),
+                    err=stats.error_flags != 0, err_flags=stats.error_flags, has_dec=cr.out.has_decision)
+        return phi_next, done, tr, info
+
+    def _post_fn(self, ts: TrainState, cr: Carry, actions, ex, buf, t, es, out, stats):
+        """Write step t's transition into the [T, ...] buffers (donated) and advance the carry."""
+        phi_next, done, tr, info = self._record(ts, cr, actions, ex, out, stats)
+        buf = tmap(lambda b_, x: b_.at[t].set(x), buf, (tr, info))
+        return cr.replace(env_state=es, out=out, phi=phi_next, uses_prev=cr.uses_prev & ~done), buf
+
+    def _new_buf(self, ts, carry):
+        if self._buf is None:
+            def one(ts_, cr):
+                actions, ex, _ = self._act_fn(ts_, cr, jax.random.PRNGKey(0))
+                es, out, stats = jax.vmap(self.env.step)(cr.env_state, actions, jax.random.split(
+                    jax.random.PRNGKey(0), self.B))
+                return self._record(ts_, cr, actions, ex, out, stats)[2:]
+            self._buf = jax.eval_shape(one, ts, carry)
+        T = self.cfg.num_steps
+        return tmap(lambda s: jnp.zeros((T,) + s.shape, s.dtype), self._buf)
+
+    def _train_step_split(self, ts: TrainState, carry: Carry):
+        key, step_keys, k_perm, k_opp = self._keys(ts.key)
+        buf = self._new_buf(ts, carry)
+        for t in range(self.cfg.num_steps):
+            actions, ex, k_e = self._act(ts, carry, step_keys[t])
+            out_prev = carry
+            es, out, stats = self._env_step(carry.env_state, actions, k_e)
+            carry, buf = self._post(ts, out_prev.replace(env_state=None), actions, ex, buf, t, es, out, stats)
+        return self._update(ts, carry, buf, key, k_perm, k_opp)
 
     def _rollout(self, ts: TrainState, carry: Carry, key):
         c = self.cfg
@@ -279,9 +381,14 @@ class Trainer:
         return total, dict(pg_loss=pg, v_loss=vloss, entropy=e, kl_uniform=k, approx_kl=approx_kl, clipfrac=clipfrac)
 
     def _train_step(self, ts: TrainState, carry: Carry):
-        c, hp = self.cfg, ts.hp
         key, k_roll, k_perm, k_opp = jax.random.split(ts.key, 4)
         carry, traj, info = self._rollout(ts, carry, k_roll)
+        return self._update_fn(ts, carry, (traj, info), key, k_perm, k_opp)
+
+    def _update_fn(self, ts: TrainState, carry: Carry, buf, key, k_perm, k_opp):
+        """GAE + minibatch epochs + league / logging bookkeeping on a finished rollout (traj, info) [T, ...]."""
+        c, hp = self.cfg, ts.hp
+        traj, info = buf
         last_flat = tmap(lambda x: x.reshape((-1,) + x.shape[2:]), carry.out.obs)
         last_v = jax.vmap(lambda o: P.value_only(self.model, ts.params, o))(last_flat).reshape(self.B, 2)
         adv, ret = gae(traj["reward"], traj["value"], traj["done"], traj["trunc"], traj["v_final"], traj["mask"],
@@ -405,6 +512,48 @@ class Trainer:
         return ts, carry, metrics
 
     # ------------------------------------------------------------------ evaluation
+    def _opp_act_fn(self, opp_params, opp_kind, k, o):
+        bp = self.env.move_bp
+        return jax.lax.switch(opp_kind, [lambda: bots.random_bot(k, o), lambda: bots.heuristic_bot(k, o, bp),
+                                         lambda: P.act(self.model, opp_params, o, k)[0]])
+
+    def _eval_act_fn(self, params, opp_params, opp_kind, obs, k):
+        n = self.B
+        seat = (jnp.arange(n) % 2).astype(I32)
+        k1, k2, k3 = jax.random.split(k, 3)
+        o_l = tmap(lambda x: seat_take(x, seat), obs)
+        o_o = tmap(lambda x: seat_take(x, 1 - seat), obs)
+        a_l = jax.vmap(lambda o, kk: P.act(self.model, params, o, kk)[0])(o_l, jax.random.split(k1, n))
+        a_o = jax.vmap(lambda kk, o: self._opp_act_fn(opp_params, opp_kind, kk, o))(jax.random.split(k2, n), o_o)
+        return jnp.where(seat[:, None] == jnp.arange(2)[None, :], a_l[:, None], a_o[:, None]), k3
+
+    def _eval_book_fn(self, fin, res, turns, out2, stats):
+        seat = (jnp.arange(self.B) % 2).astype(I32)
+        d = (out2.terminated | out2.truncated) & ~fin
+        r = seat_take(out2.reward, seat)
+        return fin | d, jnp.where(d, r, res), jnp.where(d, stats.turns.astype(F32), turns)
+
+    def _eval_sum_fn(self, fin, res, turns):
+        nf = jnp.maximum(fin.sum(), 1)
+        return dict(win=((res > 0) & fin).sum() / nf, draw=((res == 0) & fin).sum() / nf, finished=fin.mean(),
+                    turns=jnp.sum(turns * fin) / nf, score=jnp.sum(jnp.where(fin, (res + 1) / 2, 0.0)) / nf)
+
+    def _evaluate_split(self, params, opp_params, key, opp_kind, n_envs: int, n_steps: int):
+        """As _evaluate, on the shared batched env step: num_envs battles (n_envs is ignored; the engine program is
+        compiled for one batch size); stops early once every battle has finished (checked every 8 steps)."""
+        del n_envs
+        k_r, k_s = jax.random.split(key)
+        es, out = self._env_reset(k_r)
+        z = jnp.zeros(self.B, F32)
+        fin, res, turns = jnp.zeros(self.B, bool), z, z
+        for i, k in enumerate(jax.random.split(k_s, n_steps)):
+            actions, k3 = self._eval_act(params, opp_params, opp_kind, out.obs, k)
+            es, out, stats = self._env_step(es, actions, k3)
+            fin, res, turns = self._eval_book(fin, res, turns, out, stats)
+            if i % 8 == 7 and bool(jax.device_get(fin.all())):
+                break
+        return self._eval_sum(fin, res, turns)
+
     def _evaluate(self, params, opp_params, key, opp_kind, n_envs: int, n_steps: int):
         """First-episode results of n_envs battles: learner (sampled actions) vs opp_kind 0 random / 1 heuristic /
         2 policy(opp_params). Seats alternate by env index."""
