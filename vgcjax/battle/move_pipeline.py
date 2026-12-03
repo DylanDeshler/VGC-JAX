@@ -131,10 +131,12 @@ def living_ally(st, u):
     return jnp.where((r >= 0) & (mget(st.mons.hp, r) > 0) & ~mget(st.mons.fainted, r), r, -1)
 
 
-def get_random_target(st, dex, rng, u, move, phase, on, tt=None):
+def get_random_target(st, dex, rng, u, move, phase, on, tt=None, resolve=False):
     """PS: sim/battle.ts:2506-2538 getRandomTarget. Spread / side targets only make a nominal (don't-care) draw,
     which the engine does not make (contract §6). `tt`: the target type when the caller's ActiveMove changed it
-    (resolveAction's [C] Curse 'self'). Returns (ref | -1, rng)."""
+    (resolveAction's [C] Curse 'self'). `resolve` (static): a resolveAction draw, whose randomNormal pick is
+    RANDOM_TARGET_NOEFFECT (never compared; forced by the harness: it is originalTarget for a tracksTarget user) and is
+    drawn quietly. Returns (ref | -1, rng)."""
     tt = dex.move_target[move] if tt is None else tt
     selfish = _in(tt, (T.TARGET_SELF, T.TARGET_ALL, T.TARGET_ALLYSIDE, T.TARGET_ALLYTEAM, T.TARGET_ADJACENTALLYORSELF))
     ally = living_ally(st, u)
@@ -143,6 +145,8 @@ def get_random_target(st, dex, rng, u, move, phase, on, tt=None):
     ok_any = ok
     ok = ok & ~BMD.is_commanding(st, refs)
     single = _in(tt, SINGLE_TARGET)
+    if resolve:                                     # NOEFFECT: drawn quietly with the nominal ones below
+        single = single & (tt != T.TARGET_RANDOMNORMAL)
     key = C.dkey(st, ids.DK_RANDOM_TARGET, actor=u, subject=C.eff_move(move), ord=phase)
     on = jnp.asarray(on)
     # adjacentAlly: sample(adjacentAllies) (one ally at most in doubles -> degenerate, no draw)

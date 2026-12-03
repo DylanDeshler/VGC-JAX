@@ -106,7 +106,9 @@ def forced_rows(decision: dict) -> list[tuple[tuple[int, int, int], int]]:
     """[(packed key, value)] for every compared (non-don't-care) draw and every tie record of a decision."""
     rows = []
     for d in decision.get("draws", []):
-        if d["kind"] == "RANDOM_TARGET_NOMINAL":      # ADR-108: forced (the engine may consume it), never compared
+        # ADR-108: forced (the engine may consume it), never compared. ADR-111: likewise RANDOM_TARGET_NOEFFECT (a
+        # randomNormal resolve pick is originalTarget, which a tracksTarget user (Stalwart) does hit)
+        if d["kind"] in ("RANDOM_TARGET_NOMINAL", "RANDOM_TARGET_NOEFFECT"):
             try:
                 rows.append((dk.pack(draw_key(dict(d, kind="RANDOM_TARGET"))), draw_value(dict(d, kind="RANDOM_TARGET"))))
             except HarnessError:                          # e.g. subject 'recharge': no engine counterpart, not needed
