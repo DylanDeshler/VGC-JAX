@@ -263,6 +263,24 @@ def log_line(d):
         f.write(json.dumps(d) + '\n')
 
 
+def host_rss_gb():
+    try:
+        with open('/proc/self/status') as f:
+            return {k: int(v.split()[0]) / 2 ** 20 for k, v in (l.split(':', 1) for l in f) if k in ('VmRSS', 'VmHWM')}
+    except OSError:
+        return {}
+
+
+def trim_host_memory():
+    """glibc keeps freed compile-time memory in its arenas, so RSS stays at the XLA compile peak; malloc_trim(0) hands
+    it back to the OS (no-op off glibc)."""
+    try:
+        import ctypes
+        ctypes.CDLL('libc.so.6').malloc_trim(0)
+    except (OSError, AttributeError):
+        pass
+
+
 def gpu_mem_gb():
     try:
         s = jax.local_devices()[0].memory_stats() or {}
@@ -315,7 +333,10 @@ while not total_updates or u < total_updates:
     last = bool(total_updates) and u == total_updates
     if u == start + 1:
         jax.block_until_ready(metrics)
-        print(f"first update done in {time.time() - t_c:.1f}s (compile + run); gpu memory {gpu_mem_gb()}")
+        r0 = host_rss_gb()
+        trim_host_memory()
+        print(f"first update done in {time.time() - t_c:.1f}s (compile + run); gpu memory {gpu_mem_gb()}; host "
+              f"{r0} -> after malloc_trim {host_rss_gb()}")
         t_last = time.time()
         n_since = 0
         continue
@@ -345,6 +366,8 @@ while not total_updates or u < total_updates:
               + ', '.join(f"{k[5:-4]} {v:.2f}" for k, v in ev.items() if k.endswith('/win'))
               + f" ({time.time() - t_e:.1f}s)")
         log_line({'update': u, **ev})
+        trim_host_memory()
+        print(f"host memory after eval: {host_rss_gb()}")
         diag = {'update': u, 'metrics': last_metrics, 'eval': ev, 'elo': ratings,
                 'league': {'hof_update': np.asarray(ts.hof_update).tolist(), 'hof_wins': np.asarray(ts.hof_wins).tolist(),
                            'hof_games': np.asarray(ts.hof_games).tolist(), 'opp_cur': np.asarray(carry.opp_cur).tolist()}}
