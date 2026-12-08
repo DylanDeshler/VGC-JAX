@@ -303,7 +303,7 @@ def evaluate(update):
     for i, (name, kind, p_opp) in enumerate(opps):
         r = jax.device_get(trainer.evaluate(ts.params, p_opp, jax.random.fold_in(k, i), jnp.asarray(kind, jnp.int32),
                                             eval_envs, eval_steps))
-        n = float(r['finished']) * eval_envs
+        n = float(r['finished']) * (trainer.B if trainer.split else eval_envs)   # split: num_envs battles
         if n > 0:
             book.record(me, name, float(r['win']) * n, float(r['draw']) * n, n)
         for kk, v in r.items():
