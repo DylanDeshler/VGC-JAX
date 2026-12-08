@@ -7,7 +7,7 @@ import sys
 
 import pytest
 
-from .common import CHAOS, EXPORT, FORMAT, REPLAYS, REPO, SHEETS, STAGE_NAMES, STAGES_DIR, needs_raw
+from .common import CHAOS, EXPORT, FORMAT, REPLAYS, REPO, SHEETS, SHEETS_FORMAT, STAGE_NAMES, STAGES_DIR, needs_raw
 
 LEGAL = os.path.join(EXPORT, "legal_pool.json")
 CENSUS = os.path.join(EXPORT, "handler_census.json")
@@ -36,9 +36,11 @@ def test_census_stable(tmp_path) -> None:
 
 @pytest.mark.slow
 @needs_raw
+@pytest.mark.skip(reason="real_sheets_mc_v1 is the frozen Reg M-C corpus: it cannot be rebuilt against the Reg M-D legal "
+                         "pool (ADR-109); an M-D sheet corpus replaces it once built")
 def test_real_sheets_stable(tmp_path) -> None:
     out = str(tmp_path / os.path.basename(SHEETS))
-    run(sys.executable, "-I", "tools/datagen/teams/real_sheets.py", "--format", FORMAT, "--mod", "champions",
+    run(sys.executable, "-I", "tools/datagen/teams/real_sheets.py", "--format", SHEETS_FORMAT, "--mod", "champions",
         "--replays", REPLAYS, "--chaos", CHAOS["bo3_1760"], "--chaos", CHAOS["bo1_0"], "--legal", LEGAL, "--out", out)
     stem, ref = out[: -len(".jsonl")], SHEETS[: -len(".jsonl")]
     for ext in (".jsonl", ".sha256", ".meta.json"):
