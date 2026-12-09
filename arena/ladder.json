@@ -1,6 +1,6 @@
 {
  "schema": 1,
- "rev": 0,
+ "rev": 1,
  "origin": {
   "pikapro-random@0.3.0": 1000.0
  },
@@ -69,5 +69,10 @@
    "added": "2026-12-09T01:35:03Z",
    "source": "anchor_ratings.json 2026-12-09T01:35:03Z"
   }
+ },
+ "pairings": {
+  "file": "pairings/md_v1-n64-s0.json",
+  "sha256": "1d8e3b98d57c5e0e5bd320625653dcc3558731040c3cfee9dcc0a0e035695ea5",
+  "id": "md_v1-n64-s0-1d8e3b98"
  }
 }

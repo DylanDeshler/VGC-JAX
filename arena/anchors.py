@@ -238,15 +238,23 @@ def play_block(chal: str, acc: str, chal_teams: list[dict], acc_teams: list[dict
 
 
 def play_match(a: str, b: str, games: int, pool: str = "md_v1", port: int = server.DEFAULT_PORT, seed: int = 0,
-               out: str = RESULTS, work: str | None = None, verbose: bool = True, extra: dict | None = None) -> list[dict]:
+               out: str = RESULTS, work: str | None = None, verbose: bool = True, extra: dict | None = None,
+               pairs: list | None = None) -> list[dict]:
     """A vs B for ``games`` games (half with A as p1, half with B as p1, same team pairs), rows appended to ``out``.
-    ``extra``: more row-level keys (e.g. {"ladder": version} from arena/rate.py and arena/ladder.py)."""
+    ``extra``: more row-level keys (e.g. {"ladder": version, "pairing": schedule id} from arena/rate.py and
+    arena/ladder.py).
+
+    ``pairs`` (a fixed schedule, arena/pairings.py): [(pair index, team_a row, team_b row), ...] replaces the seeded
+    random pairs; ``games`` is then ignored (2 per pair): block 1 A is p1 with team_a, block 2 B is p1 with team_a
+    (each pair's board played with the players in both seats). Each row records its ``pair`` index."""
     if not server.healthy(port):
         raise RuntimeError(f"no PS server on 127.0.0.1:{port}: python -m arena.server start --port {port}")
+    ma, mb = meta(a), meta(b)
+    if pairs is not None:
+        return _play_scheduled(a, b, pairs, ma, mb, pool, port, seed, out, work, verbose, extra)
     rows_pool = load_pool(pool)
     n1 = (games + 1) // 2
     pairs = team_pairs(rows_pool, n1, f"{a}|{b}|{pool}|{seed}")
-    ma, mb = meta(a), meta(b)
     match_id = f"{ma.get('spec', a)}-vs-{mb.get('spec', b)}-{results.now()}-{secrets.token_hex(2)}"
     work = work or tempfile.mkdtemp(prefix="arena-")
     os.makedirs(work, exist_ok=True)
@@ -269,6 +277,39 @@ def play_match(a: str, b: str, games: int, pool: str = "md_v1", port: int = serv
             print(f"[{match_id}] block {k + 1}: {chal} (p1) vs {acc}: {len(ce)} games{' ERROR ' + err if err else ''}"
                   f" | so far ok {s['ok']}/{s['games']} invalid {s['invalid']} fallbacks {s['fallbacks']}"
                   f" unknown_lines {s['unknown_lines']}", flush=True)
+    results.append(out, rows)
+    return rows
+
+
+def _play_scheduled(a, b, pairs, ma, mb, pool, port, seed, out, work, verbose, extra) -> list[dict]:
+    match_id = f"{ma.get('spec', a)}-vs-{mb.get('spec', b)}-{results.now()}-{secrets.token_hex(2)}"
+    work = work or tempfile.mkdtemp(prefix="arena-")
+    os.makedirs(work, exist_ok=True)
+    common = dict(format=server.FORMAT, ps=PS_COMMIT, pool=pool, match=match_id, **(extra or {}))
+    ta, tb = [p[1] for p in pairs], [p[2] for p in pairs]
+    rows = []
+    for k, (chal, acc, mc, mac) in enumerate(((a, b, ma, mb), (b, a, mb, ma))):
+        if not pairs:
+            break
+        ce, ae, err = play_block(chal, acc, ta, tb, port, work, seed + 10 * k)
+        by_room = {e["room"]: e for e in ae}
+        todo = [(p[0], p[1]["id"], p[2]["id"]) for p in pairs]   # the block's boards, in order
+        for e in ce:
+            other = by_room.get(e["room"], {"room": e["room"], "side": None})
+            row = results.merge(e, other, mc, mac, **common)
+            key = ((row.get("p1") or {}).get("team_id"), (row.get("p2") or {}).get("team_id"))
+            hit = next((t for t in todo if (t[1], t[2]) == key), None)
+            if hit is not None:
+                todo.remove(hit)
+            row["pair"] = hit[0] if hit is not None else None
+            rows.append(row)
+        if err:
+            rows.append(dict(results.merge({"room": None}, {"room": None}, mc, mac, **common), note=err, pair=None))
+        if verbose:
+            s = results.summary(rows)["totals"]
+            print(f"[{match_id}] block {k + 1}: {chal} (p1) vs {acc}: {len(ce)} games, pairs "
+                  f"{[p[0] for p in pairs]}{' ERROR ' + err if err else ''} | so far ok {s['ok']}/{s['games']} "
+                  f"invalid {s['invalid']} fallbacks {s['fallbacks']} unknown_lines {s['unknown_lines']}", flush=True)
     results.append(out, rows)
     return rows
 

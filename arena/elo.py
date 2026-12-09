@@ -98,5 +98,30 @@ def fit_with_fixed(games: Iterable[tuple[str, str, float]], anchors: Mapping[str
     return fit(games, fixed, **kw)
 
 
+def fit_one(refs, W, N, prior_sigma: float = 1000.0, iters: int = 100, tol: float = 1e-9):
+    """One free player against fixed references, vectorised over resamples: the same penalised fit as
+    ``fit_with_fixed`` gives that player (prior centred on the mean rating of the references it played).
+
+    ``refs``: (O,) Elo of the references; ``W``, ``N``: (..., O) the player's score and games against each (leading
+    axes are independent problems, e.g. bootstrap resamples). Returns (elo, analytic se), each of shape (...)."""
+    refs = np.asarray(refs, float) / SCALE
+    W, N = np.asarray(W, float), np.asarray(N, float)
+    used = N.reshape(-1, N.shape[-1]).sum(0) > 0
+    centre = float(refs[used].mean() if used.any() else refs.mean())
+    prior = (SCALE / prior_sigma) ** 2
+    r = np.full(W.shape[:-1], centre)
+    for _ in range(iters):
+        p = 1.0 / (1.0 + np.exp(-(r[..., None] - refs)))
+        grad = (W - N * p).sum(-1) - prior * (r - centre)
+        h = (N * p * (1 - p)).sum(-1) + prior
+        step = np.clip(grad / h, -1.0, 1.0)
+        r = r + step
+        if np.max(np.abs(step)) < tol:
+            break
+    p = 1.0 / (1.0 + np.exp(-(r[..., None] - refs)))
+    h = (N * p * (1 - p)).sum(-1) + prior
+    return r * SCALE, np.sqrt(1.0 / h) * SCALE
+
+
 def expected_score(ra: float, rb: float) -> float:
     return 1.0 / (1.0 + 10.0 ** ((rb - ra) / 400.0))
