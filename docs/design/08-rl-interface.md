@@ -93,6 +93,20 @@ Canonical frame: index 0 is self, 1 is opponent. Integer-coded, with embeddings 
    2. export it through PS re-simulation;
    3. reduce the PS protocol with `interop/protocol_reducer.py`;
    4. the result equals `infostate(state, p)` at every decision.
+4. **Protocol-derived counters and species** (`tests/golden/test_obs_public.py`): `observe` on PS snapshots matches what the snapshot's protocol log has shown (no engine step compiled).
+
+### 4.4 Rebuilding the observation from a player's view (arena tracker contract)
+
+An external client (`arena/policy/tracker.py`) must produce these fields exactly as `observe` does. Inputs: the public protocol, the player's own `|request|`s and its own team.
+
+**Timed-effect counters** (`field[1]` weather, `field[3]` terrain, `side[s, 3 + k]` side condition k; both rows, both players see the same counter). For each live effect keep `elapsed` = the number of `|upkeep` lines since the line that started it (`|-weather|X` without `[upkeep]`; `|-fieldstart|move: X Terrain`; `|-sidestart|pN: …|X`), reset when it ends (`|-weather|none`, `|-fieldend|`, `|-sideend|`) or is replaced. With `base` = the condition's base duration (PS data `condition.duration`, the engine's `cond_duration` table: 5 for weather, terrains, Reflect, Light Screen, Aurora Veil, Safeguard; Tailwind 4):
+- `elapsed < base`: counter = `base - elapsed` (5 at the start line, before any upkeep);
+- `elapsed >= base` and the effect is still up (an extender — Light Clay, Heat / Damp / Smooth / Icy Rock, Terrain Extender — has shown itself): counter = `8 - elapsed` (every extender's durationCallback returns 8), i.e. 3, 2, 1.
+Side-condition counters are `max(counter, 1)` while present (hazards have no duration: 1), 0 when absent. Weather / terrain counters are 0 with no weather / terrain; an indefinite weather (duration 0) shows 0. Pseudo-weathers (`field[4 + NPW + k]`) show the true remaining duration: every durationCallback in the format is a constant, so it equals `base - elapsed`. The own side is not special-cased: own extenders also count from `base` (the policy sees its own items in `sheet`).
+
+**Species.** Opponent mon rows (`mon[1, :, 8]`) show the species of the mon's latest details line (`|switch|` / `|drag|` / `|detailschange|` / `|replace|`). PS details name the base species for Greninja-Bond ("Greninja") and Rockruff-Dusk (sim/pokemon.ts getUpdatedDetails), so a Greninja-Bond row reads Greninja until a Mega line changes it. Closed sheets: the opponent's sheet rows (`sheet[1, :, 0]`) show the `|poke|` species (same rule); open sheets: the `|showteam|` species (Greninja-Bond stays Greninja-Bond). Own rows and own sheet rows show the true species (own team / request, mapping a request's "Greninja" back to the sheet's Greninja-Bond).
+
+**Illusion** (opponent side). A mon whose `|switch|` line names teammate A is shown as A: the row keyed by A's sheet index (sort key, `sheet` col 1, species, item, ability, `can_mega`) carries the switched-in mon's battle state from the protocol (HP%, status, boosts, slot, active turns, last move), A's own row is hidden, and the Zoroark has no row of its own until `|replace|` reveals it; the sheet `revealed` / `brought` bits follow the shown rows. Known approximations of the engine (it keeps no "seen" history): a Zoroark seen undisguised earlier loses its row while disguised again, and a teammate A seen only through the disguise reverts to unrevealed after `|replace|` (its row returns to its true state if A had been seen itself).
 
 ## 5. Reward, termination, truncation, shaping (MUST)
 
