@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import json
 import logging
 import os
 import random
@@ -233,6 +234,10 @@ async def run(a) -> int:
             if r.log_path and os.path.exists(r.log_path):
                 shown = common.poke_lines(open(r.log_path).read(), r.side or "")
             x = r.extras or {}
+            # results.py keeps a fixed set of side keys: the belief summary also goes to stderr (one JSON line)
+            print("belief_summary " + json.dumps(dict(room=r.room, player=agent.name, mode=agent.belief,
+                                                       **_belief_summary(x.get("belief", [])))),
+                  file=sys.stderr, flush=True)
             common.emit(event="game", room=r.room, team_id=row["id"],
                         team_ok=bool(shown) and common.species_match(row["packed"], shown), side=r.side, won=r.won,
                         tie=r.tie, finished=r.finished, turns=r.turns, invalid=r.invalid, unavailable=r.unavailable,

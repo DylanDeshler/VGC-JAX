@@ -69,4 +69,4 @@ def sharpness(b, species=None):
     v = np.arange(sp.shape[-1])
     mean = (sp * v).sum(-1)
     std = np.sqrt(np.maximum((sp * v ** 2).sum(-1) - mean ** 2, 0.0)).mean(-1)
-    return dict(entropy=ent, pmax=np.where(fin.any(-1), np.nanmax(p, -1), np.nan), sp_std=std)
+    return dict(entropy=ent, pmax=np.where(fin.any(-1), np.max(np.nan_to_num(p), -1), np.nan), sp_std=std)
