@@ -311,8 +311,10 @@ def act(model, params, obs, key, belief=None, greedy=False):
     return action, logp, v
 
 
-def evaluate(model, params, obs, action, belief=None):
-    """(logp, entropy, kl_to_uniform, value) of a stored env action."""
+def evaluate(model, params, obs, action, belief=None, with_stats=False):
+    """(logp, entropy, kl_to_uniform, value) of a stored env action. with_stats: also (is_preview, log_n_legal), the
+    log of the legal-choice count the entropy is bounded by (preview: log #orders; battle: log #slot-A actions +
+    log #slot-B actions given the stored A), for the normalised-entropy diagnostic."""
     h, v, lp_prev, la, qmh = model.apply(params, obs, belief, method=Policy.heads)
     is_prev = obs.meta[0] == 0
     lpp, mp = _masked_logp(lp_prev, obs.masks_preview)
@@ -325,6 +327,9 @@ def evaluate(model, params, obs, action, belief=None):
     logp = jnp.where(is_prev, lpp[p_idx], lpa[a] + lpb[b])
     ent = jnp.where(is_prev, _entropy(lpp, mp), _entropy(lpa, ma) + _entropy(lpb, mb))
     klu = jnp.where(is_prev, _kl_uniform(lpp, mp), _kl_uniform(lpa, ma) + _kl_uniform(lpb, mb))
+    if with_stats:
+        ln = lambda m: jnp.log(jnp.maximum(jnp.sum(m), 1).astype(jnp.float32))  # noqa: E731
+        return logp, ent, klu, v, is_prev, jnp.where(is_prev, ln(mp), ln(ma) + ln(mb))
     return logp, ent, klu, v
 
 

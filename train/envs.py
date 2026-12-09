@@ -19,7 +19,7 @@ the policy, bots and trainer cannot tell them apart.
            live foes' is learnable and the highest-base-power bot is a real baseline), switches or passes; Mega x1.3 once
            per side; fainted actives trigger a SWITCH phase for that side only (the other side gets a pass-only mask
            and has_decision False, exercising the trainer's decision masks); 4 faints lose; a 20-turn cap with the
-           engine's tiebreak. Public events (moves) fill obs.events. Nothing else of the real game is modelled.
+           engine's tiebreak (end_reason KO / TURN_CAP). Public events (moves) fill obs.events. Nothing else of the real game is modelled.
 """
 from __future__ import annotations
 
@@ -405,7 +405,9 @@ class MockEnv:
         done = out.terminated | out.truncated
         _, w = self.outcome(st)
         sh = out.shaping
-        stats = EpisodeStats(done=done, winner=w.astype(jnp.int8), turns=st.turn, steps=st.steps, end_reason=jnp.zeros((), I32),
+        ko = jnp.any(~jnp.any(self._alive(st), axis=1))
+        reason = jnp.where(done, jnp.where(ko, S.END_KO, S.END_TURN_CAP), S.END_NONE).astype(I32)
+        stats = EpisodeStats(done=done, winner=w.astype(jnp.int8), turns=st.turn, steps=st.steps, end_reason=reason,
                              team_ids=st.team_ids, opp_policy_id=jnp.zeros((), I32), preview_actions=st.preview_actions,
                              megas=st.mega_used.astype(jnp.int8), remaining=sh[:, 1].astype(jnp.int8),
                              hp_frac=sh[:, 0], error_flags=jnp.zeros((), jnp.uint32))

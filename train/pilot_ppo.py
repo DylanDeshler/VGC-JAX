@@ -360,6 +360,26 @@ def evaluate(update):
     return res, ratings
 
 
+LEAD_TOPK = 30
+
+
+def usage_diag(u, since, until):
+    """diag 'usage' (L11): the learner's species usage over the battles finished in updates (since, until]."""
+    if u is None:
+        return None
+    from vgcjax.data import ids
+    vocab, S = trainer.sp_vocab, len(trainer.sp_vocab)
+    name = lambda i: ids.SPECIES[i] if 0 <= i < len(ids.SPECIES) else str(i)  # noqa: E731
+    species = [dict(id=int(vocab[i]), name=name(int(vocab[i])), team=float(u['team'][i]),
+                    brought=float(u['brought'][i]), wins=float(u['wins'][i]))
+               for i in range(S) if vocab[i] != 0 and u['team'][i] > 0]
+    pn, pw = u['pair_n'], u['pair_wins']
+    top = [i for i in np.argsort(-pn, kind='stable')[:LEAD_TOPK] if pn[i] > 0]
+    leads = [dict(a=name(int(vocab[i // S])), b=name(int(vocab[i % S])), n=float(pn[i]), wins=float(pw[i])) for i in top]
+    return dict(since_update=since, until_update=until, episodes=float(u['episodes']), species=species,
+                lead_pairs=leads, lead_pairs_distinct=int((pn > 0).sum()))
+
+
 def fmt(x):
     return float(x) if np.ndim(x) == 0 else np.asarray(x).tolist()
 
@@ -369,6 +389,7 @@ carry = trainer.init_carry(key, ts)
 start = int(ts.update)
 t_last = time.time()
 last_metrics = None
+usage_since = start
 print(f"compiling train_step (first update) ...")
 heartbeat(start, 'compiling')
 t_c = time.time()
@@ -420,9 +441,15 @@ while not total_updates or u < total_updates:
         trim_host_memory()
         log_line({'update': u, **ev, **host_mem_log()})
         print(f"host memory after eval: {host_rss_gb()}")
+        usage, carry = trainer.take_usage(carry)
+        hw, hg, hu = (np.asarray(x, np.float64) for x in (ts.hof_wins, ts.hof_games, ts.hof_update))
         diag = {'update': u, 'metrics': last_metrics, 'eval': ev, 'elo': ratings,
                 'league': {'hof_update': np.asarray(ts.hof_update).tolist(), 'hof_wins': np.asarray(ts.hof_wins).tolist(),
-                           'hof_games': np.asarray(ts.hof_games).tolist(), 'opp_cur': np.asarray(carry.opp_cur).tolist()}}
+                           'hof_games': np.asarray(ts.hof_games).tolist(), 'opp_cur': np.asarray(carry.opp_cur).tolist(),
+                           'pfsp_p': PPO.pfsp_probs(pcfg, hw, hg, hu, xp=np).tolist(), 'latest_frac': latest_frac,
+                           'sampling': league_sampling},
+                'usage': usage_diag(usage, usage_since, u)}
+        usage_since = u
         with open(os.path.join(out_dir, 'diagnostics', f'diag_{u}.json'), 'w') as f:
             json.dump(diag, f, indent=1)
         t_last += time.time() - t_e # eval time is not training time
