@@ -46,6 +46,7 @@ import numpy as np
 import optax
 from flax import struct
 
+from vgcjax.battle.state import NE as EV_NE
 from vgcjax.env import actions as A
 
 from train import belief_obs as BO, bots, muon as MU, policy as P
@@ -280,6 +281,7 @@ class Trainer:
         self._eval_act = jax.jit(self._eval_act_fn)
         self._eval_book = jax.jit(self._eval_book_fn)
         self._eval_sum = jax.jit(self._eval_sum_fn)
+        self._cap_step = jax.jit(self._cap_step_fn, static_argnums=(2,), donate_argnums=(0,))
         self._buf = None
         self.train_step = self._train_step_split
         self.evaluate = self._evaluate_split
@@ -653,18 +655,108 @@ class Trainer:
     def _evaluate_split(self, params, opp_params, key, opp_kind, n_envs: int, n_steps: int):
         """As _evaluate, on the shared batched env step: num_envs battles (n_envs is ignored; the engine program is
         compiled for one batch size); stops early once every battle has finished (checked every 8 steps)."""
-        del n_envs
+        return self._eval_loop(params, opp_params, key, opp_kind, n_steps, None)[0]
+
+    def evaluate_capture(self, params, opp_params, key, opp_kind, n_envs: int, n_steps: int, cap_idx):
+        """evaluate + replay capture of the battles in envs cap_idx (int array [K], K static per compile: pad with
+        repeats and drop them on the host). Returns (summary, capture) with capture a dict of numpy arrays
+        (see _cap_step_fn; [n_used_steps, K, ...]) plus the RNG keys / env indices needed to re-simulate. Split mode
+        only: the fused evaluate (split=False) returns (summary, None)."""
+        if not self.split:
+            return self.evaluate(params, opp_params, key, opp_kind, n_envs, n_steps), None
+        return self._eval_loop(params, opp_params, key, opp_kind, n_steps, np.asarray(cap_idx, np.int32))
+
+    def _eval_loop(self, params, opp_params, key, opp_kind, n_steps, cap_idx):
         k_r, k_s = jax.random.split(key)
         es, out = self._env_reset(k_r)
         z = jnp.zeros(self.B, F32)
         fin, res, turns = jnp.zeros(self.B, bool), z, z
-        for i, k in enumerate(jax.random.split(k_s, n_steps)):
-            actions, k3 = self._eval_act(params, opp_params, opp_kind, out.obs, k)
+        step_keys = jax.random.split(k_s, n_steps)
+        cap = None
+        if cap_idx is not None:
+            opp_policy = int(jax.device_get(opp_kind)) == 2
+            idx = jnp.asarray(cap_idx)
+            args = (params, opp_params, opp_policy, idx, out, out.has_decision, jnp.zeros((self.B, 2), I32))
+            cap = self._cap_buffers(n_steps, args)
+        n_used = 0
+        for i in range(n_steps):
+            actions, k3 = self._eval_act(params, opp_params, opp_kind, out.obs, step_keys[i])
+            out_pre = out
             es, out, stats = self._env_step(es, actions, k3)
+            if cap is not None:
+                cap = self._cap_step(cap, jnp.asarray(i, I32), opp_policy, params, opp_params, idx, out_pre, actions,
+                                     out, stats)
             fin, res, turns = self._eval_book(fin, res, turns, out, stats)
+            n_used = i + 1
             if i % 8 == 7 and bool(jax.device_get(fin.all())):
                 break
-        return self._eval_sum(fin, res, turns)
+        summary = self._eval_sum(fin, res, turns)
+        if cap is None:
+            return summary, None
+        host = jax.device_get(cap)                                  # the one host transfer of the capture
+        steps = tmap(lambda x: x[:n_used], host["steps"])
+        rep = dict(steps=steps, fin_obs=host["fin_obs"], done_step=host["done_step"], env_idx=np.asarray(cap_idx),
+                   num_envs=self.B, opp_policy=opp_policy, n_steps=n_used, key=np.asarray(key), reset_key=np.asarray(k_r),
+                   step_keys=np.asarray(step_keys[:n_used]))
+        return summary, rep
+
+    # ------------------------------------------------------------------ replay capture (split evaluation only)
+    # Per env step, for the K captured envs (device buffers [n_steps, K, ...], written in place by one jitted program
+    # per step and fetched once at the end): the pre-step obs of both seats (the obs the actions were chosen at),
+    # has_decision, actions, the step's reward / done / truncation / turn / end reason / winner / error flags /
+    # remaining mons / HP-fraction sums / team ids, the PublicEvents written by the step (envs.StepStats ev_rec / ev_n;
+    # absent for envs without them), and P.introspect for the learner seat (env index % 2) and, against a policy
+    # opponent, for the opponent seat. Plus each env's obs at the end of its first battle (fin_obs) and the step it
+    # ended at (done_step, -1 = unfinished). Later battles of an env (after its auto-reset) are recorded too and
+    # dropped on the host (train/replays.py keeps the first battle, like the evaluation's results).
+    def _cap_slice(self, params, opp_params, opp_policy, idx, out_pre, has_dec, actions, out2=None, stats=None):
+        o = tmap(lambda x: x[idx], out_pre.obs)                                    # [K, 2, ...]
+        seat = (idx % 2).astype(I32)
+        act = actions[idx]
+        o_l, o_o = tmap(lambda x: seat_take(x, seat), o), tmap(lambda x: seat_take(x, 1 - seat), o)
+        a_l, a_o = seat_take(act, seat), seat_take(act, 1 - seat)
+        intro = lambda pp, ob, a: jax.vmap(lambda x, y: P.introspect(self.model, pp, x, y))(ob, a)  # noqa: E731
+        rec = dict(obs=o, has_dec=has_dec[idx], action=act, intro_l=intro(params, o_l, a_l))
+        if opp_policy:
+            rec["intro_o"] = intro(opp_params, o_o, a_o)
+        if out2 is None:                                                           # shapes only (_cap_buffers)
+            K = idx.shape[0]
+            out2 = out_pre
+            zK = jnp.zeros(K, I32)
+            rec.update(reward=jnp.zeros((K, 2), F32), done=jnp.zeros(K, bool), trunc=jnp.zeros(K, bool), turn=zK,
+                       end_reason=zK, winner=zK, err=jnp.zeros(K, jnp.uint32), remaining=jnp.zeros((K, 2), I32),
+                       hp_frac=jnp.zeros((K, 2), F32), team_ids=jnp.zeros((K, 2), I32))
+            ev = getattr(self, "_ev_shape", None)
+            if ev is not None:
+                rec.update(ev_rec=jnp.zeros((K,) + ev, jnp.int16), ev_n=zK)
+            return rec
+        rec.update(reward=out2.reward[idx], done=(out2.terminated | out2.truncated)[idx], trunc=out2.truncated[idx],
+                   turn=stats.turns[idx].astype(I32), end_reason=stats.end_reason[idx].astype(I32),
+                   winner=stats.winner[idx].astype(I32), err=stats.error_flags[idx].astype(jnp.uint32),
+                   remaining=stats.remaining[idx].astype(I32), hp_frac=stats.hp_frac[idx].astype(F32),
+                   team_ids=stats.team_ids[idx].astype(I32))
+        if getattr(stats, "ev_rec", None) is not None:
+            rec.update(ev_rec=stats.ev_rec[idx].astype(jnp.int16), ev_n=stats.ev_n[idx].astype(I32))
+        return rec
+
+    def _cap_buffers(self, n_steps, args):
+        """Zero device buffers for a capture of n_steps steps (shapes from jax.eval_shape: nothing compiles)."""
+        params, opp_params, opp_policy, idx, out, has_dec, actions = args
+        self._ev_shape = (EV_NE, 8) if getattr(self.env, "step_events", False) else None   # envs.StepStats
+        sl = jax.eval_shape(lambda p, q, i, o, h, a: self._cap_slice(p, q, opp_policy, i, o, h, a), params,
+                            opp_params, idx, out, has_dec, actions)
+        K = idx.shape[0]
+        fin = jax.eval_shape(lambda o: tmap(lambda x: x[idx], o), out.obs)
+        return dict(steps=tmap(lambda x: jnp.zeros((n_steps,) + x.shape, x.dtype), sl),
+                    fin_obs=tmap(lambda x: jnp.zeros(x.shape, x.dtype), fin), done_step=jnp.full(K, -1, I32))
+
+    def _cap_step_fn(self, buf, i, opp_policy, params, opp_params, idx, out_pre, actions, out2, stats):
+        rec = self._cap_slice(params, opp_params, opp_policy, idx, out_pre, out_pre.has_decision, actions, out2, stats)
+        steps = tmap(lambda b, x: jax.lax.dynamic_update_index_in_dim(b, x.astype(b.dtype), i, 0), buf["steps"], rec)
+        new = rec["done"] & (buf["done_step"] < 0)
+        fin = tmap(lambda b, x: jnp.where(new.reshape((-1,) + (1,) * (b.ndim - 1)), x[idx], b), buf["fin_obs"],
+                   out2.final_obs)
+        return dict(steps=steps, fin_obs=fin, done_step=jnp.where(new, i, buf["done_step"]))
 
     def _evaluate(self, params, opp_params, key, opp_kind, n_envs: int, n_steps: int):
         """First-episode results of n_envs battles: learner (sampled actions) vs opp_kind 0 random / 1 heuristic /
