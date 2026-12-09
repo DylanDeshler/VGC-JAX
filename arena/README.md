@@ -450,8 +450,8 @@ games ok, 0 unavailable / fallbacks / mask mismatches / unknown lines; one pokee
 - **Paired anchor recalibration** (`calibrate --paired`, then `ladder init --force --ratings`): optional; the
   anchors' ratings still come from random-pair games (see "Team-pair schedule").
 - **pokeenv-mbp and the Commander team**: with md_v1 team `ee97e6c4c7a0` (Tatsugiri-Mega + Dondozo, Commander)
-  poke-env's max-base-power player keeps sending a choice for the commanding Tatsugiri ("You sent more choices than
-  unfainted Pokemon"): 1 of the 640 paired-record games (370 invalid) and 3 of the 1920 paired calibration games (20,
+  poke-env's max-base-power player sends runs of rejected choices ("You sent more choices than unfainted Pokemon";
+  probably a choice for the commanding Tatsugiri, not confirmed): 1 of the 640 paired-record games (370 invalid) and 3 of the 1920 paired calibration games (20,
   35, 622 invalid; schedule pairs 14, 22, 44). The games still finish and count. The old random-pair calibration never
   drew it for pokeenv-mbp. Fix in the pokeenv runner (drop the commanding slot's choice) or exclude the team.
 - **Phase 3: VGC-Bench BC checkpoint** as a stronger anchor (its own venv with torch, port of its player).
