@@ -35,7 +35,8 @@ DEFAULT_BAND = (0.1, 0.9)
 def rate(spec: str, ladder: str | None = None, games: int = 100, batch: int = 10, se_target: float = 40.0,
          band=DEFAULT_BAND, estimate: float | None = None, opponents=None, pool: str | None = None,
          port: int = server.DEFAULT_PORT, seed: int = 0, out: str = anchors.RESULTS, work: str | None = None,
-         session_only: bool = False, verbose: bool = True, store: str | None = None, play=None) -> dict:
+         session_only: bool = False, verbose: bool = True, store: str | None = None, play=None,
+         n_boot: int = L.N_BOOT, boot_seed: int = L.BOOT_SEED) -> dict:
     """``opponents`` (ladder player ids or anchor names) switches to fixed mode: ``games`` games against each.
     ``play`` replaces anchors.play_match (tests)."""
     t0 = time.time()
@@ -51,10 +52,10 @@ def rate(spec: str, ladder: str | None = None, games: int = 100, batch: int = 10
     log = []
 
     def run(ref, n):
-        rows = play(lad.spec(ref), spec, n, pool=pool, port=port, seed=seed + len(log), out=out, work=work,
-                    verbose=verbose, extra=dict(ladder=ver))
+        rows = L.play_ref(lad, play, ref, spec, player, n, prior_rows + session, pool=pool, port=port,
+                          seed=seed + len(log), out=out, work=work, verbose=verbose)
         session.extend(rows)
-        log.append(dict(opponent=ref, games=n))
+        log.append(dict(opponent=ref, games=n + n % 2, pairs=sorted({r.get("pair") for r in rows} - {None})))
 
     if opponents:
         by_name = {v.get("anchor"): p for p, v in lad.players.items() if v.get("anchor")}
@@ -67,11 +68,11 @@ def rate(spec: str, ladder: str | None = None, games: int = 100, batch: int = 10
     else:
         while True:
             g = L.player_games(player, prior_rows + session, ratings)
-            fit = L.fit_against(player, g, ratings) if g else None
+            fit = L.fit_rating(player, prior_rows + session, ratings, n_boot, boot_seed) if g else None
             est = fit["elo"] if fit else (estimate if estimate is not None else sorted(ratings.values())[len(ratings) // 2])
             played = sum(x["games"] for x in log)
-            if fit and fit["se"] <= se_target:
-                stop = f"SE {fit['se']:.0f} <= {se_target:.0f}"
+            if fit and fit["se_used"] <= se_target:
+                stop = f"SE {fit['se_used']:.0f} <= {se_target:.0f} (bootstrap {fit['se_boot']:.0f}, analytic {fit['se']:.0f})"
                 break
             if played >= games:
                 stop = f"game budget {games}"
@@ -82,24 +83,27 @@ def rate(spec: str, ladder: str | None = None, games: int = 100, batch: int = 10
                 stop = f"no reference in the band {list(band)}; {ref} already has {counts[ref]} games"
                 break
             if verbose:
-                print(f"[rate {player}] estimate {est:.0f}" + (f" +- {fit['se']:.0f}" if fit else "")
+                print(f"[rate {player}] estimate {est:.0f}" + (f" +- {fit['se_used']:.0f}" if fit else "")
                       + f" -> {min(batch, games - played)} games vs {ref} ({ratings[ref]:.0f}, expected "
                       f"{elo.expected_score(est, ratings[ref]):.2f}{'' if inb else ', outside the band'})", flush=True)
             n = min(batch, games - played)
-            run(ref, n + n % 2)
-    res = fit_player(player, prior_rows + session if not session_only else session, session, lad)
+            run(ref, n)
+    res = fit_player(player, prior_rows + session if not session_only else session, session, lad, n_boot=n_boot,
+                     boot_seed=boot_seed)
     res.update(stop=stop, rounds=log, session_games=sum(x["games"] for x in log), seconds=time.time() - t0, spec=spec)
     return res
 
 
 def fit_player(player: str, rows: list[dict], session_rows: list[dict] | None = None, lad=None,
-               ladder: str | None = None) -> dict:
+               ladder: str | None = None, n_boot: int = L.N_BOOT, boot_seed: int = L.BOOT_SEED) -> dict:
     lad = lad or L.Ladder.load(ladder)
     ratings = lad.ratings()
     games = L.player_games(player, rows, ratings)
     if not games:
         raise ValueError(f"no ok game of {player} against a ladder reference")
-    fit = L.fit_against(player, games, ratings)
+    t0 = time.time()
+    fit = L.fit_rating(player, rows, ratings, n_boot, boot_seed)
+    boot_seconds = time.time() - t0
     per = L.per_opponent(player, games)
     probs = dict(invalid=0, unavailable=0, fallbacks=0, mask_mismatch=0, unknown_lines=0, decisions=0, not_ok=0)
     for r in (session_rows if session_rows is not None else rows):
@@ -113,15 +117,18 @@ def fit_player(player: str, rows: list[dict], session_rows: list[dict] | None = 
                 probs[k] += int(me[0].get(k) or 0)
     top_p, top_r = lad.top()
     extrap = L.above_top(fit["elo"], per, lad)
-    promo = L.promotion_check(player, fit["elo"], fit["se"], per, lad)
-    return dict(player=player, elo=fit["elo"], se=fit["se"], games=len(games), vs=per, problems=probs,
-                refs={p: ratings[p] for p in per}, ladder=lad.version, ladder_path=lad.path, top=top_p,
-                top_elo=top_r, extrapolated=extrap, promotion=promo)
+    promo = L.promotion_check(player, fit["elo"], fit["se_used"], per, lad)
+    sch = lad.schedule
+    return dict(player=player, elo=fit["elo"], se=fit["se"], se_boot=fit["se_boot"], se_used=fit["se_used"],
+                clusters=fit["clusters"], n_boot=fit["n_boot"], boot_seconds=boot_seconds, games=len(games), vs=per,
+                problems=probs, refs={p: ratings[p] for p in per}, ladder=lad.version, ladder_path=lad.path,
+                pairing=sch.id if sch else None, top=top_p, top_elo=top_r, extrapolated=extrap, promotion=promo)
 
 
 def report(res: dict) -> str:
-    lines = [f"{res['player']}: Elo {res['elo']:.0f} +- {res['se']:.0f} over {res['games']} games (ladder "
-             f"{res['ladder']})" + (f"; stop: {res['stop']}" if res.get("stop") else "")]
+    lines = [f"{res['player']}: Elo {res['elo']:.0f} +- {res['se_used']:.0f} over {res['games']} games, "
+             f"{res['clusters']} team pairs (SE bootstrap {res['se_boot']:.0f}, analytic {res['se']:.0f}; ladder "
+             f"{res['ladder']}, pairings {res.get('pairing')})" + (f"; stop: {res['stop']}" if res.get("stop") else "")]
     for k, v in sorted(res["vs"].items(), key=lambda kv: -res["refs"][kv[0]]):
         lines.append(f"  vs {k:<40} ({res['refs'][k]:>6.0f})  score {v['score']:.2f} over {v['games']} games")
     if res["extrapolated"]:
@@ -156,13 +163,17 @@ def main(argv=None) -> int:
     ap.add_argument("--session-only", action="store_true", help="fit only this run's games")
     ap.add_argument("--fit-only", action="store_true", help="no games: refit the spec's player from --out")
     ap.add_argument("--json-out", default=None, help="also write the result JSON here")
+    ap.add_argument("--n-boot", type=int, default=L.N_BOOT, help="team-pair bootstrap resamples")
+    ap.add_argument("--boot-seed", type=int, default=L.BOOT_SEED)
     a = ap.parse_args(argv)
     if a.fit_only:
-        res = fit_player(anchors.meta(a.spec)["player"], results.load(a.out), ladder=a.ladder)
+        res = fit_player(anchors.meta(a.spec)["player"], results.load(a.out), ladder=a.ladder, n_boot=a.n_boot,
+                         boot_seed=a.boot_seed)
         res["spec"] = a.spec
     else:
         res = rate(a.spec, a.ladder, a.games, a.batch, a.se_target, tuple(a.band), a.estimate, a.opponents, a.pool,
-                   a.port, a.seed, a.out, a.work, a.session_only, store=a.store)
+                   a.port, a.seed, a.out, a.work, a.session_only, store=a.store, n_boot=a.n_boot,
+                   boot_seed=a.boot_seed)
     print(report(res))
     s = json.dumps(res, indent=1, default=lambda x: None if isinstance(x, float) and not math.isfinite(x) else str(x))
     print(s)

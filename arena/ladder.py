@@ -9,6 +9,7 @@ needs only its own match set, and every number reported against an older ladder 
     python -m arena ladder                      # print the ladder (players, ratings, SE, games, provenance)
     python -m arena ladder --check              # free refit of every ladder game: how far the fixed ratings drift
     python -m arena ladder init                 # (re)build arena/ladder.json from anchor_ratings.json (rev 0)
+    python -m arena ladder pairings [--n 64]    # write a team-pair schedule and attach it to the ladder (rev + 1)
     python -m arena promote run:runs/x@4000     # play the nearest references, fit with the ladder fixed, freeze
 
 File (arena/ladder.json, schema 1; ``--ladder`` / env ARENA_LADDER select another):
@@ -23,8 +24,16 @@ File (arena/ladder.json, schema 1; ``--ladder`` / env ARENA_LADDER select anothe
                             "params_sha256": ..., "elo": 1420.3, "se": 31.0, "games": 160, "vs": {...},
                             "added": ts, "ladder_version": "r0-...", "results": "arena/results.jsonl"}}}
 
-The ladder version is ``r<rev>-<sha256 of the canonical JSON>[:8]``; every results row played against the ladder
-records it (row key ``ladder``) and ratings are reported with it.
+plus ``"pairings": {"file": "pairings/md_v1-n64-s0.json", "sha256": ..., "id": "md_v1-n64-s0-<sha8>"}``: the fixed
+team-pair schedule (arena/pairings.py) every game against a reference is played from (``play_ref``: the next pairs
+the player has not played against that reference, both seats each). The ladder version is
+``r<rev>-<sha256 of the canonical JSON>[:8]`` (so it covers the schedule's sha256); every results row played against
+the ladder records it (row key ``ladder``), plus ``pairing`` and ``pair``, and ratings are reported with it.
+
+Uncertainty (``fit_rating``): ``se`` is the analytic SE of the penalised fit (independent games); ``se_boot`` resamples
+the player's team-pair clusters (the two seat-games of one pair against one reference) with replacement (N_BOOT
+resamples, seeded) and refits each with the ladder fixed; ``se_used = max(se_boot, se)`` drives the stopping rule
+and the promotion SE check.
 
 Rung checkpoints are copied into an arena-managed store (env ARENA_LADDER_STORE, default <workspace>/arena-ladder-store
 next to arena-venvs and ps-server), one directory per rung with config.json, params_<u>.msgpack and provenance.json;
@@ -44,7 +53,9 @@ import re
 import shutil
 import sys
 
-from arena import anchors, calibrate, elo, results, server
+import numpy as np
+
+from arena import anchors, calibrate, elo, pairings, results, server
 
 ARENA = os.path.dirname(os.path.abspath(__file__))
 DEFAULT_LADDER = os.path.join(ARENA, "ladder.json")
@@ -57,6 +68,9 @@ PROMO_K = 2
 PROMO_MAX_SE = 60.0
 PROMO_MIN_GAP = 25.0
 OFFER_MARGIN = 150.0
+#: team-pair cluster bootstrap: resamples and seed (fit_rating)
+N_BOOT = 200
+BOOT_SEED = 0
 
 
 def ladder_path(path: str | None = None) -> str:
@@ -151,6 +165,27 @@ class Ladder:
                 raise ValueError(f"rung {player}: {params} does not match the ladder's params_sha256")
         return f"run:{d}@{e['update']}"
 
+    @property
+    def schedule(self) -> "pairings.Schedule | None":
+        """The ladder's team-pair schedule (sha256 checked), or None for a ladder without one (random pairs)."""
+        pr = self.doc.get("pairings")
+        if not pr:
+            return None
+        if getattr(self, "_schedule", None) is None:
+            self._schedule = pairings.Schedule.load(os.path.join(ARENA, pr["file"]), pr["sha256"])
+            if self._schedule.pool != self.doc.get("pool"):
+                raise ValueError(f"pairings {pr['file']} are for pool {self._schedule.pool}, the ladder's is "
+                                 f"{self.doc.get('pool')}")
+        return self._schedule
+
+    def attach_pairings(self, path: str) -> str:
+        """Make ``path`` (an arena/pairings file) the ladder's schedule; bumps rev. Returns the new version."""
+        sch = pairings.Schedule.load(path)
+        self.doc["pairings"] = dict(file=os.path.relpath(os.path.abspath(path), ARENA), sha256=sch.sha256, id=sch.id)
+        self.doc["rev"] = int(self.doc.get("rev", 0)) + 1
+        self._schedule = None
+        return self.version
+
     def add_rung(self, player: str, entry: dict) -> str:
         """Freeze a new rung (its rating is never refitted); bumps rev. Returns the new version."""
         if player in self.players:
@@ -230,6 +265,71 @@ def fit_against(player: str, games, ratings: dict) -> dict:
     return dict(elo=f["ratings"][player], se=f["se"][player], games=len(games))
 
 
+def player_clusters(player: str, rows, refs) -> list[tuple[str, tuple, float, int]]:
+    """``player``'s ok games against references in ``refs``, grouped into team-pair clusters per opponent:
+    [(opponent, key, score, games)]. Key: (pairing id, pair index) for scheduled rows; else the unordered set of the
+    two team ids (a random-pair match plays one pair in both seats); else the row itself."""
+    cl: dict = {}
+    for i, r in enumerate(rows):
+        if not r.get("ok"):
+            continue
+        a, b = r["p1"]["player"], r["p2"]["player"]
+        if not ((a == player and b in refs) or (b == player and a in refs)):
+            continue
+        opp = b if a == player else a
+        s = 0.5 if r.get("tie") else float((r["winner"] == "p1") == (a == player))
+        if r.get("pair") is not None:
+            key = ("pair", r.get("pairing"), r["pair"])
+        elif r["p1"].get("team_id") and r["p2"].get("team_id"):
+            key = ("teams", tuple(sorted((r["p1"]["team_id"], r["p2"]["team_id"]))))
+        else:
+            key = ("row", i)
+        c = cl.setdefault((opp, key), [0.0, 0])
+        c[0] += s
+        c[1] += 1
+    return [(o, k, v[0], v[1]) for (o, k), v in cl.items()]
+
+
+def bootstrap(clusters, ratings: dict, n_boot: int = N_BOOT, seed: int = BOOT_SEED) -> dict:
+    """Team-pair cluster bootstrap of a single player's rating with the ladder fixed.
+
+    Resamples the clusters (all opponents pooled) with replacement ``n_boot`` times, refits each resample
+    (elo.fit_one, vectorised over resamples) and returns the point fit (elo, analytic se, identical to
+    fit_with_fixed) and se_boot: the std of the resampled ratings times sqrt(M / (M - 1)) (M clusters; the usual
+    small-sample correction). One cluster: se_boot = inf."""
+    opps = sorted({c[0] for c in clusters})
+    oi = {o: j for j, o in enumerate(opps)}
+    refs = np.array([ratings[o] for o in opps])
+    M = len(clusters)
+    w = np.zeros((M, len(opps)))
+    n = np.zeros((M, len(opps)))
+    for m, (o, _, s, g) in enumerate(clusters):
+        w[m, oi[o]], n[m, oi[o]] = s, g
+    est, se = elo.fit_one(refs, w.sum(0), n.sum(0))
+    out = dict(elo=float(est), se=float(se), games=int(n.sum()), clusters=M, n_boot=n_boot)
+    if M < 2:
+        out["se_boot"] = float("inf")
+        return out
+    rng = np.random.default_rng(seed)
+    C = rng.multinomial(M, np.full(M, 1.0 / M), size=n_boot).astype(float)   # (B, M) cluster counts
+    rb, _ = elo.fit_one(refs, C @ w, C @ n)
+    out["se_boot"] = float(np.std(rb, ddof=1) * np.sqrt(M / (M - 1)))
+    return out
+
+
+def fit_rating(player: str, rows, ratings: dict, n_boot: int = N_BOOT, seed: int = BOOT_SEED) -> dict | None:
+    """``player``'s rating with the ladder fixed from ``rows``: elo, se (analytic, binomial), se_boot (team-pair
+    cluster bootstrap), se_used = max(se_boot, se) (what stopping and promotion use: the bootstrap, floored by the
+    analytic SE so a player with no variation in its outcomes, e.g. all wins, cannot look certain), games, clusters.
+    None without games."""
+    cl = player_clusters(player, rows, ratings)
+    if not cl:
+        return None
+    b = bootstrap(cl, ratings, n_boot, seed)
+    b["se_used"] = max(b["se_boot"], b["se"])
+    return b
+
+
 def select_opponent(est: float, ratings: dict, counts: dict, band=(0.1, 0.9), batch: int = 10):
     """The next reference to play: among those whose expected score against ``est`` lies in ``band``, the one with the
     most information per game (p(1-p)), discounted by the games already played against it (1 + n / batch) so a rating
@@ -282,6 +382,20 @@ def above_top(est: float, per: dict, lad: "Ladder", hi: float = 0.9) -> bool:
     return est > top_r or (top_p in per and per[top_p]["score"] > hi)
 
 
+def play_ref(lad: "Ladder", play, ref: str, spec: str, player: str, n: int, rows, **kw) -> list[dict]:
+    """``n`` games (rounded up to whole pairs) of ``spec`` against reference ``ref``: from the ladder's schedule, the
+    next pairs ``player`` has not played against ``ref`` in ``rows`` (rows carry ``pairing`` and ``pair``); without a
+    schedule, seeded random pairs (the old behaviour)."""
+    sch = lad.schedule
+    extra = dict(ladder=lad.version)
+    if sch is None:
+        return play(lad.spec(ref), spec, n + n % 2, extra=extra, **kw)
+    k = (n + 1) // 2
+    idx = sch.next_pairs(pairings.played_counts(player, ref, rows, sch.id), k)
+    extra["pairing"] = sch.id
+    return play(lad.spec(ref), spec, 2 * k, extra=extra, pairs=sch.rows(idx), **kw)
+
+
 # ---- promotion
 def promote(spec: str, ladder: str | None = None, store: str | None = None, games: int = 40, k_refs: int = 4,
             band=PROMO_BAND, k_check: int = PROMO_K, max_se: float = PROMO_MAX_SE, min_gap: float = PROMO_MIN_GAP,
@@ -323,21 +437,23 @@ def promote(spec: str, ladder: str | None = None, store: str | None = None, game
         for ref in refs:
             n = games - have.get(ref, {}).get("games", 0)
             if n > 0:
-                play(lad.spec(ref), prov["spec"], n + n % 2, pool=pool, port=port, seed=seed, out=out, work=work,
-                     verbose=verbose, extra=dict(ladder=ver))
+                play_ref(lad, play, ref, prov["spec"], player, n, rows, pool=pool, port=port, seed=seed, out=out,
+                         work=work, verbose=verbose)
     rows = results.load(out)
     g = player_games(player, rows, r)
     if not g:
         raise ValueError(f"no ok game of {player} against the ladder")
-    fit = fit_against(player, g, r)
+    fit = fit_rating(player, rows, r)
     per = per_opponent(player, g)
-    check = promotion_check(player, fit["elo"], fit["se"], per, lad, band=band, k=k_check, max_se=max_se,
+    check = promotion_check(player, fit["elo"], fit["se_used"], per, lad, band=band, k=k_check, max_se=max_se,
                             min_gap=min_gap)
-    res = dict(player=player, spec=spec, frozen_spec=prov["spec"], elo=fit["elo"], se=fit["se"], games=fit["games"],
+    res = dict(player=player, spec=spec, frozen_spec=prov["spec"], elo=fit["elo"], se=fit["se"],
+               se_boot=fit["se_boot"], se_used=fit["se_used"], games=fit["games"], clusters=fit["clusters"],
                vs=per, check=check, ladder_before=ver, promoted=False)
     if (check["eligible"] or force) and not dry_run:
         entry = {k: prov[k] for k in ("store_dir", "update", "run_id", "run_dir", "config_sha256", "params_sha256")}
-        entry.update(elo=round(fit["elo"], 1), se=round(fit["se"], 1), games=fit["games"],
+        entry.update(elo=round(fit["elo"], 1), se=round(fit["se"], 1), se_boot=round(fit["se_boot"], 1),
+                     games=fit["games"],
                      vs={p: dict(games=v["games"], score=round(v["score"], 3)) for p, v in per.items()},
                      added=results.now(), ladder_version=ver, results=os.path.relpath(os.path.abspath(out)),
                      forced=bool(force and not check["eligible"]))
@@ -370,35 +486,59 @@ def consistency(lad: Ladder, rows, z_alarm: float = 2.0) -> dict:
 
 def show(lad: Ladder) -> str:
     lines = [f"ladder {lad.path} version {lad.version} (origin {lad.doc['origin']}, pool {lad.doc.get('pool')}, "
-             f"store {lad.store})"]
+             f"store {lad.store})",
+             f"pairings {lad.doc['pairings']['id'] if lad.doc.get('pairings') else 'none (random team pairs per match)'}"]
     for p, v in sorted(lad.players.items(), key=lambda kv: -kv[1]["elo"]):
         if v["kind"] == "anchor":
             prov = f"anchor {v['version']} ({v.get('source')})"
         else:
             prov = (f"run {v['run_id']} @ {v['update']} config {v['config_sha256'][:8]} params "
                     f"{v['params_sha256'][:8]}, added {v['added']} on {v['ladder_version']}")
-        lines.append(f"{p:<40} {v['elo']:>7.1f} +- {v['se']:<5.1f} games {v['games']:<5} {prov}")
+        se = f"{v['se']:.1f}" + (f" (boot {v['se_boot']:.1f})" if v.get("se_boot") is not None else "")
+        lines.append(f"{p:<40} {v['elo']:>7.1f} +- {se:<5} games {v['games']:<5} {prov}")
     return "\n".join(lines)
 
 
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(prog="python -m arena ladder")
-    ap.add_argument("action", nargs="?", default="show", choices=("show", "init"))
+    ap.add_argument("action", nargs="?", default="show", choices=("show", "init", "pairings"))
     ap.add_argument("--ladder", default=None)
     ap.add_argument("--store", default=None)
     ap.add_argument("--check", action="store_true", help="free refit of the ladder's games; alarm if drift > 2 SE")
     ap.add_argument("--results", nargs="+", default=[anchors.RESULTS], help="results files for --check")
     ap.add_argument("--z-alarm", type=float, default=2.0)
     ap.add_argument("--force", action="store_true", help="init: overwrite an existing ladder file")
+    ap.add_argument("--ratings", default=calibrate.RATINGS,
+                    help="init: anchor ratings file (e.g. a calibrate --paired fit)")
+    ap.add_argument("--n", type=int, default=pairings.DEFAULT_N, help="pairings: team pairs in the schedule")
+    ap.add_argument("--seed", type=int, default=0, help="pairings: schedule seed")
     a = ap.parse_args(argv)
     if a.action == "init":
         p = ladder_path(a.ladder)
         if os.path.exists(p) and not a.force:
-            print(f"{p} exists (use --force to rebuild it from anchor_ratings.json)", file=sys.stderr)
+            print(f"{p} exists (use --force to rebuild it from {a.ratings})", file=sys.stderr)
             return 1
-        lad = Ladder.from_anchor_ratings(store=a.store)
+        old = json.load(open(p)) if os.path.exists(p) else None
+        lad = Ladder.from_anchor_ratings(a.ratings, store=a.store)
+        pr = (old or {}).get("pairings")
+        if pr:      # keep the schedule; a rebuilt ladder over an existing one is a new revision
+            lad.doc["pairings"] = pr
+        if old is not None:
+            lad.doc["rev"] = int(old.get("rev", 0)) + 1
         lad.save(p)
         print(show(lad))
+        return 0
+    if a.action == "pairings":
+        lad = Ladder.load(a.ladder, a.store)
+        pool = lad.doc.get("pool", "md_v1")
+        path = pairings.default_path(pool, a.n, a.seed)
+        if os.path.exists(path):
+            print(f"{path} exists: reusing it (schedules never change; pick another --seed or --n)")
+        else:
+            pairings.write(pairings.generate(pool, a.n, a.seed), path)
+        ver = lad.attach_pairings(path)
+        lad.save()
+        print(f"ladder {lad.path}: pairings {lad.doc['pairings']['id']}, version {ver}")
         return 0
     lad = Ladder.load(a.ladder, a.store)
     print(show(lad))

@@ -4,6 +4,8 @@
     python -m arena.calibrate --games-per-pair 50                  # every anchor pair, 50 games per ordered pair
     python -m arena.calibrate --anchors pikapro-random pikapro-sh pokeenv-random --games-per-pair 20
     python -m arena.calibrate --fit-only                           # refit arena/results.jsonl
+    python -m arena.calibrate --paired --games-per-pair 64 --results arena/results_paired.jsonl \
+        --out arena/anchor_ratings_paired.json                     # on the ladder's pairing schedule (optional)
 
 The fit uses every ok anchor-vs-anchor game in the results file (all calibration rounds accumulate) with
 ``--fixed`` (default pikapro-random at its pinned version) held at ``--fixed-elo`` (1000), and writes
@@ -18,17 +20,27 @@ import json
 import os
 import sys
 
-from arena import anchors, elo, results, server
+from arena import anchors, elo, pairings, results, server
 
 ARENA = os.path.dirname(os.path.abspath(__file__))
 RATINGS = os.path.join(ARENA, "anchor_ratings.json")
 DEFAULT_FIXED = "pikapro-random"
 
 
-def run_round_robin(names, games_per_pair, pool, port, seed, out):
+def run_round_robin(names, games_per_pair, pool, port, seed, out, schedule=None, play=None):
+    """Every anchor pair, ``games_per_pair`` games per ordered pair (seat). With ``schedule`` (arena/pairings.py
+    Schedule, ``--paired``) each anchor pair plays the schedule's next ``games_per_pair`` unplayed team pairs (both
+    seats each), as checkpoints are rated; else seeded random pairs per match."""
+    play = play or anchors.play_match
     for a, b in itertools.combinations(names, 2):
-        # play_match splits its games over both seats: 2 * games_per_pair gives games_per_pair per ordered pair
-        anchors.play_match(a, b, 2 * games_per_pair, pool=pool, port=port, seed=seed, out=out)
+        if schedule is None:
+            # play_match splits its games over both seats: 2 * games_per_pair gives games_per_pair per ordered pair
+            play(a, b, 2 * games_per_pair, pool=pool, port=port, seed=seed, out=out)
+            continue
+        pa, pb = anchors.meta(a)["player"], anchors.meta(b)["player"]
+        idx = schedule.next_pairs(pairings.played_counts(pa, pb, results.load(out), schedule.id), games_per_pair)
+        play(a, b, 2 * games_per_pair, pool=schedule.pool, port=port, seed=seed, out=out,
+             extra=dict(pairing=schedule.id), pairs=schedule.rows(idx))
 
 
 def fit_anchors(rows, fixed_player: str, fixed_elo: float) -> dict:
@@ -90,10 +102,25 @@ def main(argv=None):
     ap.add_argument("--fixed", default=DEFAULT_FIXED, choices=sorted(anchors.ANCHORS))
     ap.add_argument("--fixed-elo", type=float, default=1000.0)
     ap.add_argument("--fit-only", action="store_true")
+    ap.add_argument("--paired", action="store_true",
+                    help="play the ladder's pairing schedule (the same team pairs checkpoints are rated on) and fit "
+                    "only scheduled games; use a fresh --results and --out, then python -m arena ladder init --force "
+                    "--ratings <out> (a new ladder revision)")
+    ap.add_argument("--ladder", default=None, help="--paired: the ladder whose schedule to play")
     a = ap.parse_args(argv)
+    sched = None
+    if a.paired:
+        from arena import ladder as L
+        sched = L.Ladder.load(a.ladder).schedule
+        if sched is None:
+            ap.error("--paired: the ladder has no pairing schedule (python -m arena ladder pairings)")
+        if a.out == RATINGS or a.results == anchors.RESULTS:
+            ap.error("--paired: give a fresh --results and --out (the committed calibration stays as it is)")
     if not a.fit_only:
-        run_round_robin(a.anchors, a.games_per_pair, a.pool, a.port, a.seed, a.results)
+        run_round_robin(a.anchors, a.games_per_pair, a.pool, a.port, a.seed, a.results, schedule=sched)
     rows = results.load(a.results)
+    if sched is not None:
+        rows = [r for r in rows if r.get("pairing") == sched.id]
     d = fit_anchors(rows, anchors.meta(a.fixed)["player"], a.fixed_elo)
     with open(a.out, "w") as f:
         json.dump(d, f, indent=1)
