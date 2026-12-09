@@ -76,9 +76,12 @@ def test_hidden_perturbations_do_not_leak(corpus):
         # 3. opponent PP
         st3 = st.replace(mons=m.replace(pp=m.pp.at[1].set(0)))
         assert eq(obs0(st3, dex), base)
-        # the same perturbations on side 0 change the observation (own info is visible)
-        st4 = st.replace(mons=m.replace(stats=m.stats.at[0].add(1)))
+        # own info is visible: the own SP spread (and the stats the request shows, recomputed from it)
+        st4 = st.replace(mons=m.replace(sp=m.sp.at[0].set((m.sp[0] + 1) % 33)))
         assert not eq(obs0(st4, dex), base)
+        # ... but not own storedStats changes (Transform / Power Split / Speed Swap: the request shows baseStoredStats)
+        st5 = st.replace(mons=m.replace(stats=m.stats.at[0].add(1)))
+        assert eq(obs0(st5, dex), base)
 
 
 def test_perspective_symmetry(corpus):
