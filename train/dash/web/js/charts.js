@@ -66,13 +66,6 @@ export function makeX(mode, metrics) {
   return { mode, of, fromUpdate, type: mode === 'wall' ? 'time' : 'value', label: X_LABEL[mode] };
 }
 
-// y range covering [a, b] plus 5% padding, rounded outward to a tidy step (keeps reference lines in view).
-export function niceBounds(a, b) {
-  const span = b - a || Math.abs(a) || 1, pad = span * 0.05;
-  const step = 10 ** Math.floor(Math.log10(span)) / 10;
-  return [Math.floor((a - pad) / step) * step, Math.ceil((b + pad) / step) * step];
-}
-
 // [[x, y]] of the records with a finite `key`; a [x, null] gap between sessions breaks the line (resume).
 export function seriesRows(records, key, x) {
   const out = [];
@@ -113,7 +106,13 @@ function baseOption(t, x, opts = {}) {
     tooltip: {
       trigger: 'axis', confine: true, backgroundColor: t.surface, borderColor: t.axis, textStyle: { color: t.text, fontSize: 12 },
       axisPointer: { type: 'line', lineStyle: { color: t.text2, width: 1 } },
-      valueFormatter: (v) => fmtNum(v, 4),
+      formatter: (params) => {
+        const ps = (Array.isArray(params) ? params : [params]).filter((p) => p.value?.[1] != null && !p.seriesName.startsWith('_'));
+        if (!ps.length) return '';
+        const xv = ps[0].value[0];
+        const head = x.type === 'time' ? new Date(xv).toLocaleString() : `${x.label} ${fmtNum(xv, 6)}`;
+        return `<div style="color:${t.text2}">${head}</div>` + ps.map((p) => `${p.marker}${p.seriesName} <b>${fmtNum(p.value[1], 4)}</b>`).join('<br>');
+      },
     },
     axisPointer: { link: [{ xAxisIndex: 'all' }] },
     xAxis: {
@@ -167,12 +166,12 @@ export function linePanel(el, { series, smoothing, x, group, refLines = [], resu
       if (items.length) opt.series[opt.series.length - 1].markLine = { silent: true, symbol: 'none', animation: false, data: items };
     }
   });
-  if (series.length && refLines.length) {
-    // keep reference lines inside the visible y range
-    const ys = series.flatMap((s) => s.rows.map((p) => p[1])).filter(Number.isFinite).concat(refLines.map((r) => r.y));
-    if (ys.length && !yLog) {
-      [opt.yAxis.min, opt.yAxis.max] = niceBounds(Math.min(...ys), Math.max(...ys));
-      opt.yAxis.scale = false;
+  if (refLines.length && !yLog) {
+    // an invisible series at the reference levels keeps them inside ECharts' own (tidy) y extent
+    const x0 = series.flatMap((sr) => sr.rows.map((p) => p[0])).find((v) => v != null);
+    if (x0 != null) {
+      opt.series.push({ name: '_ref', type: 'line', data: refLines.map((r) => [x0, r.y]), symbol: 'none',
+        lineStyle: { opacity: 0 }, silent: true, tooltip: { show: false }, z: 0 });
     }
   }
   c.setOption(opt);
@@ -215,11 +214,10 @@ export function eloHero(el, { curve, x, color, bots, stale = [], resumeXs = [], 
   const marks = markItems(t, resumeXs, Object.entries(bots || {}).map(([name, b]) => (
     { y: b.elo, label: `${name} bot ${fmtNum(b.elo, 4)}`, dotted: name === 'random', labelPos: 'insideStartTop' })));
   if (marks.length) opt.series[1].markLine = { silent: true, symbol: 'none', animation: false, data: marks };
-  const ys = pts.flatMap((p) => [p.elo - 1.96 * (p.se ?? 0), p.elo + 1.96 * (p.se ?? 0)])
-    .concat(Object.values(bots || {}).map((b) => b.elo)).concat(stale.map((s) => s['eval/elo']).filter(Number.isFinite));
-  if (ys.length) {
-    [opt.yAxis.min, opt.yAxis.max] = niceBounds(Math.min(...ys), Math.max(...ys));
-    opt.yAxis.scale = false;
+  const lv = Object.values(bots || {}).map((b) => b.elo);
+  if (lv.length && pts.length) {   // bot levels inside the y extent (invisible series; the band's custom series counts)
+    opt.series.push({ name: '_ref', type: 'line', data: lv.map((y) => [pts[0].x, y]), symbol: 'none',
+      lineStyle: { opacity: 0 }, silent: true, tooltip: { show: false }, z: 0 });
   }
   c.setOption(opt);
   return c;
