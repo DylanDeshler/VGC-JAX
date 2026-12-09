@@ -188,6 +188,7 @@ class Tracker:
         self.rev = None                                 # packed Revealed (i32[REV_N]) once folded
         self.rev_cursor = 0
         self.ots = False
+        self._single_turn = set()
         self._I = I
 
     # ------------------------------------------------------------------ refs
@@ -619,6 +620,14 @@ class Tracker:
             if c and self._cond_kind(c) == "SIDE":
                 src = self.last_mover
                 self.side_cond[s][c] = self._duration(c, name, src)
+        elif typ == "-singleturn":
+            # Wide Guard / Quick Guard (/ Crafty Shield, Mat Block) are one-turn side conditions shown by '-singleturn'
+            k, name = P.from_effect(parts[2])
+            c = I.conds.get(name, 0)
+            if c and self._cond_kind(c) == "SIDE":
+                s = self._side_of(parts[1])
+                self.side_cond[s][c] = max(int(self._I.cond_duration[c]), 1)
+                self._single_turn.add(c)
         elif typ == "-sideend":
             s = 0 if parts[1].startswith("p1") else 1
             k, name = P.from_effect(parts[2])
@@ -643,6 +652,8 @@ class Tracker:
                 for c in list(self.side_cond[s]):
                     if self.side_cond[s][c] > 0:
                         self.side_cond[s][c] -= 1
+                        if self.side_cond[s][c] == 0 and c in self._single_turn:   # ends silently
+                            self.side_cond[s].pop(c)
         elif typ == "turn":
             self.turn = int(parts[1])
             for s in range(2):

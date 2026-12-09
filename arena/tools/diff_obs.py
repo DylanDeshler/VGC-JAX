@@ -169,7 +169,7 @@ def run(path, closed=True, max_battles=0, verbose=False):
     eng = Engine(closed)
     counts = collections.Counter()
     samples = collections.defaultdict(list)
-    n_dec = n_ev = ev_bad = n_mask = mask_bad = 0
+    n_dec = n_ev = ev_bad = n_mask = mask_bad = n_exact = 0
     unknown = collections.Counter()
     for bi, line in enumerate(open(path)):
         if max_battles and bi >= max_battles:
@@ -208,6 +208,9 @@ def run(path, closed=True, max_battles=0, verbose=False):
                 o_t = jax.device_get(eng.obs(st_t, p, mk_t))
                 st_r = reference_state(eng, b, d, trk)
                 o_r = jax.device_get(eng.ref_obs(st_r, p))
+                exact = all(np.array_equal(np.asarray(getattr(o_t, f)), np.asarray(getattr(o_r, f)))
+                            for f in o_r.__dataclass_fields__)
+                n_exact += exact
                 for field in o_r.__dataclass_fields__:
                     a, r = np.asarray(getattr(o_t, field)), np.asarray(getattr(o_r, field))
                     if a.shape != r.shape:
@@ -241,7 +244,7 @@ def run(path, closed=True, max_battles=0, verbose=False):
                 unknown[u.split("|")[1] if "|" in u else u] += 1
         if verbose:
             print(f"battle {bi}: decisions so far {n_dec}, mismatching fields {sum(counts.values())}", flush=True)
-    return dict(decisions=n_dec, mismatches={f"{k[0]}.{k[1]}": v for k, v in counts.most_common()},
+    return dict(decisions=n_dec, decisions_exact=n_exact, mismatches={f"{k[0]}.{k[1]}": v for k, v in counts.most_common()},
                 reducer=dict(chunks_bad=ev_bad, records=n_ev), masks=dict(decisions=n_mask, bad=mask_bad),
                 unknown_lines=dict(unknown.most_common(20)),
                 samples={(k if isinstance(k, str) else f"{k[0]}.{k[1]}"): v for k, v in samples.items()})
