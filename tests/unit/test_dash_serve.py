@@ -67,6 +67,13 @@ def test_api(server):
     meta = _get(base, "/api/run?run=grp/r1")
     assert meta["config"]["target_kl"] == 0.02 and "thresholds" in meta
     assert _get(base, "/api/alerts?run=grp/r1")["status"]["status"] == "live"
+    assert _get(base, "/api/diags?run=grp/r1") == {"diags": []}
+    (run / "diagnostics").mkdir()
+    (run / "diagnostics" / "diag_4.json").write_text(json.dumps(dict(
+        update=4, elo={"u4": 70.0}, league=dict(hof_update=[0, -1], hof_wins=[1.0, 0.0], hof_games=[2.0, 0.0]))))
+    d = _get(base, "/api/diags?run=grp/r1")["diags"]
+    assert [x["update"] for x in d] == [4] and d[0]["league"]["pfsp_p"] == [1.0, 0.0] and d[0]["league"]["pfsp_derived"]
+    assert _get(base, "/api/diag?run=grp/r1&update=4")["update"] == 4
 
 
 def test_errors_and_static_confinement(server):

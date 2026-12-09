@@ -118,3 +118,63 @@ def test_load_elo_and_find_runs(tmp_path):
     (tmp_path / "other").mkdir()
     assert L.find_runs(str(tmp_path)) == [str(run)]
     assert L.load_elo(str(tmp_path / "other"))["curve"] == []
+
+
+# ---------------------------------------------------------------------------------------------------- P2 loaders
+def test_wilson():
+    lo, hi = L.wilson(50, 100)
+    assert abs(lo - 0.4038) < 1e-3 and abs(hi - 0.5962) < 1e-3          # textbook value for 50 / 100
+    lo, hi = L.wilson(0, 10)
+    assert lo == 0.0 and 0.27 < hi < 0.28
+    lo, hi = L.wilson(10, 10)
+    assert hi == 1.0 and 0.72 < lo < 0.73
+    assert L.wilson(3, 0) == (None, None)
+
+
+def test_head_to_head_and_matrix():
+    games = [dict(a="u20", b="u10", wins=6, draws=2, games=10), dict(a="u20", b="random", wins=9, draws=0, games=10),
+             dict(a="u30", b="u20", wins=3, draws=0, games=10), dict(a="u20", b="u10", wins=4, draws=0, games=10)]
+    acc = L.head_to_head(games)
+    c = acc[("u20", "u10")]
+    assert c["games"] == 20 and c["wins"] == 10 and c["draws"] == 2 and abs(c["score"] - 0.55) < 1e-12
+    r = acc[("u10", "u20")]
+    assert r["wins"] == 8 and abs(r["score"] - 0.45) < 1e-12           # complement
+    m = L.h2h_matrix(games, {"random": 0.0, "u10": 100.0, "u20": 100.0, "u30": 0.0})
+    assert m["players"] == ["random", "u10", "u20", "u30"]
+    assert len(m["cells"]) == 6 and len(m["points"]) == 3
+    p = next(x for x in m["points"] if x["a"] == "u20" and x["b"] == "u10")
+    assert abs(p["expected"] - 0.5) < 1e-12 and abs(p["observed"] - 0.55) < 1e-12 and p["lo"] < 0.55 < p["hi"]
+    q = next(x for x in m["points"] if x["a"] == "u30")
+    assert abs(q["expected"] - 1 / (1 + 10 ** (100 / 400))) < 1e-12
+
+
+def test_pfsp_derivation_and_summary():
+    p = L.pfsp_probs([5.0, 0.0, 0.0], [6.0, 0.0, 0.0], [0, 10, -1], "pfsp", 1.0)
+    w0, w1 = 1 - 6 / 8, 1 - 1 / 2                                       # 1 - (wins + 1) / (games + 2)
+    assert abs(p[0] - w0 / (w0 + w1)) < 1e-12 and p[2] == 0.0
+    assert L.pfsp_probs([1.0, 2.0], [3.0, 3.0], [0, 5], "uniform") == [0.5, 0.5]
+    assert L.pfsp_probs([0.0], [0.0], [-1]) == [0.0]
+    d = dict(update=20, elo={"u20": 5.0}, league=dict(hof_update=[0, 10, -1], hof_wins=[5.0, 0.0, 0.0],
+                                                      hof_games=[6.0, 0.0, 0.0]),
+             usage=dict(episodes=3, species=[dict(name="a", brought=1), dict(name="b", brought=5)], lead_pairs=[]))
+    s = L.summarize_diag(d, dict(league_sampling="pfsp", pfsp_power=1.0))
+    lg = s["league"]
+    assert lg["pfsp_derived"] and lg["n_filled"] == 2 and abs(sum(lg["pfsp_p"]) - 1) < 1e-12
+    assert abs(lg["pfsp_entropy"] - L.entropy(lg["pfsp_p"])) < 1e-12
+    assert lg["hof_winrate"][0] == 5 / 6 and lg["hof_winrate"][1] is None
+    assert [x["name"] for x in s["usage"]["species"]] == ["b", "a"] and "lead_pairs" not in s["usage"]
+    logged = L.summarize_diag(dict(d, league=dict(d["league"], pfsp_p=[0.9, 0.1, 0.0])))
+    assert logged["league"]["pfsp_p"] == [0.9, 0.1, 0.0] and "pfsp_derived" not in logged["league"]
+    old = L.summarize_diag(dict(update=5))                              # pre-P2 diag: nothing to derive
+    assert old["usage"] is None and old["league"] == {}
+
+
+def test_diag_cache(tmp_path):
+    (tmp_path / "diagnostics").mkdir()
+    p = tmp_path / "diagnostics" / "diag_10.json"
+    p.write_text(json.dumps(dict(update=10, elo={"u10": 1.0})))
+    (tmp_path / "diagnostics" / "diag_x.json").write_text("{}")
+    c = L.DiagCache()
+    s = c.summaries(str(tmp_path))
+    assert [x["update"] for x in s] == [10] and s[0]["elo"] == {"u10": 1.0}
+    assert c.summaries(str(tmp_path))[0] is s[0]                         # cached

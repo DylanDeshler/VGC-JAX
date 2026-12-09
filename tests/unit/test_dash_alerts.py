@@ -122,3 +122,53 @@ def test_red_sorted_first():
     m[-1]["err/invariant"] = 1.0
     levels = [a.level for a in A.evaluate(m, [], CFG, {})]
     assert levels == sorted(levels, key=A.LEVEL_ORDER.get) and levels[0] == "red"
+
+
+# ---------------------------------------------------------------------------------------------------- P2 rules
+def _elo(points):
+    return dict(curve=[dict(update=10 * (i + 1), elo=e, se=se) for i, (e, se) in enumerate(points)])
+
+
+def test_truncation_and_eval_finished():
+    assert ids(A.evaluate(_metrics(20, trunc_rate=0.1), [], CFG, {})) == set()
+    assert "truncation" in ids(A.evaluate(_metrics(20, trunc_rate=0.3), [], CFG, {}))
+    ev_ok = [{"update": 10, "eval/random/finished": 1.0, "eval/u5/finished": 0.99}]
+    ev_bad = ev_ok + [{"update": 20, "eval/random/finished": 1.0, "eval/heuristic/finished": 0.9}]
+    assert A.rule_eval_finished(ev_ok, A.THRESHOLDS) == []
+    a = A.rule_eval_finished(ev_bad, A.THRESHOLDS)
+    assert len(a) == 1 and "heuristic 0.90" in a[0].detail and a[0].update == 20
+
+
+def test_elo_regression_needs_two_hits_beyond_se():
+    th = A.THRESHOLDS
+    assert A.rule_elo_regression(_elo([(0, 10), (100, 10), (200, 10), (150, 10)]), th) == []         # one hit
+    assert A.rule_elo_regression(_elo([(0, 10), (200, 10), (180, 10), (175, 10)]), th) == []         # within 2 SE
+    a = A.rule_elo_regression(_elo([(0, 10), (200, 10), (150, 10), (140, 10)]), th)
+    assert len(a) == 1 and "u20" in a[0].detail
+    assert A.rule_elo_regression(_elo([(0, 10), (200, 40), (150, 40), (140, 40)]), th) == []         # wide SE
+
+
+def test_forgetting():
+    th = A.THRESHOLDS
+    r = {"update": 100, "eval/random/score": 0.2, "eval/u10/score": 0.3, "eval/u10/n": 64.0,
+         "eval/u60/score": 0.6, "eval/u70/score": 0.55, "eval/u80/score": 0.52, "eval/u90/score": 0.5,
+         "eval/u90/n": 64.0}
+    assert A.rule_forgetting([r], th) == []                     # u10 is not among the 4 most recent; random ignored
+    r2 = dict(r, **{"eval/u80/score": 0.40, "eval/u80/n": 64.0})
+    a = A.rule_forgetting([r2], th)
+    assert len(a) == 1 and "u80" in a[0].detail
+    assert A.rule_forgetting([dict(r2, **{"eval/u80/n": 8.0})], th) == []      # too few games
+
+
+def test_plateau_and_pfsp_entropy():
+    th = A.THRESHOLDS
+    rising = _elo([(100 * i, 10) for i in range(10)])
+    flat = _elo([(100 * i, 10) for i in range(5)] + [(400 + i, 10) for i in range(5)])
+    assert A.rule_plateau(rising, th) == []
+    a = A.rule_plateau(flat, th)
+    assert len(a) == 1 and a[0].level == "info"
+    uni = [dict(league=dict(pfsp_p=[0.25] * 4, n_filled=4, pfsp_entropy=A.math.log(4)))]
+    peaked = [dict(league=dict(pfsp_p=[0.97, 0.01, 0.01, 0.01], n_filled=4, pfsp_entropy=0.17))]
+    assert A.rule_pfsp_entropy(uni, th) == []
+    assert A.rule_pfsp_entropy(peaked, th)[0].level == "info"
+    assert A.rule_pfsp_entropy([dict(league={})], th) == []

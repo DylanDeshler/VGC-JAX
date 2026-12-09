@@ -273,9 +273,157 @@ def load_elo(run_dir):
         acc["wins"] += w
         acc["draws"] += dr
     bots = {k: dict(elo=ratings[k], se=se.get(k)) for k in ("random", "heuristic") if k in ratings}
-    return dict(ratings=ratings, se=se, curve=curve, bots=bots,
+    return dict(ratings=ratings, se=se, curve=curve, bots=bots, h2h=h2h_matrix(games, ratings),
                 games=dict(n_records=len(games), total_games=total, per_player=per_player,
                            pairs=sorted(pairs.values(), key=lambda x: (x["a"], x["b"]))))
+
+
+# ---------------------------------------------------------------------------------------------------- evaluation stats
+def wilson(k, n, z=1.96):
+    """Wilson score interval (lo, hi) of a binomial proportion k / n (draws counted as half wins are fine: k may be
+    fractional); (None, None) when n <= 0."""
+    if not finite(n) or n <= 0:
+        return None, None
+    p = min(max(k / n, 0.0), 1.0)
+    den = 1.0 + z * z / n
+    mid = (p + z * z / (2 * n)) / den
+    half = z * math.sqrt(p * (1 - p) / n + z * z / (4 * n * n)) / den
+    return max(0.0, mid - half), min(1.0, mid + half)
+
+
+def elo_expected(ra, rb):
+    """Bradley-Terry expected score of a against b (Elo units: 400 log10 odds)."""
+    return 1.0 / (1.0 + 10.0 ** ((rb - ra) / 400.0))
+
+
+def head_to_head(games):
+    """Aggregate elo/games.jsonl records into ordered pair cells: {(a, b): dict(games, wins, draws, score)} with both
+    orientations (b vs a = the complement), score = (wins + draws / 2) / games from the row player's side."""
+    acc = {}
+    for g in games:
+        a, b, n = g.get("a"), g.get("b"), float(g.get("games", 0) or 0)
+        if a is None or b is None or n <= 0:
+            continue
+        w, dr = float(g.get("wins", 0) or 0), float(g.get("draws", 0) or 0)
+        for (x, y, wx) in ((a, b, w), (b, a, n - w - dr)):
+            c = acc.setdefault((x, y), dict(games=0.0, wins=0.0, draws=0.0))
+            c["games"] += n
+            c["wins"] += wx
+            c["draws"] += dr
+    for c in acc.values():
+        c["score"] = (c["wins"] + 0.5 * c["draws"]) / c["games"]
+    return acc
+
+
+def _player_key(p):
+    """Bots first (random, heuristic), then snapshots by update, then anything else by name."""
+    if p == "random":
+        return (0, 0, p)
+    if p == "heuristic":
+        return (0, 1, p)
+    if p.startswith("u") and p[1:].isdigit():
+        return (1, int(p[1:]), p)
+    return (2, 0, p)
+
+
+def h2h_matrix(games, ratings=None):
+    """Snapshot head-to-head heatmap + expected-vs-observed points from games.jsonl.
+    players: ordered (bots, snapshots by update, others); cells: [i, j, score, games] for every played ordered pair;
+    points: one per unordered played pair (a = the later / row player): observed score, expected from `ratings`
+    (latest fit), games, Wilson 95% CI."""
+    acc = head_to_head(games)
+    players = sorted({p for k in acc for p in k}, key=_player_key)
+    idx = {p: i for i, p in enumerate(players)}
+    cells = [[idx[a], idx[b], c["score"], c["games"]] for (a, b), c in acc.items()]
+    points = []
+    for (a, b), c in acc.items():
+        if _player_key(a) <= _player_key(b):   # one orientation: the later player as the row
+            continue
+        lo, hi = wilson(c["wins"] + 0.5 * c["draws"], c["games"])
+        ra, rb = (ratings or {}).get(a), (ratings or {}).get(b)
+        points.append(dict(a=a, b=b, games=c["games"], observed=c["score"], lo=lo, hi=hi,
+                           expected=elo_expected(ra, rb) if finite(ra) and finite(rb) else None))
+    points.sort(key=lambda d: (_player_key(d["a"]), _player_key(d["b"])))
+    return dict(players=players, cells=cells, points=points)
+
+
+def pfsp_probs(hof_wins, hof_games, hof_update, sampling="pfsp", power=1.0):
+    """P(slot | a snapshot is drawn), exactly as train/ppo.py pfsp_probs (stdlib: older diags lack league.pfsp_p)."""
+    lg = []
+    for w, g, u in zip(hof_wins, hof_games, hof_update):
+        if u is None or u < 0:
+            lg.append(-math.inf)
+        elif sampling == "pfsp":
+            wr = (w + 1.0) / (g + 2.0)
+            lg.append(power * math.log(min(max(1.0 - wr, 1e-3), 1.0)))
+        else:
+            lg.append(0.0)
+    if not lg or all(math.isinf(x) for x in lg):
+        return [0.0] * len(lg)
+    m = max(lg)
+    e = [math.exp(x - m) if not math.isinf(x) else 0.0 for x in lg]
+    s = sum(e)
+    return [x / s for x in e]
+
+
+def entropy(p):
+    """Shannon entropy (nats) of a probability vector (zeros skipped)."""
+    return -sum(x * math.log(x) for x in p if x > 0)
+
+
+USAGE_TOP = 40
+
+
+def summarize_diag(d, config=None):
+    """The compact per-evaluation record the Evaluation / League / Behaviour pages chart over time: update, the Elo
+    fit at that evaluation, eval results, league table (+ PFSP weights: logged league.pfsp_p, else derived from the
+    EMA counts and the run's config, flagged pfsp_derived), PFSP entropy / #filled, and the top USAGE_TOP species."""
+    cfg = config or {}
+    lg = dict(d.get("league") or {})
+    if lg.get("hof_update") is not None:
+        hu = lg["hof_update"]
+        if lg.get("pfsp_p") is None and lg.get("hof_wins") is not None:
+            lg["pfsp_p"] = pfsp_probs(lg["hof_wins"], lg.get("hof_games") or [0.0] * len(hu), hu,
+                                      lg.get("sampling") or cfg.get("league_sampling", "pfsp"),
+                                      cfg.get("pfsp_power", 1.0))
+            lg["pfsp_derived"] = True
+        n_filled = sum(1 for u in hu if u is not None and u >= 0)
+        lg["n_filled"] = n_filled
+        lg["pfsp_entropy"] = entropy(lg["pfsp_p"]) if lg.get("pfsp_p") else None
+        wr = []
+        for w, g in zip(lg.get("hof_wins") or [], lg.get("hof_games") or []):
+            wr.append(w / g if g and g > 0 else None)
+        lg["hof_winrate"] = wr
+    us = d.get("usage")
+    if isinstance(us, dict):
+        sp = sorted(us.get("species") or [], key=lambda x: -(x.get("brought") or 0))
+        us = dict({k: v for k, v in us.items() if k not in ("species", "lead_pairs")}, species=sp[:USAGE_TOP],
+                  n_species=len(sp))
+    return dict(update=d.get("update"), elo=d.get("elo") or {}, eval=d.get("eval") or {}, league=lg, usage=us)
+
+
+class DiagCache:
+    """Per-run cache of summarize_diag over diagnostics/diag_<u>.json (re-read only when a file's mtime changes)."""
+
+    def __init__(self):
+        self._c: dict[str, tuple[float, dict]] = {}
+
+    def summaries(self, run_dir, config=None):
+        out = []
+        for u in diagnostics_updates(run_dir):
+            p = os.path.join(run_dir, "diagnostics", f"diag_{u}.json")
+            try:
+                mt = os.path.getmtime(p)
+            except OSError:
+                continue
+            hit = self._c.get(p)
+            if hit is None or hit[0] != mt:
+                d = read_json(p)
+                if not isinstance(d, dict):
+                    continue
+                hit = self._c[p] = (mt, summarize_diag(d, config))
+            out.append(hit[1])
+        return out
 
 
 # ---------------------------------------------------------------------------------------------------- run discovery

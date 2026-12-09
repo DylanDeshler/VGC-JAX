@@ -2,7 +2,8 @@
 series so the dashboard server and a future CLI watcher share them. All thresholds live in THRESHOLDS.
 
 Inputs: `metrics` / `evals` = deduped metric / eval lines (train/dash/loaders.py RunLog.split), `config` = config.json,
-`heartbeat` = heartbeat.json (or None), `now` = the current time (seconds since the epoch).
+`heartbeat` = heartbeat.json (or None), `now` = the current time (seconds since the epoch), `elo` = loaders.load_elo
+(the latest fit), `diags` = loaders.DiagCache summaries (per evaluation, ascending).
 Output: [Alert] (level 'red' / 'amber' / 'info'), most severe first.
 """
 from __future__ import annotations
@@ -31,6 +32,13 @@ THRESHOLDS = dict(
     throughput_frac=0.7, throughput_hist_s=3600.0,
     gpu_mem_frac=0.92,
     host_mem_amber=0.85, host_mem_red=0.93, host_avail_red_gb=2.0,
+    # behaviour / evaluation / league (P2)
+    trunc_max=0.2,                           # median truncation rate over the window
+    eval_finished_min=0.98,                  # any opponent's finished fraction at the latest evaluation
+    elo_reg_se=2.0, elo_reg_hits=2,          # the last elo_reg_hits snapshots < trailing max - elo_reg_se x SE
+    forget_score=0.45, forget_recent=4, forget_min_games=20,   # latest snapshot's score vs a recent snapshot
+    plateau_evals=5, plateau_min_points=8,   # best of the last plateau_evals snapshots not above the earlier best + SE
+    pfsp_entropy_frac=0.5, pfsp_min_filled=4,   # PFSP weight entropy < this x log(#filled slots)
 )
 
 LEVEL_ORDER = {"red": 0, "amber": 1, "info": 2}
@@ -280,8 +288,109 @@ def rule_host_memory(metrics, evals, th):
     return []
 
 
-def evaluate(metrics, evals, config, status, th=THRESHOLDS):
-    """All core rules -> [Alert], red first."""
+def rule_truncation(metrics, th):
+    w = _vals(metrics, "trunc_rate")[-th["window"]:]
+    m = median(w)
+    if m is not None and len(w) >= th["window"] and m > th["trunc_max"]:
+        return [Alert("truncation", "amber", "High truncation rate", f"median {m:.2f} of finished battles hit the turn "
+                      f"cap over the last {len(w)} lines (> {th['trunc_max']:g})", _last_update(metrics))]
+    return []
+
+
+def rule_eval_finished(evals, th):
+    rows = [r for r in evals if any(k.endswith("/finished") for k in r)]
+    if not rows:
+        return []
+    r = rows[-1]
+    bad = {k[5:-9]: v for k, v in r.items() if k.startswith("eval/") and k.endswith("/finished") and finite(v)
+           and v < th["eval_finished_min"]}
+    if not bad:
+        return []
+    desc = ", ".join(f"{k} {v:.2f}" for k, v in sorted(bad.items(), key=lambda x: x[1]))
+    return [Alert("eval_unfinished", "amber", "Evaluation battles unfinished", f"finished fraction < "
+                  f"{th['eval_finished_min']:g} at update {r.get('update')}: {desc} (raise eval_steps?)", r.get("update"))]
+
+
+def _curve(elo):
+    return [c for c in ((elo or {}).get("curve") or []) if finite(c.get("elo"))]
+
+
+def _se(c):
+    return c.get("se") if finite(c.get("se")) else 0.0
+
+
+def rule_elo_regression(elo, th):
+    """The last elo_reg_hits snapshots each below the best earlier snapshot by more than elo_reg_se combined SEs."""
+    cv = _curve(elo)
+    k = th["elo_reg_hits"]
+    if len(cv) < k + 2:
+        return []
+    for i in range(len(cv) - k, len(cv)):
+        best = max(cv[:i], key=lambda c: c["elo"])
+        if not cv[i]["elo"] < best["elo"] - th["elo_reg_se"] * math.hypot(_se(cv[i]), _se(best)):
+            return []
+    best = max(cv[:-k], key=lambda c: c["elo"])
+    last = cv[-1]
+    return [Alert("elo_regression", "amber", "Elo regression", f"the last {k} snapshots sit more than "
+                  f"{th['elo_reg_se']:g} SE below the best (u{best['update']} {best['elo']:.0f}); latest u{last['update']} "
+                  f"{last['elo']:.0f}", last["update"])]
+
+
+def rule_forgetting(evals, th):
+    """The latest snapshot scores < forget_score against one of the forget_recent most recent earlier snapshots."""
+    rows = [r for r in evals if any(k.startswith("eval/u") for k in r)]
+    if not rows:
+        return []
+    r = rows[-1]
+    opp = {}
+    for k, v in r.items():
+        parts = k.split("/")
+        if len(parts) == 3 and parts[0] == "eval" and parts[1][:1] == "u" and parts[1][1:].isdigit():
+            opp.setdefault(parts[1], {})[parts[2]] = v
+    recent = sorted(opp, key=lambda p: int(p[1:]))[-th["forget_recent"]:]
+    bad = []
+    for p in recent:
+        sc, n = opp[p].get("score", opp[p].get("win")), opp[p].get("n")
+        if finite(sc) and sc < th["forget_score"] and (not finite(n) or n >= th["forget_min_games"]):
+            bad.append((p, sc, n))
+    if not bad:
+        return []
+    desc = ", ".join(f"vs {p} {sc:.2f}" + (f" ({n:.0f} games)" if finite(n) else "") for p, sc, n in bad)
+    return [Alert("forgetting", "amber", "Forgetting?", f"snapshot u{r.get('update')} scores < {th['forget_score']:g} "
+                  f"against recent snapshots: {desc}", r.get("update"))]
+
+
+def rule_plateau(elo, th):
+    cv = _curve(elo)
+    n = th["plateau_evals"]
+    if len(cv) < max(th["plateau_min_points"], n + 1):
+        return []
+    best_old = max(cv[:-n], key=lambda c: c["elo"])
+    best_new = max(cv[-n:], key=lambda c: c["elo"])
+    if best_new["elo"] <= best_old["elo"] + math.hypot(_se(best_new), _se(best_old)):
+        return [Alert("plateau", "info", "Elo plateau", f"best of the last {n} snapshots ({best_new['elo']:.0f}, "
+                      f"u{best_new['update']}) is within 1 SE of the earlier best ({best_old['elo']:.0f}, "
+                      f"u{best_old['update']})", cv[-1]["update"])]
+    return []
+
+
+def rule_pfsp_entropy(diags, th):
+    lg = next((d.get("league") for d in reversed(diags or []) if (d.get("league") or {}).get("pfsp_p")), None)
+    if not lg:
+        return []
+    nf = lg.get("n_filled") or 0
+    h = lg.get("pfsp_entropy")
+    if nf < th["pfsp_min_filled"] or not finite(h):
+        return []
+    hmax = math.log(nf)
+    if h < th["pfsp_entropy_frac"] * hmax:
+        return [Alert("pfsp_entropy", "info", "Low PFSP entropy", f"opponent-sampling entropy {h:.2f} < "
+                      f"{th['pfsp_entropy_frac']:g} x log({nf} filled slots) = {hmax:.2f}: a few snapshots dominate")]
+    return []
+
+
+def evaluate(metrics, evals, config, status, th=THRESHOLDS, elo=None, diags=None):
+    """All rules -> [Alert], red first."""
     out = []
     out += rule_status(status or {}, th)
     out += rule_nonfinite(metrics, th)
@@ -295,4 +404,10 @@ def evaluate(metrics, evals, config, status, th=THRESHOLDS):
     out += rule_grad_norm(metrics, th)
     out += rule_throughput(metrics, th)
     out += rule_gpu_memory(metrics, th)
+    out += rule_truncation(metrics, th)
+    out += rule_eval_finished(evals, th)
+    out += rule_elo_regression(elo, th)
+    out += rule_forgetting(evals, th)
+    out += rule_plateau(elo, th)
+    out += rule_pfsp_entropy(diags, th)
     return sorted(out, key=lambda a: LEVEL_ORDER.get(a.level, 9))

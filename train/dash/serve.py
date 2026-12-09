@@ -12,7 +12,9 @@ incrementally by byte offset and serves a JSON API plus the static frontend in t
                                          segments (with 'cutoff': later sessions win on overlapping updates)
   GET /api/elo?run=<id>                  latest Bradley-Terry fit: ratings, SE, snapshot curve, bots, game aggregates
   GET /api/alerts?run=<id>               core alert rules (train/dash/alerts.py)
-  GET /api/diag?run=<id>&update=<u>      diagnostics/diag_<u>.json (extension point for league / behaviour pages)
+  GET /api/diag?run=<id>&update=<u>      diagnostics/diag_<u>.json (full: usage species / lead pairs)
+  GET /api/diags?run=<id>                every evaluation's compact summary (loaders.summarize_diag: Elo fit at that
+                                         eval, eval results, league + PFSP weights / entropy, top species usage)
 
 Run ids are run directories relative to --runs ('/'-separated). Non-finite floats are sent as null.
 
@@ -51,6 +53,7 @@ class Store:
         self._logs: dict[str, L.RunLog] = {}
         self._run_locks: dict[str, threading.Lock] = {}
         self._scanned = 0.0
+        self.diags = L.DiagCache()
 
     def run_ids(self):
         with self._lock:
@@ -102,9 +105,12 @@ def run_state(store, rid, now=None):
         segments = [s.to_json() for s in lg.segments]
     info = L.load_info(d)
     status = AL.run_status(metrics, evals, info.heartbeat, now, _log_mtime(d))
-    alerts = AL.evaluate(metrics, evals, info.config, status)
+    elo = L.load_elo(d)
+    with store._lock:
+        diags = store.diags.summaries(d, info.config)
+    alerts = AL.evaluate(metrics, evals, info.config, status, elo=elo, diags=diags)
     return dict(dir=d, log=lg, metrics=metrics, evals=evals, info=info, status=status, alerts=alerts,
-                segments=segments)
+                segments=segments, elo=elo, diags=diags)
 
 
 def _last(rows, key):
@@ -118,7 +124,7 @@ def _last(rows, key):
 def run_summary(store, rid):
     st = run_state(store, rid)
     m, ev = st["metrics"], st["evals"]
-    elo = L.load_elo(st["dir"])
+    elo = st["elo"]
     curve = elo["curve"]
     step = max(1, len(curve) // SPARK_POINTS)
     spark = [[c["update"], c["elo"]] for c in curve[::step]]
@@ -227,6 +233,9 @@ class Handler(BaseHTTPRequestHandler):
         if name == "alerts":
             st = run_state(s, rid)
             return self._json(dict(status=st["status"], alerts=[a.to_json() for a in st["alerts"]]))
+        if name == "diags":
+            st = run_state(s, rid)
+            return self._json(dict(diags=st["diags"]))
         if name == "diag":
             try:
                 upd = int(q.get("update", ""))
