@@ -1,0 +1,5 @@
+# arena anchor venv: arena-venvs/pikapro (Python 3.12). Exact pins (uv pip freeze, 2026-12-08).
+# Install: uv venv -p 3.12 ../arena-venvs/pikapro && VIRTUAL_ENV=../arena-venvs/pikapro uv pip install -r arena/requirements-pikapro.txt
+numpy==2.5.5
+pikapro==0.3.0
+websockets==17.4
