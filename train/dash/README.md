@@ -1,22 +1,29 @@
-# Training dashboard (design 13, phases P1 + P2)
+# Training dashboard (design 13, phases P1 - P3)
 
 A self-hosted dashboard for `train/pilot_ppo.py` runs: run list with status and alerts, overview with the Elo hero chart,
-PPO health, evaluation, league, behaviour, belief and system pages. Stdlib Python server (no JAX, no GPU), static ES-module frontend, no build step, no
+PPO health, evaluation, league, behaviour, belief and system pages, and battle playback (replays). Stdlib Python server (no JAX, no GPU), static ES-module frontend, no build step, no
 third-party services. Design: `docs/design/13-training-dashboard.md`.
 
 ```
 train/dash/serve.py         HTTP server + JSON API (127.0.0.1 only)
 train/dash/loaders.py       JSONL tailing by byte offset, session segmentation / resume dedupe, Elo fit loading, EMA
 train/dash/alerts.py        run status + core alert rules (pure functions; thresholds in THRESHOLDS)
-train/dash/fetch_assets.py  downloads the pinned ECharts build into web/vendor/ (sha256-verified, untracked)
+train/dash/fetch_assets.py  downloads the pinned ECharts build into web/vendor/ (sha256-verified, untracked) and the
+                            replay viewer's names / sprites into web/assets/ (untracked, third-party data)
+train/dash/replay.py        replay npz -> battle.json (cached), index queries, belief calibration (numpy only)
+train/dash/protocol_out.py  engine PublicEvents records -> Pokemon Showdown protocol lines (inverse of protocol.js)
+train/dash/dex.py           display names for engine ids (web/assets/dex.json, title-case fallback)
+train/dash/oracle_fixture.py  viewer battles from oracle traces (laptop testing without the engine)
 train/dash/web/             index.html, style.css, js/{app,api,charts,ui}.js, js/pages/{runs,overview,ppo,evaluation,
-                            league,behaviour,belief,system,common}.js
+                            league,behaviour,belief,system,replays,common}.js
 ```
 
 ## First run
 
 ```
-uv run python train/dash/fetch_assets.py              # once per checkout: web/vendor/echarts.min.js (Apache-2.0)
+uv run python train/dash/fetch_assets.py              # once per checkout: web/vendor/echarts.min.js (Apache-2.0) and
+                                                      # web/assets/ (dex.json + ~840 sprites, 1.4 MB, ~5 min the first
+                                                      # time: sequential, polite; --no-sprites skips it)
 uv run python train/dash/serve.py --runs runs --port 8765
 # open http://127.0.0.1:8765/
 ```
@@ -90,6 +97,9 @@ Runs from before `heartbeat.json` existed use the log's age only.
 | `/api/elo?run=<id>` | ratings, SE, snapshot curve, bot ratings, game aggregates (per player, per pair) |
 | `/api/alerts?run=<id>` | status + alerts |
 | `/api/diag?run=<id>&update=<u>` | `diagnostics/diag_<u>.json` (full: species usage, lead pairs) |
+| `/api/replays?run=<id>&...` | `replays/index.jsonl` rows matching `update_min`, `update_max`, `opponent`, `outcome`, `turns_min`, `turns_max`, `end_reason`, `errors=1`, `species` (substring), `swing_min`; newest first; `facets` over all rows |
+| `/api/replay?run=<id>&id=<battle>` | one battle as battle.json (format: `train/dash/replay.py` docstring), materialised from its npz on first view and cached next to it (`<id>.battle.json`; rebuilt when the npz, the format or dex.json changes) |
+| `/api/replay_belief?run=<id>` | belief calibration over the captured Bo1 battles: true-skeleton posterior by turn (mean, IQR), top-skeleton reliability (10 bins) |
 | `/api/diags?run=<id>` | `diags`: one compact summary per evaluation (Elo fit at that eval, eval results, league table + PFSP weights / entropy / #filled, top-40 species usage); `evals`: per (update, opponent) eval results with Wilson 95% CIs |
 
 ## Pages (P2)
@@ -108,8 +118,34 @@ Runs from before `heartbeat.json` existed use the log's age only.
   turn-histogram heatmap over updates, end reasons (stacked), victory-margin histogram (last 10% of lines), win rate
   and battles by team kind, species usage of the selected window (top 30 bars + win-rate-when-brought dots with
   Wilson CIs), usage-rank bump chart (top 8), lead-pair table.
-- **Belief**: belief/maxp, off_prior, overflow, nonfinite over updates; replay-based calibration is a marked
-  placeholder until P3 playback.
+- **Belief**: belief/maxp, off_prior, overflow, nonfinite over updates; from the replays: posterior on the opponent's
+  true skeleton vs turn (mean + IQR) and a reliability diagram of the top skeleton (placeholder card until a Bo1 run
+  has captured battles).
+
+## Replays (P3)
+
+Capture: every evaluation of `train/pilot_ppo.py` (split mode, the default) records `--replay_n` (10) battles drawn at
+random among all of its battles into `{run}/replays/` (`train/replays.py`: npz per battle + `index.jsonl`; kept: the
+best snapshot by Elo of the latest fit and the 3 most recent evaluations). `split=False` captures nothing.
+
+- **Picker** (`#/run/<id>/replays`): filters (update range, opponent, outcome, turns, end reason, errors only,
+  species contains, value swing >), small multiples of the learner's value per decision, results table (brought
+  teams as sprites, entropy, min value, max swing, value sparkline), random battle.
+- **Viewer** (`#/run/<id>/replays/<battle>`): board with the opponent on top and the learner below (actives with
+  sprite, HP bar, status, boosts, volatiles, item / ability: unknown as `?`, and in omniscient mode the truth with
+  what the other side has not seen in grey italics; bench pips with HP; unseen opponent mons as `?`; side conditions
+  and field with turns), perspective toggle learner / opponent / omniscient, team preview at step 0. Tabs: Decision
+  (slot A top 8 with readable labels, slot B given the chosen A, joint top 5, preview top 5, value with its change,
+  normalised entropy; learner or a snapshot opponent), Belief (per opponent sheet: top 3 skeletons vs truth, SP mean
+  ± std vs true SPs), Log (PS-style text grouped by turn from the protocol lines; current line highlighted; click to
+  seek). Timeline: play / pause (space), ± event (← →), ± decision, ± turn (Shift+← →), speed, a position slider, the
+  value of both seats and the HP-fraction sums as two stacked strips (shared step axis), turn ticks, faint and error
+  markers; click the chart to seek. Between decision boards the board follows the events (HP, faints, switches,
+  status, boosts, field / side conditions).
+- Sprites: `web/assets/` from `fetch_assets.py` (Showdown gen5 sprites; species without one get a text card with
+  type colours). Never commit them.
+- Laptop testing without the engine: `train/dash/oracle_fixture.py` turns oracle traces (`oracle.js gen --events`)
+  into a run dir of viewer battles (boards from PS's projections; the policy part is synthetic and labelled).
 
 Every time-series chart draws faint dotted verticals at evaluations (thinned to 40) and solid ones at resumes. Fields a
 run never logged render as "not logged in this run"; PFSP weights of runs from before `league.pfsp_p` are derived from
@@ -146,7 +182,7 @@ snapshots within 1 combined SE of the earlier best); low PFSP entropy (< 0.5 x l
 
 ## Extending
 
-New pages (compare, replays): add `web/js/pages/<name>.js` exporting `title` and `render(ctx)` (may be async; ctx:
+New pages (compare): add `web/js/pages/<name>.js` exporting `title` and `render(ctx)` (may be async; ctx:
 `run` = RunData with `metrics()`, `evals()`, `kept()`, `meta`, `elo`, `diags`, `evalTable`, `diag(u)`; `x` = x-axis
 mapper; `state`; `resumeXs`; `evalXs`; `group` = crosshair group) and register it in `RUN_PAGES` in `web/js/app.js`. New data:
 add a loader in `loaders.py` and an endpoint in `serve.py` (`Handler._api`). New alert rules: a pure function in
@@ -155,4 +191,6 @@ add a loader in `loaders.py` and an endpoint in `serve.py` (`Handler._api`). New
 ## Tests
 
 `uv run pytest tests/unit/test_dash_loaders.py tests/unit/test_dash_alerts.py tests/unit/test_dash_serve.py` (synthetic
-fixtures, no JAX); trainer diagnostics: `tests/unit/test_ppo_diag.py` (the split-vs-fused mock check is marked slow).
+fixtures, no JAX); trainer diagnostics: `tests/unit/test_ppo_diag.py` (the split-vs-fused mock check is marked slow);
+replays: `tests/unit/test_protocol_out.py` (protocol round trip through `oracle/lib/protocol.js` on oracle-generated
+battles; needs node), `tests/unit/test_replays.py` (picking, retention, queries, a mock-env capture end to end).
