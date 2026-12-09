@@ -17,6 +17,11 @@ every client is pointed at it explicitly.
 | `calibrate.py` | anchor round robin + fit with pikapro-random fixed at 1000 -> `anchor_ratings.json` |
 | `build_teams.py`, `teams/` | the fixed team pools (packed teams only, no personal data) |
 | `results.jsonl`, `anchor_ratings.json` | the calibration record and its fit |
+| `policy/` | phase 2, our policy's client: `protocol.py` (port of `oracle/lib/protocol.js`), `masks.py` (request -> masks, port of `player.js` legalOptions), `tracker.py` (public info -> the State fields `observe` reads), `agent.py` (checkpoint / random policy, Bo1 belief) |
+| `runners/policy_runner.py` | the checkpoint runner (venv `arena-venvs/policy`: project deps + pikapro), same contract as the anchors' |
+| `rate.py` | `python -m arena rate <spec>`: a checkpoint vs each anchor, BT fit with the anchors fixed |
+| `tools/` | `gen_views.js` (oracle battles: logs, requests, snapshots, legal pairs), `diff_obs.py` (differential validation), `make_fixture.py` (unit-test fixture) |
+| `results_smoke.jsonl` | phase 2 smoke record (random and mock-trained policies vs anchors) |
 
 ## Setup
 
@@ -28,6 +33,13 @@ uv venv -p 3.12 arena-venvs/pikapro
 VIRTUAL_ENV=$PWD/arena-venvs/pikapro uv pip install -r vgc-jax/arena/requirements-pikapro.txt
 uv venv -p 3.12 arena-venvs/pokeenv
 VIRTUAL_ENV=$PWD/arena-venvs/pokeenv uv pip install -r vgc-jax/arena/requirements-pokeenv.txt
+```
+
+For checkpoints (phase 2), a third venv with the project's runtime deps and pikapro's client:
+
+```sh
+uv venv -p 3.12 arena-venvs/policy
+VIRTUAL_ENV=$PWD/arena-venvs/policy uv pip install -r vgc-jax/arena/requirements-policy.txt
 ```
 
 `ARENA_VENVS` overrides the venv directory. Node (>= 22; tested with 26) runs the server.
@@ -111,17 +123,86 @@ Rating a new player against the anchors: play it against several anchors (spanni
 `elo.fit_with_fixed(results.bt_games(rows), calibrate.load_anchor_ratings())` holds every anchor at its calibrated
 rating. The anchors' own SEs are not propagated.
 
+## Phase 2: rating a policy checkpoint
+
+```sh
+python -m arena rate run:runs/pilot/ppo@5000 --games 20      # params_5000.msgpack + config.json of the run
+python -m arena rate run:runs/pilot/ppo                       # its latest params_*.msgpack (run dir, then elo/)
+python -m arena rate random:64x2:s0 --games 20                # a randomly initialised Bo1 policy
+python -m arena match run:runs/pilot/ppo@5000 pikapro-sh --games 10
+python -m arena rate run:runs/pilot/ppo@5000 --fit-only       # refit from results.jsonl, no games
+```
+
+`rate` plays the checkpoint against each of `--anchors` (default pikapro-random, pokeenv-mbp, pikapro-mbp,
+pikapro-sh) for `--games` games (half per seat, fixed pool team pairs), appends the rows to `--out`
+(`results.jsonl`), and fits the checkpoint with every anchor held at its `anchor_ratings.json` rating
+(`elo.fit_with_fixed`; all its games in the file, or `--session-only`). The player identity is
+`ckpt:<run dir name>/<update>`. The checkpoint's process runs under `scripts/memguard.sh` (`ARENA_MEM_CAP_GB`,
+default 10; it peaks at about 0.6 GB) and compiles only `observe`, the reveal fold, the belief reveal update and the
+policy forward pass, never the engine step.
+
+**How a decision is made** (`runners/policy_runner.py`): pikapro's `ShowdownClient` (login, challenges, request ids,
+stale / invalid choice handling) feeds every room line to `policy/tracker.py`, which rebuilds from public information
+the State fields `vgcjax/env/obs.py` reads: own side from the `|request|` JSON and the uploaded team (natures, SPs),
+opponent from team preview `|poke|` lines, `|showteam|` and the protocol (brought mons in order of appearance: the
+engine's brought index is hidden and `observe` is invariant to it), field / side conditions with their remaining
+turns, the last 16 PublicEvents (`policy/protocol.py`, records encoded as the engine's i16 records) and the Bo1
+reveals folded by the engine's own `vgcjax/battle/revealed.py`. `observe` then runs unchanged. The request masks
+(`policy/masks.py`) feed the Obs; before sending, their legal joint actions (via `vgcjax/interop/ps_choice.py`
+`to_ps_choice`) are compared with `player.js` legalOptions of the same request (`mask_mismatch`); a mismatch with an
+illegal pick, an illegal pick, an exception or a rejected choice sends a random legal choice instead (`fallbacks`).
+Bo1 checkpoints get their belief (`vgcjax/agent/belief.py`) from the set priors plus every public reveal.
+
+**Differential validation** (`tools/diff_obs.py` on `tools/gen_views.js` battles: oracle battles on the md_v1 pool,
+the pinned PS, uniform-random legal choices). At every decision of each side, the tracker's observation (fed that
+side's view of the protocol and its request) is compared with the engine's `observe` of `from_ps_snapshot` of PS's
+omniscient state. 200 battles (seed 11), 4852 decisions: 4641 exactly equal; the reducer equals protocol.js on all
+48112 records; the request masks equal PS's acceptance-enumerated legal pairs (`support.js` legalForBattle) at 4451
+of 4452 decisions. Every remaining difference is information the client cannot have, or a gap of the reference:
+
+| field | decisions | why |
+|---|---|---|
+| sheet / mon species (opponent) | 114 / 81 | Greninja-Bond: PS shows "Greninja" at team preview and switch-in (hidden ability forme) |
+| side auroraveil turns (opponent) | 69 | an unrevealed Light Clay: 8 turns, the client assumes 5 (the engine's observation leaks the duration) |
+| masks_slot / meta must_act | 32 / 31 | reference gap: `from_ps_snapshot` imports no volatiles (choice lock, recharge, encore), so the reference mask is too wide; the tracker's masks equal PS acceptance in 31 of the 32 |
+| masks vs PS acceptance | 1 | a real hidden trap (Gengar-Mega's Shadow Tag): the request says `maybeTrapped`, the client offers switches as `player.js` does; PS answers `[Unavailable choice]` and an updated request |
+| own pp | 1 | a benched mon's PP tracked from the protocol is one off (unexplained, 1 of 4852) |
+
+The reference also needed two fill-ins `from_ps_snapshot` lacks (side conditions from the snapshot JSON, `mega_used`
+from a side's Mega forme). Not validated by the differential test: the effect-id space of event records (the
+reference events are the tracker's own encoding mapped to true refs; names round-trip through
+`harness/events.py` engine_events, but where a name exists in several spaces, e.g. `protect` as a move and a
+condition, the space follows PS's printed prefix, which matches the engine's emit sites that mirror PS's effect type
+and is unverified elsewhere), open-sheet play (no `|showteam|` in oracle battles: anchors never accept OTS), Illusion,
+Pressure's extra PP. `tests/unit/test_arena_policy.py` pins the reducer, masks and observation on a fixture of these
+battles.
+
+**Smoke record** (`results_smoke.jsonl`, pool md_v1, 20 games per anchor per run, 0 invalid / unavailable /
+fallbacks / unknown lines; 9 mask mismatches in the first random run, before the `maybeTrapped` / Struggle switch fix,
+none since):
+
+| player | Elo | SE | games | vs pikapro-random / pokeenv-mbp / pikapro-mbp / pikapro-sh |
+|---|---|---|---|---|
+| ckpt:random-d64x2-s0 (random init, Bo1) | 984 | 43 | 160 | 0.45 / 0.12 / 0.07 / 0.00 |
+| ckpt:mock_run/150 (`pilot_ppo.py --recipe=mock`, 150 updates) | 1420 | 46 | 80 | 0.95 / 0.60 / 0.35 / 0.20 |
+
+The mock env's per-player observation has exactly the real engine's shapes and dtypes (checked with `eval_shape`), so
+the mock checkpoint loads into the real-obs model; its training dynamics are not the game's (it learned "hit live foes
+with high-power moves", which already beats the random and max-base-power anchors).
+
 ## What remains
 
-- **Phase 2: our policy's Showdown client.** A websocket player (its own small process; JAX under memguard) that
-  turns each `|request|` JSON plus the room's protocol lines into our `Obs`, runs the policy and sends the choice.
-  Pieces that exist: `vgcjax/interop/ps_choice.py` (`to_ps_choice(joint, request, ps_order, phase)`, round-trip
-  tested against PS), `oracle/lib/protocol.js` (PS protocol -> PublicEvents, the same kinds as
-  `vgcjax/battle/events.py`), `oracle/lib/player.js` `legalOptions` (request -> legal per-slot options, already diffed
-  against the engine's masks). Missing: a client-side state tracker that fills the `State` fields `vgcjax/env/obs.py`
-  reads from public information only (`from_ps_snapshot` needs PS's omniscient serialised battle, which a client never
-  sees), and a request-derived mask in our action layout. Then the player registers as `ckpt:<run>/<update>` in
-  `results.jsonl` and is rated with `fit_with_fixed`.
+- **Bo1 belief likelihoods client-side.** The client's belief applies reveals only; the trainer's belief_step also
+  folds damage-taken / damage-dealt / speed-order likelihoods computed on full engine boards (agent/fastcalc.py),
+  which needs a public board rich enough for the calculator (volatiles, abilities, items, stat stages) and a compile
+  of the fast calculator. Until then a Bo1 checkpoint plays with a blunter belief than it trained with.
 - **Phase 3: VGC-Bench BC checkpoint** as a stronger anchor (its own venv with torch, port of its player).
-- **Trainer integration:** an eval hook that plays the current checkpoint against the anchors on the local server and
-  logs the anchored Elo next to the self-play Elo (`train/elo.py`).
+- **Trainer integration:** every eval already saves `{out_dir}/elo/params_<u>.msgpack` (train/elo.py EloBook), which
+  `run:<out_dir>@<u>` finds. The hook: after `evaluate(u)` in train/pilot_ppo.py, launch
+  `python -m arena rate run:<out_dir>@<u> --games N --out <out_dir>/arena_results.jsonl` as a background subprocess
+  (keeps websockets and a second JAX client out of the trainer; at most one at a time, skipped while the previous one
+  runs) and, when it finishes, log `eval/anchored_elo` / `eval/anchored_elo_se` (and the problem counts) to
+  train_log.jsonl next to `eval/elo`. Needs on the training host: Node, the `ps-server` copy, the three venvs
+  (pikapro, pokeenv, policy) and a running `arena.server`; a CPU core per side; ~0.5-1 s per game (80 games per
+  eval at the default four anchors x 20 is about a minute); the policy runner on CPU (`JAX_PLATFORMS=cpu`, set by
+  the runner) so it never competes for the GPU.
