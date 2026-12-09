@@ -133,6 +133,8 @@ def disable_moves(st, dex, rng, r, on):
     dis = BD.healblock_disable(st, dex, r, dis, on)                                 # healblock: heal-flag moves
     from vgcjax.effects import batch8b as B8B
     dis = B8B.gravity_disable(st, dex, r, dis, on)                                  # Gravity: gravity-flag moves
+    from vgcjax.effects import batch_md as BMD
+    dis = BMD.assault_vest_disable(st, dex, r, dis, on)                             # Assault Vest: Status moves
     m = st.mons
     return st.replace(mons=m.replace(move_disabled=mset(m.move_disabled, r, dis.astype(m.move_disabled.dtype), on))), rng
 
@@ -180,22 +182,26 @@ def redirect_target(st, dex, u, move, target, on, mtype=None):
     # (any active but the user) is a valid target ('normal' for randomNormal / adjacentFoe) -> '-activate' holder
     # 'ability: Lightning Rod' unless it already was the target; the faster holder (effectOrder ties: the earlier)
     from vgcjax.effects.abilities import aeff, aid
-    if aid("lightningrod") > 0 and mtype is not None:
+    if (aid("lightningrod") > 0 or aid("stormdrain") > 0) and mtype is not None:
+        # Storm Drain (Water) is the same onAnyRedirectTarget for Water moves (a move has one type: one ability)
         lr_best, lr_spd = jnp.asarray(-1, I32), jnp.asarray(-(1 << 20), I32)
-        elec = mtype == ids.TYPE_ELECTRIC
+        is_water = mtype == ids.TYPE_WATER
+        rod = jnp.where(is_water, aid("stormdrain"), aid("lightningrod"))
+        elec = (mtype == ids.TYPE_ELECTRIC) | is_water
         any_t = tt == ids.TARGET_ANY
         for s_ in range(2):
             for slot in range(2):
                 b = st.sides.active.astype(I32)[s_, slot]
                 r = s_ * 4 + jnp.maximum(b, 0)
                 live = (b >= 0) & ~mget(m.fainted, r) & (mget(m.hp, r) > 0) & (r != u)
-                ok = on & ~red & elec & (valid_t | any_t) & live & (mget(m.ability, r) == aid("lightningrod"))
+                ok = on & ~red & elec & (valid_t | any_t) & live & (mget(m.ability, r) == rod) & (rod > 0)
                 spd = mget(m.speed, r).astype(I32)
                 take = ok & (spd > lr_spd)
                 lr_best = jnp.where(take, r, lr_best)
                 lr_spd = jnp.where(take, spd, lr_spd)
         lr = lr_best >= 0
-        st = EV.emit(st, lr & (lr_best != target), EV.EV_ACTIVATE, actor=lr_best, move=aeff("lightningrod"))
+        st = EV.emit(st, lr & (lr_best != target), EV.EV_ACTIVATE, actor=lr_best,
+                     move=jnp.where(is_water, aeff("stormdrain"), aeff("lightningrod")))
         return jnp.where(red, best, jnp.where(lr, lr_best, target)), red | lr, st
     return jnp.where(red, best, target), red, st
 

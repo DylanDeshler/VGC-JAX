@@ -239,7 +239,9 @@ if mid("encore") > 0 and has("encore"):
         _, rng = MP.get_random_target(st, dex, rng, r, move, 0, btm | pcc)
         sat = (btm | pcc).astype(I32)
         # the move's own draw is the second same-key draw of the step when a satellite drew (ADR-108 occurrence)
-        tgt, rng = MP.get_random_target(st, dex, rng, r, move, 3 * sat, change)
+        from vgcjax.effects import batch8a as B8A        # resolveAction: [C] non-Ghost Curse -> target 'self'
+        tgt, rng = MP.get_random_target(st, dex, rng, r, move, 3 * sat, change,
+                                        tt=B8A.curse_tt(st, r, move, dex.move_target[move]), resolve=True)
         tside = jnp.clip(tgt, 0, 7) // 4
         tloc = jnp.where(tgt < 0, 0, jnp.where(tside == r // 4, -(MP.position(st, tgt) + 1), MP.position(st, tgt) + 1))
         st = C_.mul_tick(st, 2 + sat, change)           # updateSpeed + getActionSpeed per resolved action (ModifySpe)

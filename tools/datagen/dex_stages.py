@@ -32,7 +32,7 @@ import re
 from typing import Any
 
 REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-UNREACHABLE_CONDITIONS = {"dynamax", "maxguard", "commanded", "commanding"}  # no Dynamax/Commander in Reg M-C
+UNREACHABLE_CONDITIONS = {"dynamax", "maxguard"}  # no Dynamax in Champions (Commander: Reg M-D, ADR-109)
 KINDS = ("move", "ability", "item")
 COND_KEYS = ("volatile", "sideCondition", "slotCondition", "pseudoWeather", "weather", "terrain", "status")
 USAGE_LABELS = ("bo3_1760", "bo1_0")  # the two chaos inputs the selection thresholds on

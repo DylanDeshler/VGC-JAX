@@ -122,6 +122,9 @@ def spe_chain(st: S.State, ref, spe):
         words = mget(m.vol_bits, ref)
         unb = active & (((words[k // 32] >> (k % 32)) & 1) == 1) & (mget(m.item, ref) == 0)
         mod = jnp.where(unb, fp.chain_modify(mod, 2, 1), mod)
+    from vgcjax.effects import batch_md as BMD          # Slow Start onModifySpe: counter -> chainModify(0.5)
+    if BMD.SS:
+        mod = jnp.where(active & (BMD.slow_start_counter(st, ref) > 0), fp.chain_modify(mod, 1, 2), mod)
     par = active & (mget(m.status, ref) == ids.COND_PAR)
     spe = jnp.where(par, fp.modify_raw(spe, mod), spe)
     mod = jnp.where(par, 4096, mod)

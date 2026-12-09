@@ -23,7 +23,7 @@ function consumerFor(file) {
 	return c;
 }
 
-/** Map a dist position to "sim/battle.ts:2409" (TS path relative to PS root). */
+/** Map a dist position to "sim/battle.ts:2426" (TS path relative to PS root). */
 function mapPos(file, line, col) {
 	const k = `${file}:${line}:${col}`;
 	let r = posCache.get(k);
@@ -49,7 +49,7 @@ const prepare = (_, cs) => cs;
 
 /**
  * Returns up to `depth` mapped frames starting at the first frame outside the PRNG plumbing:
- * [site, caller, caller's caller, ...] e.g. ['sim/battle.ts:461', 'sim/battle-queue.ts:426', ...]
+ * [site, caller, caller's caller, ...] e.g. ['sim/battle.ts:471', 'sim/battle-queue.ts:426', ...]
  * Also returns the function names.
  */
 function captureSite(depth = 3) {

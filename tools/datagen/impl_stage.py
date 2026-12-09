@@ -26,7 +26,9 @@ SUPPORTED_REFS = {
 EXTRA: dict[str, set[str]] = {
     # cosmetic formes without their own Pokedex entry (not in the v0 list; same data as the base species)
     "species": {"alcremiesaltedcream"},
-    "moves": {"protect", "detect", "wideguard", "fakeout", "feint",     # effects/protect.py (Quick Guard: no learner yet)
+    "moves": {"crushgrip", "dragonenergy", "magmastorm", "thundercage",   # Reg M-D (callbacks / partial trap)
+              "orderup", "conversion", "conversion2", "doodle",                                  # Reg M-D (batch_md)
+              "protect", "detect", "wideguard", "fakeout", "feint",     # effects/protect.py (Quick Guard: no learner yet)
               "tailwind", "trickroom", "reflect", "lightscreen",         # effects/field.py
               "sunnyday", "raindance", "sandstorm", "snowscape",         # effects/weather.py
               "weatherball", "thunder", "hurricane", "blizzard",
@@ -65,7 +67,10 @@ EXTRA: dict[str, set[str]] = {
               "flail", "metalburst",                                                  # effects/batch9a.py
               "healbell", "thrash", "futuresight", "saltcure", "safeguard", "acupressure", "gravapple", "burnup",
               "morningsun"},                                                           # effects/batch9b.py
-    "abilities": {"imposter", "protean", "libero",                              # effects/batch_copy.py
+    "abilities": {"toxicboost", "transistor", "dragonsmaw", "waterveil", "watercompaction", "specialorder",
+                  "stormdrain", "download", "commander", "costar", "slowstart",     # Reg M-D (batch_md)
+                  "colorchange", "battlebond", "opportunist",
+                  "imposter", "protean", "libero",                              # effects/batch_copy.py
                   "magicbounce", "queenlymajesty", "sturdy", "stancechange", "parentalbond", "trace", "unaware", "lightningrod", "mirrorarmor", "toxicdebris", "drought", "drizzle", "sandstream", "snowwarning", "electricsurge", "grassysurge", "psychicsurge",
                   "mistysurge", "cloudnine", "intimidate", "pressure", "unnerve", "frisk",    # effects/abilities.py
                   "technician", "toughclaws", "ironfist", "sharpness", "megalauncher", "strongjaw", "reckless",
@@ -98,7 +103,10 @@ EXTRA: dict[str, set[str]] = {
                   "wanderingspirit", "heavymetal", "aromaveil", "tangledfeet", "symbiosis", "illuminate",
                   "slushrush", "mummy", "seedsower", "analytic", "curiousmedicine"},         # effects/batch9c.py
                                                                                               # effects/ability_blocks.py
-    "items": {"kangaskhanite", "lumberry", "sceptilite", "bindingband", "blackbelt", "blackglasses", "charcoal", "dragonfang", "fairyfeather", "hardstone", "magnet", "metalcoat",
+    "items": {"choiceband", "choicespecs", "assaultvest", "flameorb", "toxicorb", "weaknesspolicy",  # Reg M-D (batch_md)
+              "adrenalineorb", "mirrorherb",
+              "latiasite", "latiosite", "heatranite",
+              "kangaskhanite", "lumberry", "sceptilite", "bindingband", "blackbelt", "blackglasses", "charcoal", "dragonfang", "fairyfeather", "hardstone", "magnet", "metalcoat",
               "miracleseed", "mysticwater", "nevermeltice", "poisonbarb", "sharpbeak", "silkscarf", "silverpowder",
               "softsand", "spelltag", "twistedspoon", "lifeorb", "expertbelt", "leftovers", "rockyhelmet",
               "focussash", "lightclay", "heatrock", "damprock", "smoothrock", "icyrock", "terrainextender",
@@ -114,7 +122,8 @@ EXTRA: dict[str, set[str]] = {
               "ironball", "shellbell", "leppaberry",                                          # effects/batch8b.py
               "kingsrock", "persimberry"},                                                    # effects/batch9c.py
                                                                                               # effects/items.py
-    "conditions": {"protect", "stall", "wideguard", "quickguard", "tailwind", "trickroom", "reflect", "lightscreen",
+    "conditions": {"commanding", "commanded",                                 # Reg M-D (batch_md Commander)
+                   "protect", "stall", "wideguard", "quickguard", "tailwind", "trickroom", "reflect", "lightscreen",
                    "sunnyday", "raindance", "sandstorm", "snowscape",
                    "electricterrain", "grassyterrain", "psychicterrain", "mistyterrain",
                    "taunt", "choicelock", "followme", "ragepowder", "helpinghand",

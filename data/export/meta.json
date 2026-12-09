@@ -1,12 +1,12 @@
 {
- "ps_commit": "d601443456c795f77c6e4f2b5b459167f2b10a3c",
+ "ps_commit": "dd7a835cdc34cc02cbbfbc5c2e5dd6e21179ed24",
  "mod": "champions",
- "format": "gen9championsvgc2026regmc",
+ "format": "gen9championsvgc2026regmd",
  "exporter": "tools/datagen/export_dex.js",
  "counts": {
   "species": 1586,
   "moves": 938,
-  "abilities": 321,
+  "abilities": 322,
   "items": 587,
   "conditions": 166
  }

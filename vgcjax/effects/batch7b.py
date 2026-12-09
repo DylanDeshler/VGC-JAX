@@ -230,7 +230,8 @@ def after_move_secondary(st, dex, rng, targets, u, move, ons):
     2, dispatched) and the targets' Berserk (ability), and run per target in speedSort order (holder speed; ties:
     target order, a don't-care tie); for one holder Pickpocket (Ability, subOrder 7) precedes Red Card (Item, 8).
     targets i32[NT], ons bool[NT]. One fori_loop body over the targets. Returns (st, rng)."""
-    if aid("pickpocket") <= 0 and iid("redcard") <= 0:
+    from vgcjax.effects import batch_md as BMD
+    if aid("pickpocket") <= 0 and iid("redcard") <= 0 and aid("colorchange") <= 0:
         return st, rng
     targets = jnp.asarray(targets, I32)
     ons = jnp.asarray(ons) & (targets >= 0)
@@ -242,8 +243,11 @@ def after_move_secondary(st, dex, rng, targets, u, move, ons):
         st, rng = carry
         j = perm[i]
         t, on = targets[j], ons[j]
+        # handlers are collected before any runs: a Red Card the holder just got via Pickpocket does not activate
+        rc0 = holds(st, jnp.clip(t, 0, 7), "redcard") if iid("redcard") > 0 else jnp.zeros((), bool)
         st, rng = _pickpocket(st, dex, rng, t, u, move, on)
-        st = _red_card(st, dex, t, u, move, on)
+        st = BMD.color_change(st, dex, t, u, move, on)     # Color Change (Ability, Reg M-D)
+        st = _red_card(st, dex, t, u, move, on & rc0)
         return jax.lax.optimization_barrier((st, rng))
 
     return jax.lax.fori_loop(0, n, body, (st, rng))
@@ -306,7 +310,9 @@ def _red_card(st, dex, t, u, move, on):
         (mget(m.hp, tt) > 0) & (dex.move_category[move] != ids.CAT_STATUS) & mget(m.is_active, u) & \
         (F.can_switch(st, u // 4) > 0) & ~mget(m.force_switch_flag, u) & ~mget(m.force_switch_flag, tt)
     st = IT.use_item(st, tt, go)
-    gd = go & _ab(st, u, "guarddog")
+    from vgcjax.effects import batch_md as BMD           # commanded / commanding onDragOut (priority 2): false
+    cmd = go & BMD.drag_out_blocked(st, u)
+    gd = go & ~cmd & _ab(st, u, "guarddog")
     st = EV.emit(st, gd, EV.EV_ACTIVATE, actor=u, move=aeff("guarddog"))
     m = st.mons
-    return st.replace(mons=m.replace(force_switch_flag=mset(m.force_switch_flag, u, True, go & ~gd)))
+    return st.replace(mons=m.replace(force_switch_flag=mset(m.force_switch_flag, u, True, go & ~gd & ~cmd)))

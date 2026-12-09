@@ -168,6 +168,28 @@ function forceInto(I, team, req, rng) {
 		const t2 = team.map((o, j) => (j === i ? s : o));
 		if (!validator.validateTeam(t2.map(x => ({ ...x, evs: { ...x.evs }, ivs: { ...x.ivs }, moves: [...x.moves] })))) return t2;
 	}
+	// no member can take a required ability / move: replace one by a stage set of a species that can (rare holders,
+	// e.g. Berserk = Drampa only, would otherwise need that species to be drawn by chance)
+	if ((kind === 'ability' || kind === 'move') && I.st && I.st.stage) {
+		const pool = require('./stageteams').stageInfo(I.st.stage).pool;
+		const cands = pool.filter(e => (kind === 'ability' ? e.abilities : e.moves).includes(id) &&
+			!team.some(o => dex.species.get(o.species).num === dex.species.get(e.id).num));
+		if (cands.length) {
+			const e = rng.pick(cands);
+			const sp2 = dex.species.get(e.id);
+			for (const i of order) {
+				if (dex.items.get(team[i].item).megaStone) continue;
+				const mv = rng.shuffle(e.moves.filter(m => m !== id)).slice(0, kind === 'move' ? 3 : 4);
+				if (kind === 'move') mv.push(id);
+				const s = { ...team[i], name: sp2.name, species: sp2.name,
+					ability: dex.abilities.get(kind === 'ability' ? id : rng.pick(e.abilities)).name,
+					moves: mv.map(m => dex.moves.get(m).name),
+					gender: sp2.gender || (sp2.genderRatio && sp2.genderRatio.M === 0 ? 'F' : (team[i].gender === 'F' ? 'F' : 'M')) };
+				const t2 = team.map((o, j) => (j === i ? s : o));
+				if (!validator.validateTeam(t2.map(x => ({ ...x, evs: { ...x.evs }, ivs: { ...x.ivs }, moves: [...x.moves] })))) return t2;
+			}
+		}
+	}
 	return null;
 }
 function poolDTeam(stage, rng, requires, opts = {}) {

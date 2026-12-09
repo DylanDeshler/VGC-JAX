@@ -230,12 +230,11 @@ if FL:
 
 def fairylock_trapped(st, dex, r):
     """fairylock.condition.onTrapPokemon (data/moves.ts:5068-5070), a field handler of runEvent('TrapPokemon') for
-    every active mon: tryTrap() (sim/pokemon.ts tryTrap: runStatusImmunity('trapped'): Ghost types are immune)."""
+    every active mon, fainted ones included: tryTrap() (sim/pokemon.ts tryTrap: runTrappingImmunity: Ghost)."""
     if not FL:
         return jnp.zeros((), bool)
     r = jnp.clip(jnp.asarray(r, I32), 0, 7)
-    immune = TC.status_immune(dex, ids.IMMUNITY_KEYS.index("trapped"), mget(st.mons.types, r))
-    return CO.has_pseudo(st, CO.cid("fairylock")) & ~immune
+    return CO.has_pseudo(st, CO.cid("fairylock")) & ~CO.trapping_immune(st, r)
 
 
 # ================================================================== Attract (data/moves.ts:706-761): the volatile is

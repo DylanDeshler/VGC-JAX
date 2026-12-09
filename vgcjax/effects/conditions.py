@@ -401,6 +401,15 @@ def remove_volatile(st, dex, rng, ref, c, on):
     return st, rng, go
 
 
+def trapping_immune(st, refs):
+    """PS dd7a835 sim/pokemon.ts:2291-2297 runTrappingImmunity (tryTrap, the trapping moves): gen >= 6 and
+    hasType('Ghost') (getTypes: types + addedType). No fainted check, unlike runStatusImmunity. The typechart no
+    longer lists a 'trapped' immunity, so addVolatile('trapped') (runStatusImmunity) has none."""
+    r = jnp.clip(jnp.asarray(refs, I32), 0, 7)
+    m = st.mons
+    return jnp.any(mget(m.types, r) == ids.TYPE_GHOST, axis=-1) | (mget(m.added_type, r) == ids.TYPE_GHOST)
+
+
 def is_semi_invulnerable(st, refs):
     """PS: sim/pokemon.ts:2183-2186 isSemiInvulnerable: fly / bounce / dive / dig / phantomforce / shadowforce /
     Sky Drop volatiles (Reg M-C: Phantom Force, Fly (batch 8b))."""

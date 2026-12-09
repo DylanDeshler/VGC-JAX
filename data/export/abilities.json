@@ -1633,7 +1633,6 @@
    "condition.onModifyAtk",
    "condition.onModifySpA",
    "condition.onStart",
-   "onEnd",
    "onTryHit"
   ]
  },
@@ -5310,6 +5309,25 @@
   "fnKeys": [
    "onAllyTryHitSide",
    "onTryHit"
+  ]
+ },
+ "specialorder": {
+  "affectsFainted": false,
+  "effectType": "Ability",
+  "exists": true,
+  "flags": {},
+  "fullname": "ability: Special Order",
+  "gen": 9,
+  "id": "specialorder",
+  "isNonstandard": "Future",
+  "name": "Special Order",
+  "noCopy": false,
+  "num": 320,
+  "rating": 4,
+  "sourceEffect": "",
+  "suppressWeather": false,
+  "fnKeys": [
+   "onStart"
   ]
  },
  "speedboost": {

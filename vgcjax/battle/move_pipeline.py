@@ -131,14 +131,22 @@ def living_ally(st, u):
     return jnp.where((r >= 0) & (mget(st.mons.hp, r) > 0) & ~mget(st.mons.fainted, r), r, -1)
 
 
-def get_random_target(st, dex, rng, u, move, phase, on):
+def get_random_target(st, dex, rng, u, move, phase, on, tt=None, resolve=False):
     """PS: sim/battle.ts:2506-2538 getRandomTarget. Spread / side targets only make a nominal (don't-care) draw,
-    which the engine does not make (contract §6). Returns (ref | -1, rng)."""
-    tt = dex.move_target[move]
+    which the engine does not make (contract §6). `tt`: the target type when the caller's ActiveMove changed it
+    (resolveAction's [C] Curse 'self'). `resolve` (static): a resolveAction draw, whose randomNormal pick is
+    RANDOM_TARGET_NOEFFECT (never compared; forced by the harness: it is originalTarget for a tracksTarget user) and is
+    drawn quietly. Returns (ref | -1, rng)."""
+    tt = dex.move_target[move] if tt is None else tt
     selfish = _in(tt, (T.TARGET_SELF, T.TARGET_ALL, T.TARGET_ALLYSIDE, T.TARGET_ALLYTEAM, T.TARGET_ADJACENTALLYORSELF))
     ally = living_ally(st, u)
     refs, ok = living_foes(st, u)
+    from vgcjax.effects import batch_md as BMD      # [C] scripts.ts:124-133: foes.filter(!volatiles['commanding'])
+    ok_any = ok
+    ok = ok & ~BMD.is_commanding(st, refs)
     single = _in(tt, SINGLE_TARGET)
+    if resolve:                                     # NOEFFECT: drawn quietly with the nominal ones below
+        single = single & (tt != T.TARGET_RANDOMNORMAL)
     key = C.dkey(st, ids.DK_RANDOM_TARGET, actor=u, subject=C.eff_move(move), ord=phase)
     on = jnp.asarray(on)
     # adjacentAlly: sample(adjacentAllies) (one ally at most in doubles -> degenerate, no draw)
@@ -147,20 +155,23 @@ def get_random_target(st, dex, rng, u, move, phase, on):
     # it sets lastMoveTargetLoc), else the first living foe; never logged or compared
     npick, rng = R.sample_ref(rng, key, refs, ok, active=on & ~selfish & (tt != T.TARGET_ADJACENTALLY) & ~single,
                               quiet=True)
-    foe_pick = jnp.where(jnp.any(ok), jnp.where(single, pick, npick), refs[0])
+    foe_pick = jnp.where(jnp.any(ok_any), jnp.where(single, pick, npick), refs[0])
     out = jnp.where(selfish, u, jnp.where(tt == T.TARGET_ADJACENTALLY, ally, foe_pick))
     return out, rng
 
 
 def get_target(st, dex, rng, u, move, loc, orig, on):
-    """PS: sim/battle.ts:2453-2504 getTarget. Returns (ref | -1, rng)."""
+    """PS: sim/battle.ts:2453-2504 getTarget ([C] data/mods/champions/scripts.ts:45-96: a commanding target counts
+    as absent, like a fainted one). Returns (ref | -1, rng)."""
+    from vgcjax.effects import batch_md as BMD
     tt = dex.move_target[move]
     m = st.mons
     tracks = (dex.move_tracks_target[move] == 1) | _in(mget(m.ability, u), (opt_id('ABILITY_STALWART'), opt_id('ABILITY_PROPELLERTAIL')))
-    orig_ok = (jnp.asarray(orig) >= 0) & mget(m.is_active, orig)
+    orig_ok = (jnp.asarray(orig) >= 0) & mget(m.is_active, orig) & ~BMD.is_commanding(st, orig)
     smart = dex.move_smart_target[move] == 1
     cur = at_loc(st, u, loc)
-    cur_alive = (cur >= 0) & ~mget(m.fainted, cur)
+    cur_cmd = (cur >= 0) & BMD.is_commanding(st, cur)
+    cur_alive = (cur >= 0) & ~mget(m.fainted, cur) & ~cur_cmd
     self_loc = -(position(st, u) + 1)
     # PS :2474-2479: ... && !pokemon.volatiles['twoturnmove'] (iceball / rollout: not in Reg M-C): a charged move
     # whose stored ally slot became the user's own (Ally Switch) falls through to validTargetLoc -> random target
@@ -169,7 +180,7 @@ def get_target(st, dex, rng, u, move, loc, orig, on):
         ~in_twoturn
     futuremove = mflag(dex, move, T.MF_FUTUREMOVE)
     valid = (tt != T.TARGET_RANDOMNORMAL) & valid_target_loc(st, u, loc, tt)
-    tgt_fainted = (cur >= 0) & mget(m.fainted, cur)
+    tgt_fainted = ((cur >= 0) & mget(m.fainted, cur)) | cur_cmd
     tgt_ally = (cur >= 0) & (side_of(cur) == side_of(u))
     need_random = ~(tracks & orig_ok)
     need_random = need_random & ~(smart & cur_alive)
@@ -443,6 +454,15 @@ def boost_v(st, targets, deltas7, on, order=None, primary=False, source=-1, effe
     r = RS.where(hp <= 0, RS.R(RS.NUM, 0), RS.where(~active | ~foe_left, RS.R(RS.BOOL, 0),
                                                     RS.where(success, RS.R(RS.BOOL, 1), RS.R(RS.NULL))))
     st = st.replace(mons=m)
+    # AfterBoost: a foe's Mirror Herb onFoeAfterBoost collects the positive keys (Reg M-D; with the nested Guard Dog /
+    # Defiant / Competitive / Rattled boosts, each its own AfterBoost)
+    from vgcjax.effects import batch_md as BMD
+    if BMD.FOEB:
+        # each nested boost is its own AfterBoost: positive parts are added per boost, never netted against the
+        # main boost (Intimidate -1 then Defiant +2 copies +2)
+        amts = jnp.maximum(capped, 0).at[:, 0].add(jnp.maximum(g_amt, 0)) \
+            .at[jnp.arange(T), rstat].add(jnp.sum(jnp.maximum(pre["react_amt"], 0), axis=1)).at[:, 4].add(jnp.maximum(ra, 0))
+        st = BMD.mirror_herb_foe_after_boost(st, targets, amts, order, effect, go)
     if mir_on:
         # one bouncing target per boost and, for a multi-stat bounce, no TryBoost message on the source: the nested
         # boosts are then exactly PS's per-stat calls (other cases raise ERR_UNSUPPORTED_EFFECT)
@@ -967,7 +987,10 @@ def spread_move_hit(st, dex, rng, cfg, u, move, targets, tvalid, spread, hit_no,
     full = hp2 >= mx2
     heal_amt = (2 * mx2 * heal_n + heal_d) // (2 * heal_d)
     heal_amt = jnp.where((heal_amt > 0) & (heal_amt <= 1), 1, heal_amt)
-    hok = do_heal & ~full & (heal_amt != 0) & (hp2 > 0) & mget(m.is_active, targets) & (hp2 < mx2)
+    # battle.heal's runEvent('TryHeal') (after the move's own full-hp check): Heal Block -> false -> '-fail' source
+    # [still] (PS sim/battle-actions.ts runMoveEffects heal: !d && d !== 0 && d !== null)
+    hblk = do_heal & ~full & (heal_amt != 0) & BD.heal_blocked(st, targets)
+    hok = do_heal & ~full & (heal_amt != 0) & (hp2 > 0) & mget(m.is_active, targets) & (hp2 < mx2) & ~hblk
     new_h = jnp.minimum(mx2, hp2 + heal_amt)
     st = st.replace(mons=m.replace(hp=mset_many(m.hp, targets, new_h, hok)))
     hr = RS.where(heal_amt == 0, RS.R(RS.NUM, 0), RS.where(hok, RS.R(RS.NUM, new_h - hp2), RS.R(RS.BOOL, 0)))
@@ -979,6 +1002,9 @@ def spread_move_hit(st, dex, rng, cfg, u, move, targets, tvalid, spread, hit_no,
     cs_side = jnp.stack([F.can_switch(st, 0) > 0, F.can_switch(st, 1) > 0])
     cs = cs_side[side_of(jnp.clip(targets, 0, 7))]
     css = cs_side[side_of(u)]                     # faint() only queues: canSwitch is unchanged within the loop
+    from vgcjax.effects import batch_md as BMD    # selfSwitch: && !source.volatiles['commanded'] (PS :1350, :1370)
+    cmd_u = BMD.is_commanded(st, u)
+    css = css & ~cmd_u
     mstatus = dex.move_status[move].astype(I32)
     memento = jnp.zeros((), bool)
     ps_fail = jnp.zeros((), bool)
@@ -994,6 +1020,8 @@ def spread_move_hit(st, dex, rng, cfg, u, move, targets, tvalid, spread, hit_no,
         st = EV.emit(st, hok[j], EV.EV_HEAL, actor=targets[j], v1=ph, v2=chh)
         st = EV.emit(st, fail_full[j], EV.EV_FAIL, actor=targets[j], flags=EV.F_HEAL)
         st = EV.attr_last_move(st, fail_full[j], EV.F_STILL)
+        st = EV.emit(st, hblk[j], EV.EV_FAIL, actor=u)
+        st = EV.attr_last_move(st, hblk[j], EV.F_STILL)
         cj = cont[j]
         dj = (did[0][j], did[1][j])
         tj = (tags[j], vals[j])
@@ -1104,7 +1132,7 @@ def spread_move_hit(st, dex, rng, cfg, u, move, targets, tvalid, spread, hit_no,
     did_nothing = ~RS.truthy(da) & ~((da[0] == RS.NUM) & (da[1] == 0)) & ~has_self & (dex.move_selfdestruct[move] == 0)
     # PS :1366-1368: (canSwitch(source.side) || move.id === 'revivalblessing')
     set_flag = on & ~did_nothing & self_switch & ~ps_fail & (mget(m.hp, u) > 0) & \
-        (css | (move == opt_id("MOVE_REVIVALBLESSING")))
+        (css | (move == opt_id("MOVE_REVIVALBLESSING"))) & ~cmd_u
     st = st.replace(mons=m.replace(switch_flag=mset(m.switch_flag, u, move + 2, set_flag)))
     tv = tv & RS.hit_or_zero((tags, vals))
 
@@ -1175,6 +1203,7 @@ def spread_move_hit(st, dex, rng, cfg, u, move, targets, tvalid, spread, hit_no,
         tmsgs.append(msg)
     m = st.mons
     cur_u = mget(m.boosts, u).astype(I32)
+    cur_u0 = cur_u
     base_u = (mget(m.hp, u) > 0) & mget(m.is_active, u) & (st.sides.pokemon_left[1 - side_of(u)] > 0)
     up = down = applied = jnp.zeros((), bool)
     smsgs = {}
@@ -1193,6 +1222,10 @@ def spread_move_hit(st, dex, rng, cfg, u, move, targets, tvalid, spread, hit_no,
                   stats_raised_this_turn=mset(m.stats_raised_this_turn, u, True, up),
                   stats_lowered_this_turn=mset(m.stats_lowered_this_turn, u, True, down))
     st = st.replace(mons=m)
+    from vgcjax.effects import batch_md as BMD          # the self boosts' AfterBoost: a foe's Mirror Herb
+    if BMD.FOEB:
+        st = BMD.mirror_herb_foe_after_boost(st, jnp.asarray(u, I32)[None], (cur_u - cur_u0)[None], None,
+                                             C.eff_move(move), applied)
     # secondary status per secondary index, every target at once (k = 0 then 1: both may hit one target)
     sec_msgs = []
     for k in range(2):
@@ -1234,7 +1267,19 @@ def spread_move_hit(st, dex, rng, cfg, u, move, targets, tvalid, spread, hit_no,
     # 6. forceSwitch -> forceSwitchFlag (HOOK DragOut)
     m = st.mons
     go6 = tv & force_sw & (mget(m.hp, targets) > 0) & (mget(m.hp, u) > 0) & cs
-    # runEvent('DragOut', target, source, move): Guard Dog -> '-activate' target 'ability: Guard Dog', null
+    # runEvent('DragOut', target, source, move): commanded / commanding (priority 2) -> false: a Status move
+    # '-fail' source [still], damage[i] = false (PS :1421-1425); then Guard Dog -> '-activate' target 'ability: Guard
+    # Dog', null
+    from vgcjax.effects import batch_md as BMD
+    if BMD.CMD:
+        cmd6 = go6 & BMD.drag_out_blocked(st, targets)
+        f6 = cmd6 & (dex.move_category[move] == T.CAT_STATUS)
+        for j in range(NT):
+            st = EV.emit(st, f6[j], EV.EV_FAIL, actor=u)
+            st = EV.attr_last_move(st, f6[j], EV.F_STILL)
+        tags, vals = jnp.where(f6, RS.BOOL, tags), jnp.where(f6, 0, vals)
+        tv = tv & ~f6                                        # PS :1167-1169: a false damage drops the target
+        go6 = go6 & ~cmd6
     gd = go6 & (mget(m.ability, jnp.clip(targets, 0, 7)) == opt_id("ABILITY_GUARDDOG"))
     for j in range(NT):
         st = EV.emit(st, gd[j], EV.EV_ACTIVATE, actor=targets[j], move=T.ABILITY_BASE + opt_id("ABILITY_GUARDDOG") - 1)
@@ -1264,6 +1309,8 @@ def spread_move_hit(st, dex, rng, cfg, u, move, targets, tvalid, spread, hit_no,
         st = BF.illusion_damaging_hit(st, targets[j], damaged[j])     # Illusion onDamagingHit (ability)
         st, rng = B9C.damaging_hit(st, dex, rng, targets[j], damaged[j], u, move)   # Seed Sower / Mummy / W. Spirit
         st = BF.air_balloon_pop(st, targets[j], damaged[j])           # Air Balloon onDamagingHit (item: subOrder 8)
+        from vgcjax.effects import batch_md as BMD                     # Weakness Policy onDamagingHit (item)
+        st = BMD.weakness_policy(st, targets[j], damaged[j], dmsgs[0][j], dmsgs[1][j])
         st, rng = AR.poison_touch(st, dex, rng, targets[j], damaged[j], u, move, hit_no, u_ab=u_ab0)  # onSource last
         return st, rng
     st, rng = jax.lax.fori_loop(0, NT, _dh_target, (st, rng))
@@ -1419,6 +1466,9 @@ def move_begin_front(st, dex, rng, cfg, side, b, move_slot, move_id, target_loc,
     from vgcjax.effects import disables as DS
     st, rng = DS.choice_lock(st, dex, rng, u, move, go_rm & ~is_struggle, bounced=bnc)
     a_type, a_bp, a_acc = modified_type_bp(st, dex, u, target, move, source_effect)
+    m = st.mons                                    # lastMoveUsed is the ActiveMove: its type after ModifyType
+    st = st.replace(mons=m.replace(last_move_used_type=mset(
+        m.last_move_used_type, u, jnp.where(is_struggle, T.TYPE_TYPELESS, a_type).astype(I8), go_rm)))
     from vgcjax.effects import move_callbacks as MC
     # Stance Change onModifyMove (priority 1): an Aegislash using a damaging move (or King's Shield) changes to
     # Aegislash-Blade (Aegislash) -> formeChange (setSpecies, '-formechange' X forme: the traces show no '[from]',
@@ -1767,7 +1817,14 @@ def move_end(st, dex, rng, cfg):
     pb = parental_bond(st, dex, u, move, ex.spread_hit)
     st = EV.emit(st, run_rest & ((mh[0] > 0) | pb | BD.is_beat_up(move)) & (dex.move_smart_target[move] != 1) &
                  ~(pb & (hit_count == 1)), EV.EV_HITCOUNT, actor=targets[0], v1=hit_count)
-    st = apply_recoil(st, dex, u, move, ex.total, run_rest & (ex.total > 0))
+    # applyRecoilDamage when move.totalDamage, or (PS dd7a835, sim/battle-actions.ts) Struggle with a target whose
+    # damage[i] is 0 (its last hit result was not a nonzero number: damage[i] = md === true || !md ? 0 : md)
+    # targetsCopy[i] truthy ([C] scripts.ts:642, before the smartTarget reset at :646-648): not set to false, nor to
+    # null by a Substitute hit (whose own applyRecoilDamage the substitute condition already ran)
+    zero_t = tv & ~RS.is_false((ex.lt, ex.lv)) & ~ex.sub_null & \
+        ~(RS.is_num((ex.lt, ex.lv)) & (ex.lv != 0))
+    sr = (dex.move_struggle_recoil[move] == 1) & jnp.any(zero_t) & ~ex.null_damage
+    st = apply_recoil(st, dex, u, move, ex.total, run_rest & ((ex.total > 0) | sr))
     # gotAttacked / timesAttacked
     m = st.mons
     # [C] scripts.ts:560-565: only targets still in targetsCopy after the LAST hit (a substitute hit nulls it: not
@@ -1847,6 +1904,10 @@ def move_end(st, dex, rng, cfg):
     from vgcjax.effects import move_callbacks as MC_
     sup = MC_.sheer_force(st, dex, u, move)[0]                         # PS :600 !battle.suppressingSecondaries()
     sup = sup | mflag(dex, move, T.MF_FUTUREMOVE)                      # PS :600 && !move.flags['futuremove']
+    # singleEvent('AfterMoveSecondarySelf', move) first (PS :606): Order Up (Reg M-D, effects/batch_md.py)
+    from vgcjax.effects import batch_md as BMD
+    if BMD.CMD and opt_id("MOVE_ORDERUP") > 0:
+        st = BMD.order_up(st, dex, u, result & ~sup & (move == opt_id("MOVE_ORDERUP")))
     # Magician (priority 0) before Life Orb (-1); a stolen item's handler was not collected (the user held none)
     from vgcjax.effects import batch_reactive as BR
     st, rng, stole = BR.magician(st, dex, rng, u, move, targets, kept, result & ~sup)

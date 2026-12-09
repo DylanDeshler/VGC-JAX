@@ -196,4 +196,8 @@ def sub_blocks(st, dex, u, move, targets):
     ally = (t // 4) == (jnp.clip(u, 0, 7) // 4)
     from vgcjax.effects import ability_mods as AM
     infil = ((move == pp) & ally) | AM.infiltrates(st, u)              # Infiltrator onModifyMove: move.infiltrates
+    # Stalwart onModifyMove (Champions, PS dd7a835): move.flags.bypasssub = 1
+    sw = ids.ABILITIES.index("stalwart") if "stalwart" in ids.ABILITIES else -1
+    if sw > 0:
+        bypass = bypass | (mget(st.mons.ability, jnp.clip(jnp.asarray(u, jnp.int32), 0, 7)) == sw)
     return CO.has_volatile(st, t, _SUB) & (jnp.asarray(targets) != u) & (jnp.asarray(targets) >= 0) & ~bypass & ~infil

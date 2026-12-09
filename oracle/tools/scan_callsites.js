@@ -25,7 +25,7 @@ const FILES = [
 const PAT = /\b(?:this\.battle\.|this\.|battle\.|this\.prng\.|prng\.)(random|randomChance|sample|shuffle|speedSort)\(/g;
 // Definitions / wrappers to skip (they are the PRNG plumbing itself)
 const SKIP_LINES = new Set([
-	'sim/battle.ts:348', 'sim/battle.ts:353', 'sim/battle.ts:357',
+	'sim/battle.ts:358', 'sim/battle.ts:363', 'sim/battle.ts:367',
 ]);
 
 function enclosing(lines, idx, file) {

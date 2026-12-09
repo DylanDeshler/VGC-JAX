@@ -172,6 +172,8 @@ def _mon(m, s, b, p, sheet):
     w("speed", p.get("speed", 0))
     w("last_move", _move_id(p.get("lastMove")))
     w("last_move_used", _move_id(p.get("lastMoveUsed")))
+    from vgcjax.core.dex import load_tables_np                    # base type (the snapshot has no ModifyType info)
+    w("last_move_used_type", int(load_tables_np()["move_type"][_move_id(p.get("lastMoveUsed"))]))
     w("last_move_target_loc", p.get("lastMoveTargetLoc") or 0)
     w("move_this_turn", _move_id(p.get("moveThisTurn")))
     w("move_this_turn_result", MR.get(p["moveThisTurnResult"], S.MR_UNDEF) if "moveThisTurnResult" in p else S.MR_UNDEF)

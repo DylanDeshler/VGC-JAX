@@ -48,7 +48,8 @@ def _vol(st, r, name):
 
 
 def _trap_immune(st, dex, r):
-    """runStatusImmunity('trapped') (sim/pokemon.ts:2290-2310): dex.getImmunity('trapped') -> Ghost types."""
+    """runStatusImmunity('trapped') (sim/pokemon.ts:2299-2310): dex.getImmunity('trapped') (the PS dd7a835 typechart
+    has no 'trapped' immunity: always false; tryTrap uses CO.trapping_immune)."""
     from vgcjax.core import typechart as TC
     return TC.status_immune(dex, ids.IMMUNITY_KEYS.index("trapped"), mget(st.mons.types, jnp.clip(r, 0, 7)))
 
@@ -162,6 +163,9 @@ if mid("bellydrum") > 0:
                       stats_lowered_this_turn=mset(m.stats_lowered_this_turn, t, True, changed & contrary))
         st = st.replace(mons=m)
         st = EV.emit(st, changed, EV.EV_SETBOOST, actor=t, v1=0, v2=new, move=meff("bellydrum"))
+        from vgcjax.effects import batch_md as BMD      # AfterBoost: a foe's Mirror Herb
+        st = BMD.mirror_herb_foe_after_boost(st, jnp.asarray(t, I32)[None], jnp.zeros((1, 7), I32).at[0, 0].set(
+            new - atk), None, meff("bellydrum"), changed)
         st = EV.emit(st, go & ~changed, EV.EV_BOOST, actor=t, v1=0, v2=0, flags=EV.F_UNBOOST)
         return hc.ret(RS.R(RS.BOOL, 0), fail), st, rng
 
@@ -186,10 +190,11 @@ if mid("noretreat") > 0 and has("noretreat") and has("trapped"):
 
 
 def trapped_volatile(st, dex, r):
-    """trapped.onTrapPokemon (data/conditions.ts:211-213): tryTrap() -> pokemon.trapped = true unless Ghost."""
+    """trapped.onTrapPokemon (data/conditions.ts:211-213): tryTrap() -> pokemon.trapped = true unless Ghost
+    (runTrappingImmunity)."""
     if not has("trapped"):
         return jnp.zeros((), bool)
-    return _vol(st, r, "trapped") & ~_trap_immune(st, dex, r)
+    return _vol(st, r, "trapped") & ~CO.trapping_immune(st, r)
 
 
 # ------------------------------------------------------------------ Destiny Bond (data/moves.ts:3482-3524)

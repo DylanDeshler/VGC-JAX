@@ -31,6 +31,22 @@
   30 GB box (killed to protect a shared job): run evals in a separate process or shrink eval shapes before a long
   run; belief/overflow ~0.47 (the per-decision update budget, sticky per battle); throughput needs larger batches.
 
+## Status 2026-12-03 (Reg M-D port, branch reg-md; ADR-109)
+- Target: PS dd7a835, format gen9championsvgc2026regmd (M-C preserved at tag regmc-final). Call sites re-anchored
+  (51 remapped, 3 new Champions getRandomTarget sites), data regenerated (NS 430, NM 522, NA 230, NI 179, NC 107).
+- New content: Choice Band / Specs, Assault Vest, Flame / Toxic Orb, Weakness Policy, Adrenaline Orb, Mirror Herb;
+  Storm Drain, Download, Special Order, Water Compaction, Toxic Boost, Transistor, Dragon's Maw, Commander (+ Order
+  Up, commanding / commanded), Costar, Color Change, Slow Start, Battle Bond, Opportunist; Crush Grip, Dragon Energy,
+  Magma Storm, Thunder Cage, Conversion. Changed mechanics: Flash Fire (no onEnd), Stalwart bypasssub, Struggle recoil
+  rule, runTrappingImmunity (Ghost via hasType; fainted actives trapped by Fairy Lock).
+- All Reg M-D catalogue additions implemented (incl. Conversion 2 via ADR-110's MOVE_CONVERSION2_TYPE draw kind, and
+  Doodle). M-D usage stats not published yet (Smogon 2026-11 has M-C only).
+- Verification (r7i, traces/mdall2 = M-D corpora + all md_specs, per-file 25): 6244/6250; the 6 fixed (roost typeWas
+  projection, Heal Block on heal-move targets, Encore re-resolve of Curse / randomNormal, ADR-111 NOEFFECT forcing for
+  Stalwart) -> those 6 corpora 360/360 clean. Oracle fix: context.js wrapped prototype methods, dropping the Champions
+  getTarget / getRandomTarget overrides (Commander redirection).
+- Engine ops 693k (slim) -> 892k with the M-D content (Mirror Herb / Opportunist via a pending foe-boost buffer).
+
 ## Milestone / task
 M0 — Foundations (O, E) — done except M0.6 launchd agents and M0.7 pool-B sampler (infrastructure; not blocking)
 - M0.1 repo layout — done (research/dex/raw *copied*, not moved, to data/raw/ so research/ stays reproducible)

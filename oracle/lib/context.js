@@ -52,15 +52,14 @@ function install(battle) {
 	const ctx = new Ctx();
 	// non-enumerable so State.serializeBattle ignores it (it throws on class instances)
 	Object.defineProperty(battle, '__ctx', { value: ctx, enumerable: false, configurable: true });
-	const B = Object.getPrototypeOf(battle);
 
-	const runAction = B.runAction;
+	const runAction = battle.runAction;
 	battle.runAction = function (action) {
 		if (ctx.turnSeen !== this.turn) { ctx.turnSeen = this.turn; ctx.actionIdx = 0; }
 		ctx.action = action; ctx.actionIdx++;
 		return runAction.call(this, action);
 	};
-	const getTarget = B.getTarget;
+	const getTarget = battle.getTarget; // the instance's (a mod's Scripts override, e.g. [C] getTarget) else the prototype's
 	battle.getTarget = function (pokemon, move, targetLoc, originalTarget) {
 		const prev = ctx.inGetTarget; ctx.inGetTarget = true;
 		try { return getTarget.call(this, pokemon, move, targetLoc, originalTarget); } finally { ctx.inGetTarget = prev; }
@@ -71,30 +70,30 @@ function install(battle) {
 		try { return resolveAction.call(this, action, midTurn); } finally { ctx.inResolve = prev; }
 	};
 
-	const runEvent = B.runEvent;
+	const runEvent = battle.runEvent;
 	battle.runEvent = function (eventid, target, source, sourceEffect, relayVar, onEffect, fastExit) {
 		ctx.lastT[eventid] = target; ctx.lastS[eventid] = source; ctx.lastEventId = eventid; ctx.eventsSinceField++;
 		return runEvent.call(this, eventid, target, source, sourceEffect, relayVar, onEffect, fastExit);
 	};
 
-	const fieldEvent = B.fieldEvent;
+	const fieldEvent = battle.fieldEvent;
 	battle.fieldEvent = function (eventid, targets) {
 		const prev = ctx.fieldEvent; const prevN = ctx.eventsSinceField;
 		ctx.fieldEvent = eventid; ctx.eventsSinceField = 0;
 		try { return fieldEvent.call(this, eventid, targets); } finally { ctx.fieldEvent = prev; ctx.eventsSinceField = prevN; }
 	};
-	const eachEvent = B.eachEvent;
+	const eachEvent = battle.eachEvent;
 	battle.eachEvent = function (eventid, effect, relayVar) {
 		const prev = ctx.eachEvent; ctx.eachEvent = eventid;
 		try { return eachEvent.call(this, eventid, effect, relayVar); } finally { ctx.eachEvent = prev; }
 	};
-	const getRandomTarget = B.getRandomTarget;
+	const getRandomTarget = battle.getRandomTarget;
 	battle.getRandomTarget = function (pokemon, move) {
 		const pp = ctx.rtPokemon; const pm = ctx.rtMove;
 		ctx.rtPokemon = pokemon; ctx.rtMove = move;
 		try { return getRandomTarget.call(this, pokemon, move); } finally { ctx.rtPokemon = pp; ctx.rtMove = pm; }
 	};
-	const getRandomSwitchable = B.getRandomSwitchable;
+	const getRandomSwitchable = battle.getRandomSwitchable;
 	battle.getRandomSwitchable = function (side) {
 		ctx.swSide = side;
 		try { return getRandomSwitchable.call(this, side); } finally { ctx.swSide = null; }

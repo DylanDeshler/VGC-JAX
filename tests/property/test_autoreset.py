@@ -26,8 +26,15 @@ def test_rollout():
         es, out, stats = jax.vmap(env.step)(es, acts, ks[:, 1])
         return (es, out), (stats, out.reward, out.error_flags)
 
-    (es, out), (stats, rew, err) = jax.jit(lambda c, ks: jax.lax.scan(one, c, ks))((es, out), jax.random.split(
-        jax.random.PRNGKey(1), T))
+    # one jitted step looped from Python (as train/ppo.py's split trainer does): compiling the engine inside a T-step
+    # lax.scan took the CPU compiler hours at ~0.9M engine ops; one step compiles in the usual tens of minutes
+    step = jax.jit(one)
+    carry, outs = (es, out), []
+    for k in jax.random.split(jax.random.PRNGKey(1), T):
+        carry, o = step(carry, k)
+        outs.append(o)
+    (es, out) = carry
+    stats, rew, err = jax.tree_util.tree_map(lambda *xs: jnp.stack(xs), *outs)
     done = np.asarray(stats.done)
     assert done.sum() >= B          # most battles finish within 60 steps
     assert np.all(np.asarray(err) == 0)

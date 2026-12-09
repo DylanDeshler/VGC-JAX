@@ -179,6 +179,10 @@ def _start_msg(hc, st, name):
     is_move = (eff >= ids.MOVE_BASE) & (eff < ids.MOVE_BASE + len(ids.MOVES) - 1)
     is_ability = (eff >= ids.ABILITY_BASE) & (eff < ids.ABILITY_BASE + len(ids.ABILITIES) - 1)
     flags = jnp.where(is_ability, EV.F_FROM_ABILITY, jnp.where(is_move & (name == "slp"), EV.F_FROM_MOVE, 0))
+    # brn / tox onStart (data/conditions.ts): Flame Orb / Toxic Orb -> '[from] item: X'
+    orb = {"brn": "flameorb", "tox": "toxicorb"}.get(name)
+    if orb and getattr(ids, f"ITEM_{orb.upper()}", -1) > 0:
+        flags = jnp.where(eff == ids.ITEM_BASE + getattr(ids, f"ITEM_{orb.upper()}") - 1, EV.F_FROM_ITEM, flags)
     return EV.emit(st, True, EV.EV_STATUS, actor=hc.target, move=CO.eff(name), v1=jnp.where(flags > 0, eff, -1),
                    flags=flags)
 

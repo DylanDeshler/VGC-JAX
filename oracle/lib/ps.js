@@ -7,7 +7,8 @@ const PS_ROOT = path.resolve(process.env.PS_ROOT || path.join(__dirname, '..', '
 if (!fs.existsSync(`${PS_ROOT}/dist/sim/index.js`)) throw new Error(`PS build not found at ${PS_ROOT}; run \`make oracle\``);
 const sim = require(`${PS_ROOT}/dist/sim`);
 const { State } = require(`${PS_ROOT}/dist/sim/state`);
-const FORMAT = 'gen9championsvgc2026regmc';
+// the conformance target (ADR-109: Reg M-D); VGC_FORMAT=gen9championsvgc2026regmc reproduces the M-C target
+const FORMAT = process.env.VGC_FORMAT || 'gen9championsvgc2026regmd';
 
 module.exports = {
 	PS_ROOT, FORMAT, State,

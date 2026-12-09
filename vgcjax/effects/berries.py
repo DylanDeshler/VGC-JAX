@@ -115,7 +115,7 @@ def update(st, dex, rng, on):
     if iid("sitrusberry") <= 0 and iid("lumberry") <= 0 and aid("trace") <= 0 and aid("cutecharm") <= 0 and \
             aid("limber") <= 0 and \
             iid("chestoberry") <= 0 and iid("leppaberry") <= 0 and \
-            not BF.ACTIVE:
+            not BF.ACTIVE and aid("commander") <= 0:
         return st, rng
     on = jnp.asarray(on)
     act = st.sides.active.reshape(4).astype(I32)
@@ -148,6 +148,8 @@ def update(st, dex, rng, on):
         st = AB_.status_cure_update(st, r, on_i)                         # Limber / Insomnia / ... onUpdate
         st, rng = AB_.volatile_cure_update(st, dex, rng, r, on_i)        # Own Tempo / Oblivious onUpdate
         st, rng = BF.update_ability(st, dex, rng, r, on_i)          # Disguise
+        from vgcjax.effects import batch_md as BMD_                     # Commander onUpdate (Reg M-D)
+        st, rng = BMD_.commander_update(st, dex, rng, r, on_i)
         m = st.mons
         hp = mget(m.hp, r).astype(I32)
         if iid("sitrusberry") > 0:
