@@ -16,6 +16,13 @@ incrementally by byte offset and serves a JSON API plus the static frontend in t
   GET /api/diags?run=<id>                every evaluation's compact summary (loaders.summarize_diag: Elo fit at that
                                          eval, eval results, league + PFSP weights / entropy, top species usage) and
                                          `evals`: per (update, opponent) results with Wilson 95% CIs
+  GET /api/replays?run=<id>&<filters>    replays/index.jsonl rows matching update_min / update_max, opponent, outcome,
+                                         turns_min / turns_max, end_reason, errors=1, species, swing_min (newest
+                                         first) + facets over all rows (train/dash/replay.py query)
+  GET /api/replay?run=<id>&id=<battle>   one battle materialised to battle.json (train/dash/replay.py; cached next to
+                                         its npz)
+  GET /api/replay_belief?run=<id>        Bo1 belief calibration over the captured battles (true-skeleton posterior
+                                         by turn, top-skeleton reliability)
 
 Run ids are run directories relative to --runs ('/'-separated). Non-finite floats are sent as null.
 
@@ -38,6 +45,8 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspa
 
 from train.dash import alerts as AL  # noqa: E402
 from train.dash import loaders as L  # noqa: E402
+from train.dash import replay as RPL  # noqa: E402
+from train import replays as RP  # noqa: E402
 
 WEB = os.path.join(os.path.dirname(os.path.abspath(__file__)), "web")
 SPARK_POINTS = 40
@@ -165,9 +174,11 @@ class Handler(BaseHTTPRequestHandler):
             sys.stderr.write("%s - %s\n" % (self.address_string(), fmt % args))
 
     # ---- responses
-    def _send(self, code, body, ctype, cache="no-store"):
+    def _send(self, code, body, ctype, cache="no-store", encoding=None):
         self.send_response(code)
         self.send_header("Content-Type", ctype)
+        if encoding:
+            self.send_header("Content-Encoding", encoding)
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Cache-Control", cache)
         self.send_header("X-Content-Type-Options", "nosniff")
@@ -177,6 +188,9 @@ class Handler(BaseHTTPRequestHandler):
 
     def _json(self, obj, code=200):
         body = json.dumps(L.sanitize(obj), separators=(",", ":"), allow_nan=False).encode()
+        if len(body) > 64 * 1024 and "gzip" in (self.headers.get("Accept-Encoding") or ""):
+            import gzip
+            return self._send(code, gzip.compress(body, 5), "application/json", encoding="gzip")
         self._send(code, body, "application/json")
 
     def _err(self, code, msg):
@@ -244,6 +258,29 @@ class Handler(BaseHTTPRequestHandler):
                 return self._err(400, "update must be an integer")
             d = L.read_json(os.path.join(s.path(rid), "diagnostics", f"diag_{upd}.json"))
             return self._json(d) if d is not None else self._err(404, f"no diagnostics at update {upd}")
+        if name == "replays":
+            rows = RP.read_index(s.path(rid))
+            sel = RPL.query(rows, q)
+            sel.sort(key=lambda r: (-r["update"], r["opponent"], r["env"]))
+            return self._json(dict(rows=sel, total=len(rows), facets=RPL.facets(rows)))
+        if name == "replay":
+            bid = q.get("id", "")
+            row = next((r for r in RP.read_index(s.path(rid)) if r["id"] == bid), None)
+            if row is None:
+                return self._err(404, f"no replay {bid!r}")
+            root = os.path.realpath(os.path.join(s.path(rid), RP.REPLAYS))
+            path = os.path.realpath(os.path.join(root, row["file"]))
+            if not path.startswith(root + os.sep) or not os.path.isfile(path):
+                return self._err(404, f"replay file missing for {bid!r} (pruned?)")
+            if path.endswith(".battle.json"):                   # pre-built (train/dash/oracle_fixture.py)
+                with open(path) as f:
+                    b = json.load(f)
+            else:
+                b = RPL.cached(path)
+            b["meta"].update({k: row[k] for k in ("id", "file") if k in row})
+            return self._json(b)
+        if name == "replay_belief":
+            return self._json(RPL.belief_calibration(s.path(rid), RP.read_index(s.path(rid))))
         return self._err(404, f"unknown endpoint {name!r}")
 
     # ---- static files (train/dash/web only)
@@ -257,7 +294,9 @@ class Handler(BaseHTTPRequestHandler):
             ctype = "text/javascript"
         with open(full, "rb") as f:
             body = f.read()
-        cache = "max-age=86400" if "/vendor/" in full else "no-cache"
+        # vendor code and the replay viewer's sprites / dex data are browser-cached (fetched once per browser)
+        cache = "max-age=604800" if "/assets/sprites/" in full else "max-age=86400" if (
+            "/vendor/" in full or "/assets/" in full) else "no-cache"
         self._send(200, body, ctype + ("; charset=utf-8" if ctype.startswith("text/") else ""), cache)
 
 

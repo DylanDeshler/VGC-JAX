@@ -83,3 +83,27 @@ def test_errors_and_static_confinement(server):
     assert _code(base, "/api/diag?run=grp/r1&update=3") == 404
     assert _code(base, "/index.html") == 200
     assert _code(base, "/../serve.py") == 404 and _code(base, "/%2e%2e/serve.py") == 404
+
+
+def test_replay_api(server):
+    """/api/replays (index query + facets) and /api/replay (a pre-built battle.json; path confinement, pruned files)."""
+    base, run = server
+    d = run / "replays" / "u4"
+    d.mkdir(parents=True)
+    rows = [dict(id=f"u4-random-e{i}", update=4, opponent="random", opp_kind=0, env=i, learner_seat=i % 2,
+                 outcome="win" if i else "loss", turns=5 + i, steps=9, end_reason="ko", err_flags=0, errors=[],
+                 events_overflow=0, team_l=["garchomp"], team_o=["kingambit"], max_value_swing=0.2,
+                 file=f"u4/u4-random-e{i}.battle.json") for i in range(3)]
+    rows.append(dict(rows[0], id="evil", file="../../config.json"))
+    with open(run / "replays" / "index.jsonl", "w") as f:
+        f.writelines(json.dumps(r) + "\n" for r in rows)
+    (d / "u4-random-e1.battle.json").write_text(json.dumps(dict(meta=dict(id="u4-random-e1"), steps=[], boards=[])))
+    r = _get(base, "/api/replays?run=grp/r1&outcome=win")
+    assert [x["id"] for x in r["rows"]] == ["u4-random-e1", "u4-random-e2"] and r["total"] == 4
+    assert r["facets"]["opponents"] == ["random"]
+    b = _get(base, "/api/replay?run=grp/r1&id=u4-random-e1")
+    assert b["meta"]["id"] == "u4-random-e1" and b["meta"]["file"] == "u4/u4-random-e1.battle.json"
+    assert _code(base, "/api/replay?run=grp/r1&id=u4-random-e2") == 404          # pruned / missing file
+    assert _code(base, "/api/replay?run=grp/r1&id=evil") == 404                  # outside replays/
+    assert _code(base, "/api/replay?run=grp/r1&id=nope") == 404
+    assert _get(base, "/api/replay_belief?run=grp/r1")["battles"] == 0
