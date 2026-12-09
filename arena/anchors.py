@@ -70,7 +70,8 @@ def ckpt_player(spec: str) -> str:
     if not upd:
         import glob
         import re
-        us = [int(re.findall(r"params_(\d+)", f)[0]) for f in glob.glob(os.path.join(run, "params_*.msgpack"))]
+        files = glob.glob(os.path.join(run, "params_*.msgpack")) + glob.glob(os.path.join(run, "elo", "params_*.msgpack"))
+        us = [int(re.findall(r"params_(\d+)", f)[0]) for f in files]
         upd = str(max(us)) if us else "last"
     return f"ckpt:{os.path.basename(os.path.normpath(run))}/{upd}"
 

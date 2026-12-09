@@ -1,7 +1,8 @@
 """The policy side of the arena client: a checkpoint (or a random init) of train/policy.py, jitted at batch 1 on CPU.
 
     agent = PolicyAgent.load("runs/pilot/ppo", update=5000)      # params_5000.msgpack + config.json
-    agent = PolicyAgent.load("runs/pilot/ppo")                   # latest params_*.msgpack (else ckpt.msgpack)
+    agent = PolicyAgent.load("runs/pilot/ppo")                   # latest params_*.msgpack (run dir or its elo/
+                                                                 # snapshots; else ckpt.msgpack)
     agent = PolicyAgent.random(d_model=64, depth=2, n_heads=4, bo1=True, seed=0)
 
 The model is rebuilt from the run's config.json (d_model / depth / n_heads / mlp_ratio / vocab_headroom / bo1 / priors /
@@ -121,10 +122,14 @@ class PolicyAgent:
         model = cls.build_model(config)
         template = model.init(jax.random.PRNGKey(0), cls.sample_obs(config))
         if params_path is None:
+            # params_<u>.msgpack of the run (keep_ckpt_every) or of its Elo book (every eval: {run}/elo/)
             if update is not None:
                 params_path = os.path.join(run_dir, f"params_{update}.msgpack")
+                if not os.path.exists(params_path):
+                    params_path = os.path.join(run_dir, "elo", f"params_{update}.msgpack")
             else:
-                cands = sorted(glob.glob(os.path.join(run_dir, "params_*.msgpack")),
+                cands = sorted(glob.glob(os.path.join(run_dir, "params_*.msgpack"))
+                               + glob.glob(os.path.join(run_dir, "elo", "params_*.msgpack")),
                                key=lambda p: int(re.findall(r"params_(\d+)", p)[0]))
                 params_path = cands[-1] if cands else os.path.join(run_dir, "ckpt.msgpack")
         raw = serialization.msgpack_restore(open(params_path, "rb").read())
