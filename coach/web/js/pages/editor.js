@@ -125,6 +125,7 @@ function activeAt(dec, k) {
 
 function drawChoices(main) {
   const el = main.querySelector('#right');
+  main.querySelector('#board').style.display = 'none';      // the board is drawn by the manual wizard (analysis shows it per decision)
   const decs = P.decisions.filter((d) => d.turn === view.turn && d.phase !== 'preview');
   const prev = P.decisions.find((d) => d.phase === 'preview');
   const ch = T().choices || {};
