@@ -55,6 +55,10 @@ Recipes (--recipe; any setting can still be overridden; settings left at their s
   smoke       a short real-engine run for a GPU: 256 envs, hall of fame 16, evals every 50 updates
   cpu_smoke   real engine with a tiny batch / model for a big-memory CPU box (compile + end-to-end correctness)
   mock        laptop smoke test on the mock env
+Replays (--replay_n, default 10): each evaluation captures that many of its battles, drawn at random among all of
+them (every opponent's num_envs), with both seats' observations, the step's public events and the learner's (and a
+snapshot opponent's) policy introspection, into {out_dir}/replays/ (train/replays.py; viewer: train/dash). Kept: the
+best snapshot by Elo (latest fit) and the 3 most recent evaluations. Split mode (the default) only.
 Writes {out_dir}/config.json, train_log.jsonl (every --log_interval updates and every eval), diagnostics/diag_<u>.json
 (all metrics, evals, league table, Elo ratings), ckpt.msgpack (full train state; --init_from=resume continues it, envs
 are re-reset) and params_<u>.msgpack every --keep_ckpt_every updates.
@@ -158,6 +162,7 @@ arena_every = 0 # rate the eval snapshot on the arena ladder every this many eva
 arena_games = 60 # game budget per arena rating (adaptive opponents; stops earlier at SE 40)
 arena_ladder = '' # ladder file ('' = arena/ladder.json)
 arena_port = 8791 # local PS server of the arena
+replay_n = 10 # battles captured per evaluation for the dashboard's replay viewer, drawn among all of the evaluation's battles (0 = off; split mode only)
 log_interval = -1
 save_every = -1
 keep_ckpt_every = -1
@@ -193,7 +198,7 @@ assert env in ('real', 'mock') and optimizer in ('muon', 'adamw') and init_from 
 if not out_dir:
     _skip = ('runs_root', 'out_dir', 'init_from', 'recipe', 'total_updates', 'eval_every', 'eval_envs', 'eval_steps', 'elo_recent', 'elo_old',
              'eval_ckpts', 'log_interval', 'save_every', 'keep_ckpt_every', 'seed', 'arena_every', 'arena_games',
-             'arena_ladder', 'arena_port')
+             'arena_ladder', 'arena_port', 'replay_n')
     changed = [f"{k}{v}" for k, v in config.items() if k not in _skip and v != dict(_defaults, **RECIPES[recipe])[k]]
     out_dir = os.path.join(runs_root, 'pilot', '_'.join([recipe] + changed)[:200])
 os.makedirs(os.path.join(out_dir, 'diagnostics'), exist_ok=True)
@@ -204,7 +209,7 @@ import jax
 import jax.numpy as jnp
 import optax
 
-from train import ckpt as CK, elo as ELO, envs as E, policy as P, ppo as PPO, teams as TM
+from train import ckpt as CK, elo as ELO, envs as E, policy as P, ppo as PPO, replays as RP, teams as TM
 
 tmap = jax.tree_util.tree_map
 
@@ -357,9 +362,21 @@ def evaluate(update):
     for path in [x for x in eval_ckpts.split(',') if x]:
         opps.append((os.path.basename(path), 2, tmap(jnp.asarray, CK.load(path, ts.params))))
     res = {}
+    # replay capture: replay_n battles drawn among all of this evaluation's battles (opponents x num_envs)
+    cap_pick = RP.pick(np.random.default_rng([seed, update]), len(opps), trainer.B, replay_n) \
+        if replay_n > 0 and trainer.split else {}
+    n_rep = 0
     for i, (name, kind, p_opp) in enumerate(opps):
-        r = jax.device_get(trainer.evaluate(ts.params, p_opp, jax.random.fold_in(k, i), jnp.asarray(kind, jnp.int32),
-                                            eval_envs, eval_steps))
+        args = (ts.params, p_opp, jax.random.fold_in(k, i), jnp.asarray(kind, jnp.int32), eval_envs, eval_steps)
+        if i in cap_pick:
+            r, cap = trainer.evaluate_capture(*args, RP.pad_idx(cap_pick[i], replay_n))
+            r = jax.device_get(r)
+            try:
+                n_rep += len(RP.write_capture(out_dir, update, name, kind, cap, cap_pick[i]))
+            except Exception as e:  # noqa: BLE001 -- a replay is never worth a crashed run
+                print(f"replay capture vs {name} failed: {type(e).__name__}: {e}")
+        else:
+            r = jax.device_get(trainer.evaluate(*args))
         n = float(r['finished']) * (trainer.B if trainer.split else eval_envs)   # split: num_envs battles
         res[f'eval/{name}/n'] = n
         if n > 0:
@@ -368,9 +385,33 @@ def evaluate(update):
             res[f'eval/{name}/{kk}'] = float(v)
     ratings = book.fit()
     book.write(ratings)
+    if cap_pick:
+        kept = RP.retain(out_dir, ratings)
+        res['replays/captured'] = n_rep
+        res['replays/kept_updates'] = len(kept['kept'])
     res['eval/elo'] = ratings.get(me, float('nan'))
     res['eval/elo_heuristic'] = ratings.get('heuristic', float('nan'))
     return res, ratings
+
+
+LEAD_TOPK = 30
+
+
+def usage_diag(u, since, until):
+    """diag 'usage' (L11): the learner's species usage over the battles finished in updates (since, until]."""
+    if u is None:
+        return None
+    from vgcjax.data import ids
+    vocab, S = trainer.sp_vocab, len(trainer.sp_vocab)
+    name = lambda i: ids.SPECIES[i] if 0 <= i < len(ids.SPECIES) else str(i)  # noqa: E731
+    species = [dict(id=int(vocab[i]), name=name(int(vocab[i])), team=float(u['team'][i]),
+                    brought=float(u['brought'][i]), wins=float(u['wins'][i]))
+               for i in range(S) if vocab[i] != 0 and u['team'][i] > 0]
+    pn, pw = u['pair_n'], u['pair_wins']
+    top = [i for i in np.argsort(-pn, kind='stable')[:LEAD_TOPK] if pn[i] > 0]
+    leads = [dict(a=name(int(vocab[i // S])), b=name(int(vocab[i % S])), n=float(pn[i]), wins=float(pw[i])) for i in top]
+    return dict(since_update=since, until_update=until, episodes=float(u['episodes']), species=species,
+                lead_pairs=leads, lead_pairs_distinct=int((pn > 0).sum()))
 
 
 def fmt(x):
@@ -382,6 +423,7 @@ carry = trainer.init_carry(key, ts)
 start = int(ts.update)
 t_last = time.time()
 last_metrics = None
+usage_since = start
 print(f"compiling train_step (first update) ...")
 heartbeat(start, 'compiling')
 t_c = time.time()
@@ -435,9 +477,15 @@ while not total_updates or u < total_updates:
         trim_host_memory()
         log_line({'update': u, **ev, **host_mem_log()})
         print(f"host memory after eval: {host_rss_gb()}")
+        usage, carry = trainer.take_usage(carry)
+        hw, hg, hu = (np.asarray(x, np.float64) for x in (ts.hof_wins, ts.hof_games, ts.hof_update))
         diag = {'update': u, 'metrics': last_metrics, 'eval': ev, 'elo': ratings,
                 'league': {'hof_update': np.asarray(ts.hof_update).tolist(), 'hof_wins': np.asarray(ts.hof_wins).tolist(),
-                           'hof_games': np.asarray(ts.hof_games).tolist(), 'opp_cur': np.asarray(carry.opp_cur).tolist()}}
+                           'hof_games': np.asarray(ts.hof_games).tolist(), 'opp_cur': np.asarray(carry.opp_cur).tolist(),
+                           'pfsp_p': PPO.pfsp_probs(pcfg, hw, hg, hu, xp=np).tolist(), 'latest_frac': latest_frac,
+                           'sampling': league_sampling},
+                'usage': usage_diag(usage, usage_since, u)}
+        usage_since = u
         with open(os.path.join(out_dir, 'diagnostics', f'diag_{u}.json'), 'w') as f:
             json.dump(diag, f, indent=1)
         if arena is not None:

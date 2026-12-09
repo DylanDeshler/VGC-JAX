@@ -19,3 +19,9 @@ reports/regress/
 # training outputs (train/pilot_ppo.py)
 runs/
 *.msgpack
+
+# dashboard third-party assets (train/dash/fetch_assets.py)
+train/dash/web/vendor/
+
+# replay viewer data + sprites (train/dash/fetch_assets.py; third-party content, never commit)
+train/dash/web/assets/

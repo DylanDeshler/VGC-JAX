@@ -68,6 +68,10 @@ inverts `oracle/lib/protocol.js` (records -> PS protocol lines), round-trip test
 perspective toggle learner / opponent / omniscient), tabs (decision: top actions, value, entropy; belief: top
 skeletons vs truth, SP mean ± std; log: PS-style text, click to seek), timeline scrubber with value and HP-sum strips,
 keyboard stepping, battle picker with filters.
+P3 status (2026-12-08): built and tested on the mock env + oracle-trace fixtures (train/dash/README.md "Replays").
+Capture costs one extra jitted program per eval step on the K-slice; real-env buffers 16.7-17.7 MiB for K = 10 x 160
+steps (eval_shape). Still to verify on a GPU: the real-env capture compiles and runs, engine boards / events /
+belief look right, and the step-events output adds no measurable rollout cost.
 
 ## Alerts (dashboard banner + optional local watcher with macOS notifications)
 red: any non-finite / skipped grad / belief non-finite; engine error bits except turn_cap; stalled (no log > max(10

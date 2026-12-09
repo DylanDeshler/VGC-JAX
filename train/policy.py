@@ -311,8 +311,10 @@ def act(model, params, obs, key, belief=None, greedy=False):
     return action, logp, v
 
 
-def evaluate(model, params, obs, action, belief=None):
-    """(logp, entropy, kl_to_uniform, value) of a stored env action."""
+def evaluate(model, params, obs, action, belief=None, with_stats=False):
+    """(logp, entropy, kl_to_uniform, value) of a stored env action. with_stats: also (is_preview, log_n_legal), the
+    log of the legal-choice count the entropy is bounded by (preview: log #orders; battle: log #slot-A actions +
+    log #slot-B actions given the stored A), for the normalised-entropy diagnostic."""
     h, v, lp_prev, la, qmh = model.apply(params, obs, belief, method=Policy.heads)
     is_prev = obs.meta[0] == 0
     lpp, mp = _masked_logp(lp_prev, obs.masks_preview)
@@ -325,7 +327,49 @@ def evaluate(model, params, obs, action, belief=None):
     logp = jnp.where(is_prev, lpp[p_idx], lpa[a] + lpb[b])
     ent = jnp.where(is_prev, _entropy(lpp, mp), _entropy(lpa, ma) + _entropy(lpb, mb))
     klu = jnp.where(is_prev, _kl_uniform(lpp, mp), _kl_uniform(lpa, ma) + _kl_uniform(lpb, mb))
+    if with_stats:
+        ln = lambda m: jnp.log(jnp.maximum(jnp.sum(m), 1).astype(jnp.float32))  # noqa: E731
+        return logp, ent, klu, v, is_prev, jnp.where(is_prev, ln(mp), ln(ma) + ln(mb))
     return logp, ent, klu, v
+
+
+INTRO_PREVIEW_K = 5     # preview orders kept by introspect
+INTRO_A_K = 3           # slot-A actions whose slot-B distributions introspect evaluates (joint top-k)
+INTRO_JOINT_K = 5
+
+
+def introspect(model, params, obs, action, belief=None):
+    """Policy introspection of one player's decision (replay capture; single obs, vmap outside): the distributions
+    `act` samples from, at the stored env action. Returns a dict:
+      value, is_preview
+      preview_top / preview_top_logp   [5] best preview orders (index into PREVIEW_ORDERS) and log-probs
+      entropy_preview, log_n_preview   entropy of the masked preview distribution and log #legal orders
+      logp_a [29]                      slot-A log-probs (illegal: -inf-like NEG-softmax mass ~ -1e9)
+      logp_b [29]                      slot-B log-probs given the sampled A (action // 29)
+      top_a [3], logp_b_top [3, 29]    the 3 most likely A's and slot B given each (joint top-k)
+      joint_a / joint_b / joint_logp [5]  joint top-5 over (A in top_a) x B
+      entropy, log_n                   the decision's entropy (preview, or slot A + slot B | sampled A) and its bound
+    """
+    h, v, lp_prev, la, qmh = model.apply(params, obs, belief, method=Policy.heads)
+    is_prev = obs.meta[0] == 0
+    lpp, mp = _masked_logp(lp_prev, obs.masks_preview)
+    lpa, ma = _masked_logp(la, slot_a_mask(obs))
+    a = jnp.clip(action // NA, 0, NA - 1)
+    b_mask = lambda aa: obs.masks_slot[1] & obs.masks_pair[aa]  # noqa: E731
+    lpb, mb = _masked_logp(model.apply(params, h, qmh, a, method=Policy.slot_b_logits), b_mask(a))
+    pv_logp, pv_top = jax.lax.top_k(lpp, INTRO_PREVIEW_K)
+    la_top, top_a = jax.lax.top_k(lpa, INTRO_A_K)
+    lpb_top = jax.vmap(lambda aa: _masked_logp(model.apply(params, h, qmh, aa, method=Policy.slot_b_logits),
+                                               b_mask(aa))[0])(top_a)                            # [3, 29]
+    joint = (la_top[:, None] + lpb_top).reshape(-1)
+    j_logp, j_idx = jax.lax.top_k(joint, INTRO_JOINT_K)
+    ln = lambda m: jnp.log(jnp.maximum(jnp.sum(m), 1).astype(jnp.float32))  # noqa: E731
+    ent_p = _entropy(lpp, mp)
+    return dict(value=v, is_preview=is_prev, preview_top=pv_top.astype(jnp.int16), preview_top_logp=pv_logp,
+                entropy_preview=ent_p, log_n_preview=ln(mp), logp_a=lpa, logp_b=lpb, top_a=top_a.astype(jnp.int16),
+                logp_b_top=lpb_top, joint_a=top_a[j_idx // NA].astype(jnp.int16), joint_b=(j_idx % NA).astype(jnp.int16),
+                joint_logp=j_logp, entropy=jnp.where(is_prev, ent_p, _entropy(lpa, ma) + _entropy(lpb, mb)),
+                log_n=jnp.where(is_prev, ln(mp), ln(ma) + ln(mb)))
 
 
 def value_only(model, params, obs, belief=None):

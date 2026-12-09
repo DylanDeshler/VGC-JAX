@@ -46,10 +46,32 @@ import numpy as np
 import optax
 from flax import struct
 
+from vgcjax.battle.state import NE as EV_NE
+from vgcjax.env import actions as A
+
 from train import belief_obs as BO, bots, muon as MU, policy as P
 
 F32, I32 = jnp.float32, jnp.int32
 tmap = jax.tree_util.tree_map
+
+# Episode / behaviour diagnostics (design 13, L8-L12). Metric names are stable (the dashboard reads them); all are
+# on-device sums over the finished battles of one rollout, from the learner seat's point of view:
+#   end/{none,ko,turn_cap,tie,error}   fraction of finished battles by EpisodeStats.end_reason (vgcjax.battle.state
+#                                      END_*; the mock env reports ko / turn_cap)
+#   turns/hist                         counts of finished battles per turn bin: [0,2), [2,4), ..., [38,40), [40,inf)
+#   margin/hist                        counts per learner-minus-opponent remaining mons, -4 .. +4 (9 bins)
+#   margin/winner_left                 mean remaining mons of the winner (decisive battles)
+#   ep/mega_rate, ep/mega_rate_opp     fraction of finished battles in which the learner / opponent mega evolved
+#   team/{meta,mutated,generated}/episodes, .../win_rate   by the learner team's kind (train/teams.py)
+#   entropy_norm                       sum entropy / sum log #legal (1 = uniform over the legal choices)
+#   entropy_preview, entropy_battle (+ entropy_norm_preview / entropy_norm_battle)   the team-preview / battle split
+#   grad_clip_frac                     fraction of applied minibatches whose gradient norm exceeded max_grad_norm
+# Species usage (L11) is accumulated on device in Carry.usage across updates (Trainer.take_usage reads and clears it).
+TURN_BIN, TURN_NBINS = 2, 21
+END_REASONS = ("none", "ko", "turn_cap", "tie", "error")     # == vgcjax.battle.state END_NONE .. END_ERROR
+TEAM_KINDS = ("meta", "mutated", "generated")                 # == train.teams.sample_pair kind 0 / 1 / 2
+MARGIN_MAX = 4
+PREVIEW_ORDERS = jnp.asarray(A.PREVIEW_ORDERS, I32)
 
 HP_KEYS = ("lr", "aux_lr_mult", "warmup_updates", "lr_decay_updates", "lr_min_frac", "ent_coef", "vf_coef",
            "clip_eps", "klu_coef", "target_kl", "gae_lambda")
@@ -116,6 +138,75 @@ class Carry:
     opp_prev: jax.Array      # i32[G] the previous one (battles started before the last swap)
     uses_prev: jax.Array     # bool[B] this env's battle plays opp_prev
     phi: jax.Array           # f32[B,2]
+    usage: dict = None       # species usage sums since the last Trainer.take_usage (usage_sums keys), or None
+
+
+def pfsp_logits(cfg, hof_wins, hof_games, hof_update, xp=jnp):
+    """Hall-of-fame slot logits of the opponent draw (-inf = empty slot); xp = jnp or numpy (host-side diagnostics)."""
+    filled = hof_update >= 0
+    if cfg.league_sampling == "pfsp":
+        wr = (hof_wins + 1.0) / (hof_games + 2.0)
+        logits = cfg.pfsp_power * xp.log(xp.clip(1.0 - wr, 1e-3, 1.0))
+    else:
+        logits = xp.zeros_like(hof_wins)
+    return xp.where(filled, logits, -xp.inf)
+
+
+def pfsp_probs(cfg, hof_wins, hof_games, hof_update, xp=np):
+    """P(slot | a snapshot is drawn): the softmax of pfsp_logits (diag league/pfsp_p; latest_frac is drawn first)."""
+    lg = pfsp_logits(cfg, hof_wins, hof_games, hof_update, xp)
+    e = xp.exp(lg - xp.max(lg))
+    return e / xp.sum(e)
+
+
+def episode_metrics(info, n_bank=0):
+    """Per-rollout episode statistics (module header) from the rollout info dict ([T, B] arrays, valid where done).
+    n_bank > 0: team kinds decoded from the team ids (bank index + kind * n_bank, train/envs.py)."""
+    d = info["done"]
+    df = d.astype(F32)
+    n = jnp.maximum(df.sum(), 1.0)
+    out = {}
+    er = info["end_reason"]
+    for i, name in enumerate(END_REASONS):
+        out[f"end/{name}"] = jnp.sum(df * (er == i)) / n
+    tb = jnp.clip(info["turns"].astype(I32) // TURN_BIN, 0, TURN_NBINS - 1)
+    out["turns/hist"] = jax.ops.segment_sum(df.reshape(-1), tb.reshape(-1), TURN_NBINS)
+    ll, lo = info["left_l"].astype(I32), info["left_o"].astype(I32)
+    mb = jnp.clip(ll - lo, -MARGIN_MAX, MARGIN_MAX) + MARGIN_MAX
+    out["margin/hist"] = jax.ops.segment_sum(df.reshape(-1), mb.reshape(-1), 2 * MARGIN_MAX + 1)
+    win = d & (info["learner_r"] > 0)
+    loss = d & (info["learner_r"] < 0)
+    out["margin/winner_left"] = (jnp.sum(jnp.where(win, ll, 0) + jnp.where(loss, lo, 0)).astype(F32)
+                                 / jnp.maximum((win | loss).sum(), 1))
+    out["ep/mega_rate"] = jnp.sum(df * (info["mega_l"] > 0)) / n
+    out["ep/mega_rate_opp"] = jnp.sum(df * (info["mega_o"] > 0)) / n
+    if n_bank:
+        kind = info["team_l"] // n_bank
+        for k, name in enumerate(TEAM_KINDS):
+            nk = jnp.sum(df * (kind == k))
+            out[f"team/{name}/episodes"] = nk
+            out[f"team/{name}/win_rate"] = jnp.sum(win & (kind == k)) / jnp.maximum(nk, 1.0)
+    return out
+
+
+def usage_sums(info, bank_sp, n_species):
+    """Species usage of the learner's finished battles (L11): bank_sp i32[n_bank, 6] = compact species index per
+    sheet slot. Returns team / brought / wins f32[S] (wins: brought in a won battle) and lead-pair counts / wins
+    f32[S*S] (unordered pair index min * S + max), plus the battle count."""
+    S, N = n_species, bank_sp.shape[0]
+    pa = info["pa_l"]
+    v = info["done"] & (pa >= 0)
+    win = (v & (info["learner_r"] > 0)).astype(F32)
+    vf = v.astype(F32)
+    sp6 = bank_sp[info["team_l"] % N]                                                  # [T,B,6]
+    order = PREVIEW_ORDERS[jnp.clip(pa, 0, PREVIEW_ORDERS.shape[0] - 1)]               # [T,B,4] sheet slots
+    sp4 = jnp.take_along_axis(sp6, order, axis=-1)
+    seg = lambda w, ids, n: jax.ops.segment_sum(w.reshape(-1), ids.reshape(-1), n)  # noqa: E731
+    b4 = lambda w, k: jnp.broadcast_to(w[..., None], w.shape + (k,))  # noqa: E731
+    a, b = sp4[..., 0], sp4[..., 1]
+    pair = jnp.minimum(a, b) * S + jnp.maximum(a, b)
+    return dict(team=seg(b4(vf, 6), sp6, S), brought=seg(b4(vf, 4), sp4, S), wins=seg(b4(win, 4), sp4, S),
+                pair_n=seg(vf, pair, S * S), pair_wins=seg(win, pair, S * S), episodes=vf.sum())
 
 
 def seat_take(x, seat):
@@ -160,6 +251,15 @@ class Trainer:
                            weight_decay=weight_decay, kind=optimizer_kind)
         self.opt = None
         self.split = split
+        # species usage (L11): a compact species index over the team bank (vocab = species occurring in it)
+        mix = getattr(env, "mix", None)
+        self.n_bank = int(mix.bank.species.shape[0]) if mix is not None else 0
+        if mix is not None:
+            bsp = np.asarray(mix.bank.species).astype(np.int64)
+            self.sp_vocab = np.unique(bsp)                                    # compact index -> species id
+            self.bank_sp = jnp.asarray(np.searchsorted(self.sp_vocab, bsp), I32)
+        else:
+            self.sp_vocab, self.bank_sp = None, None
         if not split:                  # one fused program per call (each carries its own copy of the engine)
             self.train_step = jax.jit(self._train_step, donate_argnums=(0, 1))
             self.evaluate = jax.jit(self._evaluate, static_argnums=(4, 5))
@@ -181,6 +281,7 @@ class Trainer:
         self._eval_act = jax.jit(self._eval_act_fn)
         self._eval_book = jax.jit(self._eval_book_fn)
         self._eval_sum = jax.jit(self._eval_sum_fn)
+        self._cap_step = jax.jit(self._cap_step_fn, static_argnums=(2,), donate_argnums=(0,))
         self._buf = None
         self.train_step = self._train_step_split
         self.evaluate = self._evaluate_split
@@ -205,29 +306,39 @@ class Trainer:
         seat = (jnp.arange(self.B) % 2).astype(I32) if self.cfg.seat_random else jnp.zeros(self.B, I32)
         opp = self._sample_opps(k_opp, ts)
         return Carry(env_state=es, out=out, learner_seat=seat, opp_cur=opp, opp_prev=opp,
-                     uses_prev=jnp.zeros(self.B, bool), phi=phi_of(out.shaping, self.cfg.shaping_coef))
+                     uses_prev=jnp.zeros(self.B, bool), phi=phi_of(out.shaping, self.cfg.shaping_coef),
+                     usage=self.zero_usage())
 
     def _carry_from_fn(self, es, out, key, ts: TrainState):
         seat = (jnp.arange(self.B) % 2).astype(I32) if self.cfg.seat_random else jnp.zeros(self.B, I32)
         opp = self._sample_opps(key, ts)
         return Carry(env_state=es, out=out, learner_seat=seat, opp_cur=opp, opp_prev=opp,
-                     uses_prev=jnp.zeros(self.B, bool), phi=phi_of(out.shaping, self.cfg.shaping_coef))
+                     uses_prev=jnp.zeros(self.B, bool), phi=phi_of(out.shaping, self.cfg.shaping_coef),
+                     usage=self.zero_usage())
 
     def _init_carry_split(self, key, ts: TrainState):
         k_env, k_opp = jax.random.split(key)
         es, out = self._env_reset(k_env)
         return self._carry_from(es, out, k_opp, ts)
 
+    def zero_usage(self):
+        if self.bank_sp is None:
+            return None
+        S = len(self.sp_vocab)
+        z = lambda n: jnp.zeros(n, F32)  # noqa: E731
+        return dict(team=z(S), brought=z(S), wins=z(S), pair_n=z(S * S), pair_wins=z(S * S), episodes=z(()))
+
+    def take_usage(self, carry):
+        """(host numpy copy of the species usage sums, carry with them cleared); (None, carry) without a team mix."""
+        if carry.usage is None:
+            return None, carry
+        u = {k: np.asarray(v) for k, v in jax.device_get(carry.usage).items()}
+        return u, carry.replace(usage=self.zero_usage())
+
     def _sample_opps(self, key, ts: TrainState):
         c = self.cfg
         k1, k2 = jax.random.split(key)
-        filled = ts.hof_update >= 0
-        if c.league_sampling == "pfsp":
-            wr = (ts.hof_wins + 1.0) / (ts.hof_games + 2.0)
-            logits = c.pfsp_power * jnp.log(jnp.clip(1.0 - wr, 1e-3, 1.0))
-        else:
-            logits = jnp.zeros_like(ts.hof_wins)
-        logits = jnp.where(filled, logits, -jnp.inf)
+        logits = pfsp_logits(c, ts.hof_wins, ts.hof_games, ts.hof_update)
         slots = jax.random.categorical(k1, logits, shape=(self.G,))
         latest = jax.random.uniform(k2, (self.G,)) < c.latest_frac
         return jnp.where(latest, -1, slots).astype(I32)
@@ -287,9 +398,14 @@ class Trainer:
             vf = jnp.zeros((self.B, 2), F32)
         tr = dict(obs=cr.out.obs, action=actions, logp=ex["logp"], value=ex["value"], reward=r, done=done,
                   trunc=out.truncated, v_final=vf, mask=cr.out.has_decision & ex["trainable"])
-        lr_ = seat_take(out.reward, cr.learner_seat)
-        info = dict(done=done, trunc=out.truncated, learner_r=lr_, slot=ex["slot"], turns=stats.turns.astype(F32),
-                    err=stats.error_flags != 0, err_flags=stats.error_flags, has_dec=cr.out.has_decision)
+        seat = cr.learner_seat
+        mine = lambda x: seat_take(jnp.asarray(x).astype(I32), seat)  # noqa: E731
+        theirs = lambda x: seat_take(jnp.asarray(x).astype(I32), 1 - seat)  # noqa: E731
+        info = dict(done=done, trunc=out.truncated, learner_r=seat_take(out.reward, seat), slot=ex["slot"],
+                    turns=stats.turns.astype(F32), err=stats.error_flags != 0, err_flags=stats.error_flags,
+                    has_dec=cr.out.has_decision, end_reason=stats.end_reason.astype(I32),
+                    left_l=mine(stats.remaining), left_o=theirs(stats.remaining), mega_l=mine(stats.megas),
+                    mega_o=theirs(stats.megas), team_l=mine(stats.team_ids), pa_l=mine(stats.preview_actions))
         return phi_next, done, tr, info
 
     def _post_fn(self, ts: TrainState, cr: Carry, actions, ex, buf, t, es, out, stats):
@@ -311,48 +427,25 @@ class Trainer:
 
     def _train_step_split(self, ts: TrainState, carry: Carry):
         key, step_keys, k_perm, k_opp = self._keys(ts.key)
+        usage, carry = carry.usage, carry.replace(usage=None)   # only the update touches the usage sums
         buf = self._new_buf(ts, carry)
         for t in range(self.cfg.num_steps):
             actions, ex, k_e = self._act(ts, carry, step_keys[t])
             out_prev = carry
             es, out, stats = self._env_step(carry.env_state, actions, k_e)
             carry, buf = self._post(ts, out_prev.replace(env_state=None), actions, ex, buf, t, es, out, stats)
-        return self._update(ts, carry, buf, key, k_perm, k_opp)
+        return self._update(ts, carry.replace(usage=usage), buf, key, k_perm, k_opp)
 
     def _rollout(self, ts: TrainState, carry: Carry, key):
-        c = self.cfg
-        seat_ar = jnp.arange(2)[None, :]
-        own = seat_ar == carry.learner_seat[:, None]                                  # [B,2]
-
+        """The fused rollout: the same two halves (_act_fn, _record) around the env step, in one lax.scan."""
         def step(cr, k):
-            k_c, k_o, k_e = jax.random.split(k, 3)
-            obs = cr.out.obs
-            slot = self.env_opp_slot(cr)                                              # [B] this battle's opponent
-            is_latest = slot < 0
-            trainable_seat = own | (is_latest[:, None] & c.train_both_seats)
-            a_c, lp, v = self._policy_both(ts.params, obs, k_c)
-            a_o = self._opp_actions(ts, cr, obs, k_o)
-            use_snap = ~own & ~is_latest[:, None]
-            actions = jnp.where(use_snap, a_o[:, None], a_c)
+            actions, ex, k_e = self._act_fn(ts, cr, k)
             es, out, stats = jax.vmap(self.env.step)(cr.env_state, actions, jax.random.split(k_e, self.B))
-            done = out.terminated | out.truncated
-            phi_next = phi_of(out.shaping, c.shaping_coef)
-            r = out.reward + jnp.where(done[:, None], 0.0, c.gamma * phi_next) - cr.phi
-            if c.bootstrap_truncation:
-                ff = tmap(lambda x: x.reshape((-1,) + x.shape[2:]), out.final_obs)
-                vf = jax.vmap(lambda o: P.value_only(self.model, ts.params, o))(ff).reshape(self.B, 2)
-                vf = jnp.where(out.truncated[:, None], vf, 0.0)
-            else:
-                vf = jnp.zeros((self.B, 2), F32)
-            tr = dict(obs=obs, action=actions, logp=lp, value=v, reward=r, done=done, trunc=out.truncated,
-                      v_final=vf, mask=cr.out.has_decision & trainable_seat)
-            lr_ = seat_take(out.reward, cr.learner_seat)
-            info = dict(done=done, trunc=out.truncated, learner_r=lr_, slot=slot, turns=stats.turns.astype(F32),
-                        err=stats.error_flags != 0, err_flags=stats.error_flags, has_dec=cr.out.has_decision)
+            phi_next, done, tr, info = self._record(ts, cr, actions, ex, out, stats)
             # a finished battle's replacement plays the group's current opponent
             return cr.replace(env_state=es, out=out, phi=phi_next, uses_prev=cr.uses_prev & ~done), (tr, info)
 
-        carry, (traj, info) = jax.lax.scan(step, carry, jax.random.split(key, c.num_steps))
+        carry, (traj, info) = jax.lax.scan(step, carry, jax.random.split(key, self.cfg.num_steps))
         return carry, traj, info
 
     # ------------------------------------------------------------------ update
@@ -361,7 +454,8 @@ class Trainer:
 
     def _loss(self, params, mb, adv_mean, adv_std, hp):
         c = self.cfg
-        logp, ent, klu, v = jax.vmap(lambda o, a: P.evaluate(self.model, params, o, a))(mb["obs"], mb["action"])
+        logp, ent, klu, v, is_prev, lognl = jax.vmap(lambda o, a: P.evaluate(self.model, params, o, a, with_stats=True))(
+            mb["obs"], mb["action"])
         m = mb["mask"].astype(F32)
         n = jnp.maximum(m.sum(), 1.0)
         mean = lambda x: jnp.sum(x * m) / n  # noqa: E731
@@ -378,7 +472,11 @@ class Trainer:
         total = pg + hp["vf_coef"] * vloss - hp["ent_coef"] * e + hp["klu_coef"] * k
         approx_kl = mean((ratio - 1) - (logp - mb["logp"]))
         clipfrac = mean((jnp.abs(ratio - 1) > eps).astype(F32))
-        return total, dict(pg_loss=pg, v_loss=vloss, entropy=e, kl_uniform=k, approx_kl=approx_kl, clipfrac=clipfrac)
+        mp, mbt = m * is_prev, m * ~is_prev     # entropy sums for the normalised / preview / battle split (_update_fn)
+        sums = dict(_ent_p=jnp.sum(ent * mp), _ent_b=jnp.sum(ent * mbt), _lognl_p=jnp.sum(lognl * mp),
+                    _lognl_b=jnp.sum(lognl * mbt), _n_p=jnp.sum(mp), _n_b=jnp.sum(mbt))
+        return total, dict(pg_loss=pg, v_loss=vloss, entropy=e, kl_uniform=k, approx_kl=approx_kl, clipfrac=clipfrac,
+                           **sums)
 
     def _train_step(self, ts: TrainState, carry: Carry):
         key, k_roll, k_perm, k_opp = jax.random.split(ts.key, 4)
@@ -417,6 +515,9 @@ class Trainer:
                 o = tmap(lambda a, b: jnp.where(keep, a, b), o, o2)
                 aux["grad_norm"] = jnp.where(gfin, gn, 0.0)
                 aux["skipped_nonfinite_grad"] = (~stop & ~gfin).astype(F32)
+                mgn = self.opt_kw["max_grad_norm"]
+                aux["_clipped"] = (~stop & gfin & (gn > mgn) if mgn > 0 else jnp.zeros((), bool)).astype(F32)
+                aux["_used"] = (~stop).astype(F32)
                 n_used = n_used + (~stop).astype(F32)
                 stop = stop | ((hp["target_kl"] > 0) & (aux["approx_kl"] > hp["target_kl"]))
                 return (p, o, stop, n_used), aux
@@ -424,8 +525,18 @@ class Trainer:
             return jax.lax.scan(mb_step, carry_, perm)
         init = (ts.params, ts.opt_state, jnp.zeros((), bool), jnp.zeros((), F32))
         (params, opt_state, _, n_used), aux = jax.lax.scan(epoch, init, jax.random.split(k_perm, c.max_epochs))
+        priv = {k: aux.pop(k) for k in [k for k in aux if k.startswith("_")]}
         metrics = tmap(jnp.mean, aux)
         metrics["epochs_used"] = n_used / nmb
+        metrics["grad_clip_frac"] = priv["_clipped"].sum() / jnp.maximum(priv["_used"].sum(), 1.0)
+        # entropy split over the first epoch (every sample once; later epochs repeat them)
+        e0 = {k: v[0].sum() for k, v in priv.items()}
+        dv = lambda a, b: a / jnp.maximum(b, 1e-6)  # noqa: E731
+        metrics["entropy_preview"] = dv(e0["_ent_p"], e0["_n_p"])
+        metrics["entropy_battle"] = dv(e0["_ent_b"], e0["_n_b"])
+        metrics["entropy_norm"] = dv(e0["_ent_p"] + e0["_ent_b"], e0["_lognl_p"] + e0["_lognl_b"])
+        metrics["entropy_norm_preview"] = dv(e0["_ent_p"], e0["_lognl_p"])
+        metrics["entropy_norm_battle"] = dv(e0["_ent_b"], e0["_lognl_b"])
         # non-finite diagnostics (where a NaN enters: env / belief features, rollout values, rewards, params)
         nf = lambda x: jnp.sum(~jnp.isfinite(x)).astype(F32)  # noqa: E731
         metrics["nonfinite/value"] = nf(traj["value"])
@@ -490,6 +601,9 @@ class Trainer:
                               opp_cur=jnp.where(swap, new, carry.opp_cur),
                               uses_prev=jnp.where(swap[genv], started, carry.uses_prev))
         metrics["opp_midbattle_switches"] = midswitch
+        metrics.update(episode_metrics(info, self.n_bank))
+        if carry.usage is not None:
+            carry = carry.replace(usage=tmap(jnp.add, carry.usage, usage_sums(info, self.bank_sp, len(self.sp_vocab))))
         # Bo1 belief diagnostics: posterior sharpness (max skeleton probability over the opponent's sheet slots;
         # rises as reveals / damage / speed evidence arrive), off-prior and dropped-update rates
         if isinstance(traj["obs"], BO.BObs):
@@ -541,18 +655,108 @@ class Trainer:
     def _evaluate_split(self, params, opp_params, key, opp_kind, n_envs: int, n_steps: int):
         """As _evaluate, on the shared batched env step: num_envs battles (n_envs is ignored; the engine program is
         compiled for one batch size); stops early once every battle has finished (checked every 8 steps)."""
-        del n_envs
+        return self._eval_loop(params, opp_params, key, opp_kind, n_steps, None)[0]
+
+    def evaluate_capture(self, params, opp_params, key, opp_kind, n_envs: int, n_steps: int, cap_idx):
+        """evaluate + replay capture of the battles in envs cap_idx (int array [K], K static per compile: pad with
+        repeats and drop them on the host). Returns (summary, capture) with capture a dict of numpy arrays
+        (see _cap_step_fn; [n_used_steps, K, ...]) plus the RNG keys / env indices needed to re-simulate. Split mode
+        only: the fused evaluate (split=False) returns (summary, None)."""
+        if not self.split:
+            return self.evaluate(params, opp_params, key, opp_kind, n_envs, n_steps), None
+        return self._eval_loop(params, opp_params, key, opp_kind, n_steps, np.asarray(cap_idx, np.int32))
+
+    def _eval_loop(self, params, opp_params, key, opp_kind, n_steps, cap_idx):
         k_r, k_s = jax.random.split(key)
         es, out = self._env_reset(k_r)
         z = jnp.zeros(self.B, F32)
         fin, res, turns = jnp.zeros(self.B, bool), z, z
-        for i, k in enumerate(jax.random.split(k_s, n_steps)):
-            actions, k3 = self._eval_act(params, opp_params, opp_kind, out.obs, k)
+        step_keys = jax.random.split(k_s, n_steps)
+        cap = None
+        if cap_idx is not None:
+            opp_policy = int(jax.device_get(opp_kind)) == 2
+            idx = jnp.asarray(cap_idx)
+            args = (params, opp_params, opp_policy, idx, out, out.has_decision, jnp.zeros((self.B, 2), I32))
+            cap = self._cap_buffers(n_steps, args)
+        n_used = 0
+        for i in range(n_steps):
+            actions, k3 = self._eval_act(params, opp_params, opp_kind, out.obs, step_keys[i])
+            out_pre = out
             es, out, stats = self._env_step(es, actions, k3)
+            if cap is not None:
+                cap = self._cap_step(cap, jnp.asarray(i, I32), opp_policy, params, opp_params, idx, out_pre, actions,
+                                     out, stats)
             fin, res, turns = self._eval_book(fin, res, turns, out, stats)
+            n_used = i + 1
             if i % 8 == 7 and bool(jax.device_get(fin.all())):
                 break
-        return self._eval_sum(fin, res, turns)
+        summary = self._eval_sum(fin, res, turns)
+        if cap is None:
+            return summary, None
+        host = jax.device_get(cap)                                  # the one host transfer of the capture
+        steps = tmap(lambda x: x[:n_used], host["steps"])
+        rep = dict(steps=steps, fin_obs=host["fin_obs"], done_step=host["done_step"], env_idx=np.asarray(cap_idx),
+                   num_envs=self.B, opp_policy=opp_policy, n_steps=n_used, key=np.asarray(key), reset_key=np.asarray(k_r),
+                   step_keys=np.asarray(step_keys[:n_used]))
+        return summary, rep
+
+    # ------------------------------------------------------------------ replay capture (split evaluation only)
+    # Per env step, for the K captured envs (device buffers [n_steps, K, ...], written in place by one jitted program
+    # per step and fetched once at the end): the pre-step obs of both seats (the obs the actions were chosen at),
+    # has_decision, actions, the step's reward / done / truncation / turn / end reason / winner / error flags /
+    # remaining mons / HP-fraction sums / team ids, the PublicEvents written by the step (envs.StepStats ev_rec / ev_n;
+    # absent for envs without them), and P.introspect for the learner seat (env index % 2) and, against a policy
+    # opponent, for the opponent seat. Plus each env's obs at the end of its first battle (fin_obs) and the step it
+    # ended at (done_step, -1 = unfinished). Later battles of an env (after its auto-reset) are recorded too and
+    # dropped on the host (train/replays.py keeps the first battle, like the evaluation's results).
+    def _cap_slice(self, params, opp_params, opp_policy, idx, out_pre, has_dec, actions, out2=None, stats=None):
+        o = tmap(lambda x: x[idx], out_pre.obs)                                    # [K, 2, ...]
+        seat = (idx % 2).astype(I32)
+        act = actions[idx]
+        o_l, o_o = tmap(lambda x: seat_take(x, seat), o), tmap(lambda x: seat_take(x, 1 - seat), o)
+        a_l, a_o = seat_take(act, seat), seat_take(act, 1 - seat)
+        intro = lambda pp, ob, a: jax.vmap(lambda x, y: P.introspect(self.model, pp, x, y))(ob, a)  # noqa: E731
+        rec = dict(obs=o, has_dec=has_dec[idx], action=act, intro_l=intro(params, o_l, a_l))
+        if opp_policy:
+            rec["intro_o"] = intro(opp_params, o_o, a_o)
+        if out2 is None:                                                           # shapes only (_cap_buffers)
+            K = idx.shape[0]
+            out2 = out_pre
+            zK = jnp.zeros(K, I32)
+            rec.update(reward=jnp.zeros((K, 2), F32), done=jnp.zeros(K, bool), trunc=jnp.zeros(K, bool), turn=zK,
+                       end_reason=zK, winner=zK, err=jnp.zeros(K, jnp.uint32), remaining=jnp.zeros((K, 2), I32),
+                       hp_frac=jnp.zeros((K, 2), F32), team_ids=jnp.zeros((K, 2), I32))
+            ev = getattr(self, "_ev_shape", None)
+            if ev is not None:
+                rec.update(ev_rec=jnp.zeros((K,) + ev, jnp.int16), ev_n=zK)
+            return rec
+        rec.update(reward=out2.reward[idx], done=(out2.terminated | out2.truncated)[idx], trunc=out2.truncated[idx],
+                   turn=stats.turns[idx].astype(I32), end_reason=stats.end_reason[idx].astype(I32),
+                   winner=stats.winner[idx].astype(I32), err=stats.error_flags[idx].astype(jnp.uint32),
+                   remaining=stats.remaining[idx].astype(I32), hp_frac=stats.hp_frac[idx].astype(F32),
+                   team_ids=stats.team_ids[idx].astype(I32))
+        if getattr(stats, "ev_rec", None) is not None:
+            rec.update(ev_rec=stats.ev_rec[idx].astype(jnp.int16), ev_n=stats.ev_n[idx].astype(I32))
+        return rec
+
+    def _cap_buffers(self, n_steps, args):
+        """Zero device buffers for a capture of n_steps steps (shapes from jax.eval_shape: nothing compiles)."""
+        params, opp_params, opp_policy, idx, out, has_dec, actions = args
+        self._ev_shape = (EV_NE, 8) if getattr(self.env, "step_events", False) else None   # envs.StepStats
+        sl = jax.eval_shape(lambda p, q, i, o, h, a: self._cap_slice(p, q, opp_policy, i, o, h, a), params,
+                            opp_params, idx, out, has_dec, actions)
+        K = idx.shape[0]
+        fin = jax.eval_shape(lambda o: tmap(lambda x: x[idx], o), out.obs)
+        return dict(steps=tmap(lambda x: jnp.zeros((n_steps,) + x.shape, x.dtype), sl),
+                    fin_obs=tmap(lambda x: jnp.zeros(x.shape, x.dtype), fin), done_step=jnp.full(K, -1, I32))
+
+    def _cap_step_fn(self, buf, i, opp_policy, params, opp_params, idx, out_pre, actions, out2, stats):
+        rec = self._cap_slice(params, opp_params, opp_policy, idx, out_pre, out_pre.has_decision, actions, out2, stats)
+        steps = tmap(lambda b, x: jax.lax.dynamic_update_index_in_dim(b, x.astype(b.dtype), i, 0), buf["steps"], rec)
+        new = rec["done"] & (buf["done_step"] < 0)
+        fin = tmap(lambda b, x: jnp.where(new.reshape((-1,) + (1,) * (b.ndim - 1)), x[idx], b), buf["fin_obs"],
+                   out2.final_obs)
+        return dict(steps=steps, fin_obs=fin, done_step=jnp.where(new, i, buf["done_step"]))
 
     def _evaluate(self, params, opp_params, key, opp_kind, n_envs: int, n_steps: int):
         """First-episode results of n_envs battles: learner (sampled actions) vs opp_kind 0 random / 1 heuristic /
