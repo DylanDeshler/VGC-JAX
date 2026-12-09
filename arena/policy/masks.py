@@ -10,13 +10,15 @@ reading only what PS puts in the request (oracle/lib/player.js legalOptions is t
   move slot   fainted or commanding -> pass only; a move not `disabled`, its targets by target type (t0 = foe a /
               self-side default, t1 = foe b, t2 = ally: requests.py target_mask), Mega variants when the request
               offers canMegaEvo; a locked move (one move, no target, or Struggle) -> action 0 only; switches to the
-              bench unless trapped (maybeTrapped keeps them: whether the hidden trap is real is hidden
-              information; the engine masks a real hidden trap, requests.py trapped == 2)
+              bench unless trapped or maybeTrapped (the engine masks a hidden trap, requests.py trapped
+              == 2, and that stays (decided with the obs-leak fix): the client masks every possible hidden trap
+              the same way; in the oracle battles every maybeTrapped request was a real trap)
   switch      forceSwitch slots pick a healthy bench mon (a reviving slot a fainted one); a forced slot may pass only
               when the bench is short; exactly min(forced, bench) + reviving slots switch (pair_ok)
   pair        move phase: at most one Mega, no two switches to the same mon
-`legal_choices` enumerates oracle/lib/player.js legalOptions + jointOk as PS choice strings (the parity check in
-arena/policy/client.py compares it with the masks through vgcjax/interop/ps_choice.py to_ps_choice). numpy only.
+`legal_choices` enumerates oracle/lib/player.js legalOptions + jointOk as PS choice strings, minus maybeTrapped
+switches (the parity check in arena/runners/policy_runner.py compares it with the masks through
+vgcjax/interop/ps_choice.py to_ps_choice). numpy only.
 """
 from __future__ import annotations
 
@@ -113,10 +115,9 @@ def request_masks(req: dict, brought_of_pos, illusion_on_sheet: bool = False):
                     slot[i, 6 * mi + 2 * t] = True
                     if mega:
                         slot[i, 6 * mi + 2 * t + 1] = True
-        # maybeTrapped (a foe may have an unrevealed trapping ability) still offers switches, as player.js does: the
-        # engine masks them only when the mon really is trapped (requests.py trapped == 2, hidden information); PS
-        # answers a blocked switch with [Unavailable choice] and an updated request
-        if not act.get("trapped"):                      # a locked move comes with trapped: true; Struggle does not
+        # maybeTrapped (a foe may have an unrevealed trapping ability): no switches, as the engine masks a hidden trap
+        # (requests.py trapped == 2). PS would answer a switch from a real trap with [Unavailable choice]
+        if not act.get("trapped") and not act.get("maybeTrapped"):   # a locked move comes with trapped: true
             for j in bench:
                 slot[i, 24 + brought_of_pos[j]] = True
     for i in range(len(req.get("active") or []), 2):
@@ -174,7 +175,7 @@ def legal_options(req: dict) -> dict:
                 opts.append(base)
                 if act.get("canMegaEvo"):
                     opts.append(base + " mega")
-        if not act.get("trapped"):
+        if not act.get("trapped") and not act.get("maybeTrapped"):    # player.js offers them; see request_masks
             opts += [f"switch {j}" for j in bench]
         slots.append(opts)
     return {"kind": "move", "slots": slots}
