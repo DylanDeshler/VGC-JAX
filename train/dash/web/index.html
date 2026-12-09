@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Training dashboard</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="style.css">
+<!-- ECharts (Apache-2.0) is fetched once by train/dash/fetch_assets.py; nothing is loaded from a CDN at view time -->
+<script src="vendor/echarts.min.js"></script>
+<script type="module" src="js/app.js"></script>
+</head>
+<body>
+<header class="top">
+  <a class="brand" href="#/">Training dashboard</a>
+  <nav class="tabs" id="tabs"></nav>
+  <div class="controls">
+    <label title="x axis of every time-series chart">x
+      <select id="ctl-x">
+        <option value="update">update</option>
+        <option value="env_steps">env steps</option>
+        <option value="train_hours">train hours</option>
+        <option value="wall">wall clock</option>
+      </select>
+    </label>
+    <label title="EMA smoothing of the bold line (raw values stay faint)">smoothing
+      <input id="ctl-ema" type="range" min="0" max="0.99" step="0.01" value="0.6">
+      <output id="ctl-ema-out">0.60</output>
+    </label>
+    <label title="re-fetch new log lines">auto-refresh
+      <select id="ctl-refresh">
+        <option value="0">off</option>
+        <option value="5">5 s</option>
+        <option value="15" selected>15 s</option>
+        <option value="60">60 s</option>
+      </select>
+    </label>
+    <button id="ctl-theme" type="button" title="theme: auto / light / dark">theme: auto</button>
+  </div>
+</header>
+<main id="main"><p class="muted">Loading ...</p></main>
+<footer id="footer"></footer>
+</body>
+</html>

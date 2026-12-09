@@ -1,0 +1,125 @@
+"""Design 13 L8-L12 trainer diagnostics on tiny synthetic inputs: episode metrics, species usage sums, PFSP weights;
+plus (slow) the split and fused trainers agreeing on the new metrics with the mock env."""
+import math
+
+import jax.numpy as jnp
+import numpy as np
+import pytest
+
+from train import ppo as PPO
+from train.dash import loaders as L
+from vgcjax.env import actions as A
+
+
+def _info(**kw):
+    """[T=1, B] rollout info with defaults; done everywhere unless given."""
+    B = len(kw["learner_r"])
+    base = dict(done=np.ones(B, bool), end_reason=np.ones(B, np.int32), turns=np.full(B, 5.0, np.float32),
+                left_l=np.zeros(B, np.int32), left_o=np.zeros(B, np.int32), mega_l=np.zeros(B, np.int32),
+                mega_o=np.zeros(B, np.int32), team_l=np.zeros(B, np.int32), pa_l=np.zeros(B, np.int32))
+    base.update(kw)
+    return {k: jnp.asarray(np.asarray(v)[None]) for k, v in base.items()}
+
+
+def test_episode_metrics():
+    n_bank = 10
+    info = _info(learner_r=[1.0, -1.0, 0.0, 1.0, 1.0],
+                 done=[True, True, True, True, False],
+                 end_reason=[1, 1, 2, 3, 1],
+                 turns=[1.0, 3.0, 40.0, 57.0, 9.0],
+                 left_l=[2, 0, 1, 4, 3], left_o=[0, 3, 1, 0, 0],
+                 mega_l=[1, 0, 0, 1, 1], mega_o=[0, 0, 1, 0, 0],
+                 team_l=[3, 13, 25, 4, 4])            # kinds 0, 1, 2, 0, (0, not done)
+    m = {k: np.asarray(v) for k, v in PPO.episode_metrics(info, n_bank).items()}
+    assert m["end/ko"] == pytest.approx(0.5) and m["end/turn_cap"] == pytest.approx(0.25)
+    assert m["end/tie"] == pytest.approx(0.25) and m["end/none"] == 0 and m["end/error"] == 0
+    h = m["turns/hist"]
+    assert h.shape == (PPO.TURN_NBINS,) and h.sum() == 4
+    assert h[0] == 1 and h[1] == 1 and h[-1] == 2          # 1 -> [0,2), 3 -> [2,4), 40 and 57 -> [40, inf)
+    mh = m["margin/hist"]
+    assert mh.shape == (9,) and mh.sum() == 4
+    assert mh[4 + 2] == 1 and mh[4 - 3] == 1 and mh[4] == 1 and mh[4 + 4] == 1
+    assert m["margin/winner_left"] == pytest.approx((2 + 3 + 4) / 3)    # winners: learner 2, opp 3, learner 4
+    assert m["ep/mega_rate"] == pytest.approx(0.5) and m["ep/mega_rate_opp"] == pytest.approx(0.25)
+    assert m["team/meta/episodes"] == 2 and m["team/meta/win_rate"] == pytest.approx(1.0)
+    assert m["team/mutated/episodes"] == 1 and m["team/mutated/win_rate"] == 0
+    assert m["team/generated/episodes"] == 1 and m["team/generated/win_rate"] == 0
+    assert "team/meta/episodes" not in PPO.episode_metrics(info, 0)
+
+
+def test_episode_metrics_no_episodes():
+    info = _info(learner_r=[0.0, 0.0], done=[False, False])
+    m = PPO.episode_metrics(info, 4)
+    assert all(np.all(np.isfinite(np.asarray(v))) for v in m.values())
+    assert float(m["end/ko"]) == 0 and float(m["team/meta/win_rate"]) == 0
+
+
+def test_usage_sums():
+    # bank of 2 teams over a compact vocab of 7 species (index 0 unused)
+    bank_sp = jnp.asarray([[1, 2, 3, 4, 5, 6], [6, 5, 4, 3, 2, 1]], jnp.int32)
+    orders = [tuple(int(v) for v in o) for o in A.PREVIEW_ORDERS]
+    pa0 = orders.index((0, 1, 2, 3))      # team 0 brings slots 0-3 -> species 1, 2, 3, 4 (leads 1 + 2)
+    pa1 = orders.index((5, 2, 0, 1))      # team 1 brings slots 5, 2, 0, 1 -> species 1, 4, 6, 5 (leads 1 + 4)
+    info = _info(learner_r=[1.0, -1.0, 1.0], done=[True, True, False], team_l=[0, 1 + 2 * 2, 0], pa_l=[pa0, pa1, pa0])
+    S = 7
+    u = {k: np.asarray(v) for k, v in PPO.usage_sums(info, bank_sp, S).items()}
+    assert u["episodes"] == 2
+    np.testing.assert_array_equal(u["team"], [0, 2, 2, 2, 2, 2, 2])
+    np.testing.assert_array_equal(u["brought"], [0, 2, 1, 1, 2, 1, 1])
+    np.testing.assert_array_equal(u["wins"], [0, 1, 1, 1, 1, 0, 0])
+    pn = u["pair_n"].reshape(S, S)
+    assert pn[1, 2] == 1 and pn[1, 4] == 1 and pn.sum() == 2      # unordered: min * S + max
+    assert u["pair_wins"].reshape(S, S)[1, 2] == 1 and u["pair_wins"].sum() == 1
+
+
+class _Cfg:
+    def __init__(self, sampling="pfsp", power=1.0):
+        self.league_sampling, self.pfsp_power = sampling, power
+
+
+def test_pfsp_probs_numpy_matches_jax_and_loader():
+    hw = np.array([5.0, 1.0, 0.0, 9.0])
+    hg = np.array([6.0, 4.0, 0.0, 10.0])
+    hu = np.array([0, 10, -1, 20])
+    for cfg in (_Cfg(), _Cfg(power=2.0), _Cfg("uniform")):
+        p_np = PPO.pfsp_probs(cfg, hw, hg, hu, xp=np)
+        p_jx = np.asarray(PPO.pfsp_probs(cfg, jnp.asarray(hw, jnp.float32), jnp.asarray(hg, jnp.float32),
+                                         jnp.asarray(hu), xp=jnp))
+        p_ld = L.pfsp_probs(hw.tolist(), hg.tolist(), hu.tolist(), cfg.league_sampling, cfg.pfsp_power)
+        assert p_np[2] == 0 and math.isclose(p_np.sum(), 1.0)
+        np.testing.assert_allclose(p_np, p_jx, rtol=1e-5, atol=1e-7)
+        np.testing.assert_allclose(p_np, p_ld, rtol=1e-12, atol=1e-15)
+    lg = PPO.pfsp_logits(_Cfg(), hw, hg, hu, xp=np)
+    assert lg[1] == pytest.approx(math.log(1 - 2 / 6))           # (wins + 1) / (games + 2)
+
+
+@pytest.mark.slow
+def test_split_and_fused_agree_on_mock():
+    """Trainer(split=True) and split=False give the same new metrics and usage sums (mock env, 2 updates)."""
+    import jax
+    from train import envs as E, policy as P, teams as TM
+    mix = TM.build_mix("impl", "data/teams/real_sheets_mc_v1.jsonl", "data/teams/bank_core.npz", max_meta=50,
+                       max_gen=50, verbose=False)
+    env = E.MockEnv(mix)
+    model = P.Policy(d_model=32, depth=1, n_heads=2, use_belief=False)
+    cfg = PPO.PPOConfig(num_envs=8, num_steps=8, max_epochs=1, minibatch_size=64, num_opp_groups=2, hof_size=4,
+                        hof_every=1, swap_every=1)
+    res = []
+    for split in (True, False):
+        tr = PPO.Trainer(cfg, env, model, split=split)
+        _, shp = jax.eval_shape(env.reset, jax.random.PRNGKey(0))
+        obs = jax.tree_util.tree_map(lambda s: jnp.zeros(s.shape[1:], s.dtype), shp.obs)
+        ts = tr.init_state(jax.random.PRNGKey(0), obs)
+        carry = tr.init_carry(jax.random.PRNGKey(1), ts)
+        for _ in range(2):
+            ts, carry, m = tr.train_step(ts, carry)
+        u, carry = tr.take_usage(carry)
+        assert float(np.asarray(carry.usage["episodes"])) == 0
+        res.append((jax.device_get(m), u))
+    (m1, u1), (m2, u2) = res
+    for k in ("turns/hist", "margin/hist", "end/ko", "ep/mega_rate", "team/meta/episodes", "entropy_norm",
+              "entropy_preview", "grad_clip_frac"):
+        np.testing.assert_allclose(np.asarray(m1[k]), np.asarray(m2[k]), rtol=1e-4, atol=1e-5, err_msg=k)
+    for k in u1:
+        np.testing.assert_allclose(u1[k], u2[k], err_msg=k)
+    assert u1["episodes"] > 0 and u1["brought"].sum() == 4 * u1["episodes"]
