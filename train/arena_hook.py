@@ -12,7 +12,11 @@ has, one line goes to train_log.jsonl (via the trainer's log_line) and the same 
 diagnostics/diag_<u>.json (key "eval" plus the full result under "arena"):
 
     update                                    the rated snapshot's update (the line arrives later than its eval)
-    eval/anchored_elo, eval/anchored_elo_se   rating and SE on the ladder scale
+    eval/anchored_elo, eval/anchored_elo_se   rating and SE on the ladder scale (the SE is se_used: the team-pair
+                                              cluster bootstrap SE, floored by the analytic one; arena/ladder.py)
+    eval/anchored_elo_se_analytic             the analytic (per-game binomial) SE
+    eval/anchored_elo_se_boot                 the raw team-pair cluster bootstrap SE
+    eval/anchored_pairs, eval/anchored_pairing  team-pair clusters behind the fit; the ladder's pairing schedule id
     eval/anchored_ladder                      the ladder version the rating refers to (r<rev>-<hash>)
     eval/anchored_games                       games behind the fit (this player's, all sessions in the results file)
     eval/anchored_extrapolated                1 if above the top rung (promote a new reference), else 0
@@ -171,13 +175,17 @@ class ArenaHook:
         self.completed.append(update)
         self.log_fn(entry)
         self._write_diag(update, entry, res)
-        self.print(f"arena: update {update}: anchored Elo {res['elo']:.0f} +- {res['se']:.0f} ({res['games']} games, "
+        self.print(f"arena: update {update}: anchored Elo {res['elo']:.0f} +- {entry['eval/anchored_elo_se']:.0f} "
+                   f"(analytic {res['se']:.0f}; {res['games']} games, "
                    f"ladder {res['ladder']})" + ("; EXTRAPOLATED above the top rung" if res.get("extrapolated") else ""))
         return entry
 
     @staticmethod
     def entry(update: int, res: dict, current_update: int, seconds: float) -> dict:
-        e = {"update": update, "eval/anchored_elo": res["elo"], "eval/anchored_elo_se": res["se"],
+        se_used = res.get("se_used", res["se"])
+        e = {"update": update, "eval/anchored_elo": res["elo"], "eval/anchored_elo_se": se_used,
+             "eval/anchored_elo_se_analytic": res["se"], "eval/anchored_elo_se_boot": res.get("se_boot"),
+             "eval/anchored_pairs": res.get("clusters"), "eval/anchored_pairing": res.get("pairing"),
              "eval/anchored_ladder": res["ladder"], "eval/anchored_games": res["games"],
              "eval/anchored_extrapolated": int(bool(res.get("extrapolated"))),
              "eval/anchored_promotable": int(bool((res.get("promotion") or {}).get("offer"))),

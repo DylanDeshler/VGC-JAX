@@ -30,7 +30,8 @@ class FakeProc:
         return self.poll()
 
 
-RESULT = {"player": "ckpt:run/5", "elo": 1450.0, "se": 41.0, "games": 60, "ladder": "r1-abcdef12",
+RESULT = {"player": "ckpt:run/5", "elo": 1450.0, "se": 36.0, "se_boot": 41.0, "se_used": 41.0, "clusters": 30,
+          "pairing": "md_v1-n64-s0-12345678", "games": 60, "ladder": "r1-abcdef12",
           "vs": {"pikapro-mbp@0.3.0": {"games": 30, "score": 0.4}, "pokeenv-mbp@0.17.0": {"games": 30, "score": 0.6}},
           "problems": {"fallbacks": 0, "invalid": 0}, "extrapolated": False, "promotion": {"offer": False}}
 
@@ -63,9 +64,11 @@ def test_hook_launch_skip_finish_and_diag(tmp_path):
     e = hook.poll(12)
     assert logs == [e] and e["update"] == 5 and e["eval/anchored_elo"] == 1450.0
     assert e["eval/anchored_elo_se"] == 41.0 and e["eval/anchored_ladder"] == "r1-abcdef12"
+    assert e["eval/anchored_elo_se_analytic"] == 36.0 and e["eval/anchored_elo_se_boot"] == 41.0
+    assert e["eval/anchored_pairs"] == 30 and e["eval/anchored_pairing"] == "md_v1-n64-s0-12345678"
     assert e["eval/anchored_vs/pikapro-mbp@0.3.0/score"] == 0.4 and e["arena/logged_at_update"] == 12
     d = json.loads((out / "diagnostics" / "diag_5.json").read_text())
-    assert d["eval"]["eval/elo"] == 3.0 and d["eval"]["eval/anchored_elo"] == 1450.0 and d["arena"]["se"] == 41.0
+    assert d["eval"]["eval/elo"] == 3.0 and d["eval"]["eval/anchored_elo"] == 1450.0 and d["arena"]["se_boot"] == 41.0
     assert hook.on_eval(15)
     assert procs[1].cmd[procs[1].cmd.index("--estimate") + 1] == "1450.0"          # previous rating as the start
     assert hook.close(16)["update"] == 15 and hook.completed == [5, 15]
