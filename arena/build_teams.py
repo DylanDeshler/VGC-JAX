@@ -5,7 +5,8 @@ Two pools, both validated afterwards against the local server's Reg M-D validato
 * ``mc_v1``: the ``--n-mc`` most-appearing sheets of data/teams/real_sheets_mc_v1.jsonl (Reg M-C sheets with stat
   points filled from Smogon chaos spreads; every one of the 3211 is also M-D legal under PS dd7a835).
 * ``md_v1``: Reg M-D Bo3 open team sheets (data/raw/ps-replays/<month>/gen9championsvgc2026regmdbo3_teams.jsonl) used
-  by at least ``--min-players`` distinct players, so no sheet is tied to one person. The scraped sheets carry no stat
+  (deduplicated up to slot order, genders, natures and
+  stat points) by at least ``--min-players`` distinct players, so no sheet is tied to one person. The scraped sheets carry no stat
   points (open team sheets hide them); each set gets the most common spread of the same species + nature in the M-C
   pool, else of the same species, else none (0 SP). Player names, ratings and replay ids are dropped; nicknames are
   blanked.
@@ -46,6 +47,11 @@ def blank_nicknames(packed: str) -> str:
     return join(team)
 
 
+def core_key(packed: str) -> tuple:
+    """Teams that differ only in slot order, genders, natures or stat points are the same team for the pool."""
+    return tuple(sorted((f[0], f[2], f[3], tuple(sorted(f[4].split(",")))) for f in sets(packed)))
+
+
 def spread_tables(mc_rows):
     by_sn, by_s = collections.defaultdict(collections.Counter), collections.defaultdict(collections.Counter)
     for row in mc_rows:
@@ -82,23 +88,31 @@ def main():
     for r in mc_rows:
         r["packed"] = blank_nicknames(r["packed"])
     mc_sorted = sorted(mc_rows, key=lambda r: (-int(r.get("n_appearances", 1)), r["sheet_sha256"]))
-    mc_out = []
-    for r in mc_sorted[: a.n_mc]:
-        p = blank_nicknames(r["packed"])
+    mc_out, seen = [], set()
+    for r in mc_sorted:
+        if len(mc_out) >= a.n_mc:
+            break
+        p = r["packed"]
+        if core_key(p) in seen:
+            continue
+        seen.add(core_key(p))
         mc_out.append(dict(id=team_id(p), packed=p, source="real_sheets_mc_v1", n=int(r.get("n_appearances", 1))))
 
     by_sn, by_s = spread_tables(mc_rows)
-    players = collections.defaultdict(set)
+    players, variants = collections.defaultdict(set), collections.defaultdict(collections.Counter)
     if os.path.exists(a.md_raw):
         for line in open(a.md_raw):
             d = json.loads(line)
-            players[blank_nicknames(d["packed"])].add(d.get("player"))
-    md_sorted = sorted((p for p in players if len(players[p]) >= a.min_players),
-                       key=lambda p: (-len(players[p]), team_id(p)))
+            p = blank_nicknames(d["packed"])
+            players[core_key(p)].add(d.get("player"))
+            variants[core_key(p)][p] += 1
+    md_sorted = sorted((k for k in players if len(players[k]) >= a.min_players),
+                       key=lambda k: (-len(players[k]), team_id(repr(k))))
     md_out = []
-    for p in md_sorted[: a.n_md]:
+    for k in md_sorted[: a.n_md]:
+        p = sorted(variants[k].items(), key=lambda kv: (-kv[1], kv[0]))[0][0]
         q = fill_sp(p, by_sn, by_s)
-        md_out.append(dict(id=team_id(q), packed=q, source="md_bo3_sheets_2026-12+mc_sp_fill", n=len(players[p])))
+        md_out.append(dict(id=team_id(q), packed=q, source="md_bo3_sheets_2026-12+mc_sp_fill", n=len(players[k])))
 
     os.makedirs(a.out, exist_ok=True)
     for name, rows in (("mc_v1", mc_out), ("md_v1", md_out)):
