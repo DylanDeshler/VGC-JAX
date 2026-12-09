@@ -297,8 +297,13 @@ exactly the same boards. After all 64 the order repeats. Rows record `pairing` (
 index). `calibrate --paired --results <new> --out <new>` plays the anchor round robin on the schedule (fit on
 scheduled games only); applying it is `ladder init --force --ratings <new>` (a new revision). **The calibrated anchor
 ratings are unchanged**: they come from the anchor-vs-anchor games of `results.jsonl`, played on the old random pairs
-(500 games per anchor, so their pair-mix noise is smaller than a checkpoint rating's); the paired recalibration has
-not been run (15 anchor pairs x 128 games, ~2000 games).
+(500 games per anchor, so their pair-mix noise is smaller than a checkpoint rating's). The paired recalibration was
+run once for comparison and **not applied** (`paired_smoke/results_calibrate_paired.jsonl`,
+`paired_smoke/anchor_ratings_paired.json`: `--games-per-pair 64`, every anchor pair on all 64 pairs in both seats,
+1920 games, 49 s): pikapro-sh 1681.0 -> 1682.7, pokeenv-sh 1598.8 -> 1554.2, pikapro-mbp 1476.5 -> 1468.0, pokeenv-mbp
+1362.8 -> 1387.6, pokeenv-random 1040.0 -> 1014.6 (all within 0.94 combined SE; SEs 26-33). Applying it would move
+the references and needs `ladder init --force --ratings arena/paired_smoke/anchor_ratings_paired.json` (rev 2), so
+numbers reported on r1 would not carry over.
 
 **Uncertainty: team-pair cluster bootstrap** (`ladder.fit_rating`, `ladder.bootstrap`). The analytic `se` (inverse
 Hessian of the BT fit) treats games as independent; the two seat-games of a pair share a board and a policy's results
@@ -417,7 +422,7 @@ its frozen store copy (`ckpt:mock_a-u150-060a4d72/150`), each into its own resul
 pokeenv-sh pikapro-mbp pokeenv-mbp --games 40` (pairs 0-19 against each reference, both seats: 160 games and 80
 team-pair clusters per rating, every rating on exactly the same 160 boards; runner seeds differ per repeat). All 640
 games ok, 0 unavailable / fallbacks / mask mismatches / unknown lines; one pokeenv-mbp game (rep1_orig, pair 14) had
-370 invalid choices from the anchor ("You sent more choices than unfainted Pokemon", poke-env after a faint).
+370 invalid choices from the anchor ("You sent more choices than unfainted Pokemon").
 
 | rating | Elo | se (analytic) | se_boot | vs pikapro-sh / pokeenv-sh / pikapro-mbp / pokeenv-mbp |
 |---|---|---|---|---|
@@ -444,8 +449,11 @@ games ok, 0 unavailable / fallbacks / mask mismatches / unknown lines; one pokee
 
 - **Paired anchor recalibration** (`calibrate --paired`, then `ladder init --force --ratings`): optional; the
   anchors' ratings still come from random-pair games (see "Team-pair schedule").
-- **pokeenv-mbp invalid-choice storms**: one game in 640 above sent 370 invalid choices after a faint; the game still
-  finished and counts. Watch `invalid` in the anchors' rows.
+- **pokeenv-mbp and the Commander team**: with md_v1 team `ee97e6c4c7a0` (Tatsugiri-Mega + Dondozo, Commander)
+  poke-env's max-base-power player keeps sending a choice for the commanding Tatsugiri ("You sent more choices than
+  unfainted Pokemon"): 1 of the 640 paired-record games (370 invalid) and 3 of the 1920 paired calibration games (20,
+  35, 622 invalid; schedule pairs 14, 22, 44). The games still finish and count. The old random-pair calibration never
+  drew it for pokeenv-mbp. Fix in the pokeenv runner (drop the commanding slot's choice) or exclude the team.
 - **Phase 3: VGC-Bench BC checkpoint** as a stronger anchor (its own venv with torch, port of its player).
 - **Running on a training box** (GPU or CPU): Node >= 22; the `ps-server` copy (built `oracle/ps` rsynced, or
   `python -m arena.server start` copies it from a built `oracle/ps`); the three venvs (pikapro, pokeenv, policy; Setup

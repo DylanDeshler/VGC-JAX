@@ -1,0 +1,63 @@
+{
+ "fixed": {
+  "pikapro-random@0.3.0": 1000.0
+ },
+ "ratings": {
+  "pikapro-sh@0.3.0": {
+   "elo": 1682.7,
+   "se": 33.1,
+   "games": 640,
+   "score": 0.852,
+   "anchor": "pikapro-sh",
+   "version": "pikapro==0.3.0"
+  },
+  "pokeenv-sh@0.17.0": {
+   "elo": 1554.2,
+   "se": 31.1,
+   "games": 640,
+   "score": 0.717,
+   "anchor": "pokeenv-sh",
+   "version": "poke-env==0.17.0"
+  },
+  "pikapro-mbp@0.3.0": {
+   "elo": 1468.0,
+   "se": 30.1,
+   "games": 640,
+   "score": 0.617,
+   "anchor": "pikapro-mbp",
+   "version": "pikapro==0.3.0"
+  },
+  "pokeenv-mbp@0.17.0": {
+   "elo": 1387.6,
+   "se": 29.1,
+   "games": 640,
+   "score": 0.523,
+   "anchor": "pokeenv-mbp",
+   "version": "poke-env==0.17.0"
+  },
+  "pokeenv-random@0.17.0": {
+   "elo": 1014.6,
+   "se": 25.7,
+   "games": 640,
+   "score": 0.152,
+   "anchor": "pokeenv-random",
+   "version": "poke-env==0.17.0"
+  },
+  "pikapro-random@0.3.0": {
+   "elo": 1000.0,
+   "se": 0.0,
+   "games": 640,
+   "score": 0.139,
+   "anchor": "pikapro-random",
+   "version": "pikapro==0.3.0"
+  }
+ },
+ "n_games": 1920,
+ "format": "gen9championsvgc2026regmd",
+ "ps": "dd7a835",
+ "pools": [
+  "md_v1"
+ ],
+ "ts": "2026-12-09T05:12:38Z",
+ "method": "Bradley-Terry MLE, prior sigma 1000 Elo, SE from the inverse penalised Hessian over free players"
+}
