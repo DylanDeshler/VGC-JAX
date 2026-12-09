@@ -1,26 +1,73 @@
 {
  "counts": {
-  "gender_fills": 3808,
-  "invalid": 0,
-  "raw_rows": 9130,
+  "gender_fills": 9724,
+  "invalid": 4,
+  "raw_rows": 22156,
   "sp_fill_kinds": {
-   "global": 145,
-   "nature": 34362,
-   "relabel": 383
+   "global": 423,
+   "nature": 83353,
+   "relabel": 938
   },
-  "unique_sheets": 5815,
-  "valid": 5815
+  "unique_sheets": 14119,
+  "valid": 14115
  },
  "format": "gen9championsvgc2026regmd",
  "inputs": {
-  "../../../../../../tmp/regmd_all_teams.jsonl": "8d25a80566cf3bb7b050aedb5aae29122c3a5219ff8920528855874c6fc83719",
+  "../../../../../../tmp/regmd_all_teams.jsonl": "b77df14c2df26aa8d8800bd754c816e4fb95e26bb79ef9ee364f6ab1b701f9b7",
   "data/export/legal_pool.json": "7df19ff5c802681d408bfc9318abebfa300448313eea3507db210433c19109f4",
   "data/raw/smogon-chaos/2026-09/gen9championsvgc2026regmc-0.json": "0486ba6cc0d4b220ea959aa981260ab6feab4f4a8b8297886580968cf10cd5f3",
   "data/raw/smogon-chaos/2026-10/gen9championsvgc2026regmcbo3-0.json": "98220d7967677f688c8783a6c0729b014f22efa71f90b33fcbff76c2446a728c",
   "data/raw/smogon-chaos/2026-10/gen9championsvgc2026regmcbo3-1760.json": "8a8b678d980a3c71851d1e1b1392253f547ea70686cfb9580cc1a6ce23e8392c",
   "data/raw/smogon-chaos/2026-11/gen9championsnationaldex-0.json": "370c1539505c76fb253a28cf324224082200b56856688b46af2880614eda3919"
  },
- "invalid": [],
+ "invalid": [
+  {
+   "problems": [
+    "Murkrow does not exist in Gen 9.",
+    "Murkrow's item Eviolite does not exist in Gen 9.",
+    "Calyrex-Shadow is tagged Restricted Legendary, which is banned by Flat Rules.",
+    "Calyrex-Shadow's move Astral Barrage does not exist in Gen 9.",
+    "Clefable's item Safety Goggles does not exist in Gen 9."
+   ],
+   "sheet_sha256": "1248d90f091294b22c15346e80a8cca06b70a9bbd45a8d06430ae4c6703f01c6"
+  },
+  {
+   "problems": [
+    "Porygon2 does not exist in Gen 9.",
+    "Porygon2's item Eviolite does not exist in Gen 9.",
+    "Tinkaton's item Berserk Gene does not exist in Gen 9.",
+    "Calyrex-Shadow is tagged Restricted Legendary, which is banned by Flat Rules.",
+    "Calyrex-Shadow's move Astral Barrage does not exist in Gen 9.",
+    "Whimsicott's item Fairium Z does not exist in Gen 9.",
+    "Ursaluna-Bloodmoon does not exist in Gen 9.",
+    "Ursaluna-Bloodmoon's move Blood Moon does not exist in Gen 9."
+   ],
+   "sheet_sha256": "21e219afdd28ddb02b4a1857f558401afb5b3a059aeba10fce45e307a3c5d6ce"
+  },
+  {
+   "problems": [
+    "Kyogre is tagged Restricted Legendary, which is banned by Flat Rules.",
+    "Kyogre's item Icium Z does not exist in Gen 9.",
+    "Kyogre's move Origin Pulse does not exist in Gen 9.",
+    "Indeedee-F's item Safety Goggles does not exist in Gen 9."
+   ],
+   "sheet_sha256": "79c1693ee876cbdf968d08f69ce366bd534986900dd8b32e243d06320e4c15c5"
+  },
+  {
+   "problems": [
+    "Yveltal is tagged Restricted Legendary, which is banned by Flat Rules.",
+    "Yveltal's move Oblivion Wing does not exist in Gen 9.",
+    "Yveltal's move Snarl can't be transferred from Gen 8 to 9.",
+    "Dracovish does not exist in Gen 9.",
+    "Dracovish's move Fishious Rend does not exist in Gen 9.",
+    "Dracovish's move Fishious Rend can't be transferred from Gen 8 to 9.",
+    "Gothitelle does not exist in Gen 9.",
+    "Gothitelle can't learn Fake Out.",
+    "Venusaur's item Grassium Z does not exist in Gen 9."
+   ],
+   "sheet_sha256": "d660de65dd0453d049b42d3897daba876664b6a1198775147406a19b0b131f5f"
+  }
+ ],
  "mod": "champions",
  "rules": {
   "canonical_sheet": "raw packed team string as scraped (before fills)",
@@ -28,5 +75,5 @@
   "rating_bucket": "floor(max player_rating, 100); game_rating if no player rating",
   "sp": "chaos Spreads weighted by count, conditioned on nature, sources in order; fallback top-10 spreads relabelled; u_slot = sha256(sha256('spfill|'+canonical) || slot)[:8]/2^64"
  },
- "sha256": "9a24e424338b268d300ed2ab3f514f97b9f312067882d726f4075fbf66a31365"
+ "sha256": "29f651920b435b393ce2ee66c15f6c5df424b25bf411c523bd0929290ae529e7"
 }

@@ -1,7 +1,7 @@
 """Team sampling for training: a device-resident mix of meta / mutated / generated teams.
 
 Sources (host-side, built once at start-up):
-  meta       data/teams/real_sheets_md_v1.jsonl: 5,815 deduplicated Reg M-D Bo1 + Bo3 open team sheets scraped from PS replays,
+  meta       data/teams/real_sheets_md_v1.jsonl: 14,115 deduplicated Reg M-D Bo1 + Bo3 open team sheets scraped from PS replays,
              SPs filled from Smogon chaos spreads (see its .meta.json). Parsed from the PS packed format.
   generated  data/teams/bank_core.npz (= core_generated.jsonl, 2,000 random legal teams from tools/datagen) or any
              other TeamBank .npz / {packed, sets} .jsonl given by --gen_bank.
