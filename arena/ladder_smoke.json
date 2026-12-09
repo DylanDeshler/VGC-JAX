@@ -1,0 +1,107 @@
+{
+ "schema": 1,
+ "rev": 1,
+ "origin": {
+  "pikapro-random@0.3.0": 1000.0
+ },
+ "format": "gen9championsvgc2026regmd",
+ "ps": "dd7a835",
+ "pool": "md_v1",
+ "created": "2026-12-09T02:44:39Z",
+ "players": {
+  "pikapro-sh@0.3.0": {
+   "kind": "anchor",
+   "anchor": "pikapro-sh",
+   "version": "pikapro==0.3.0",
+   "elo": 1681.0,
+   "se": 37.3,
+   "games": 500,
+   "added": "2026-12-09T01:35:03Z",
+   "source": "anchor_ratings.json 2026-12-09T01:35:03Z"
+  },
+  "pokeenv-sh@0.17.0": {
+   "kind": "anchor",
+   "anchor": "pokeenv-sh",
+   "version": "poke-env==0.17.0",
+   "elo": 1598.8,
+   "se": 35.8,
+   "games": 500,
+   "added": "2026-12-09T01:35:03Z",
+   "source": "anchor_ratings.json 2026-12-09T01:35:03Z"
+  },
+  "pikapro-mbp@0.3.0": {
+   "kind": "anchor",
+   "anchor": "pikapro-mbp",
+   "version": "pikapro==0.3.0",
+   "elo": 1476.5,
+   "se": 34.0,
+   "games": 500,
+   "added": "2026-12-09T01:35:03Z",
+   "source": "anchor_ratings.json 2026-12-09T01:35:03Z"
+  },
+  "pokeenv-mbp@0.17.0": {
+   "kind": "anchor",
+   "anchor": "pokeenv-mbp",
+   "version": "poke-env==0.17.0",
+   "elo": 1362.8,
+   "se": 32.4,
+   "games": 500,
+   "added": "2026-12-09T01:35:03Z",
+   "source": "anchor_ratings.json 2026-12-09T01:35:03Z"
+  },
+  "pokeenv-random@0.17.0": {
+   "kind": "anchor",
+   "anchor": "pokeenv-random",
+   "version": "poke-env==0.17.0",
+   "elo": 1040.0,
+   "se": 29.0,
+   "games": 500,
+   "added": "2026-12-09T01:35:03Z",
+   "source": "anchor_ratings.json 2026-12-09T01:35:03Z"
+  },
+  "pikapro-random@0.3.0": {
+   "kind": "anchor",
+   "anchor": "pikapro-random",
+   "version": "pikapro==0.3.0",
+   "elo": 1000.0,
+   "se": 0.0,
+   "games": 500,
+   "added": "2026-12-09T01:35:03Z",
+   "source": "anchor_ratings.json 2026-12-09T01:35:03Z"
+  },
+  "ckpt:mock_a-u150-060a4d72/150": {
+   "store_dir": "mock_a-u150-060a4d72",
+   "update": 150,
+   "run_id": "mock_a",
+   "run_dir": "runs/ladder_smoke/mock_a",
+   "config_sha256": "363d781f913456b791b6607db6e2452bc8df91450529d25381642e665a0d22fc",
+   "params_sha256": "060a4d7255dc87bc77428f79f8d8e75ba160bd05981315f331325091e45514ab",
+   "elo": 1377.8,
+   "se": 31.1,
+   "games": 160,
+   "vs": {
+    "pikapro-mbp@0.3.0": {
+     "games": 40,
+     "score": 0.425
+    },
+    "pokeenv-sh@0.17.0": {
+     "games": 40,
+     "score": 0.25
+    },
+    "pokeenv-mbp@0.17.0": {
+     "games": 40,
+     "score": 0.475
+    },
+    "pikapro-sh@0.3.0": {
+     "games": 40,
+     "score": 0.1
+    }
+   },
+   "added": "2026-12-09T03:05:29Z",
+   "ladder_version": "r0-d7a056c9",
+   "results": "arena/results_ladder_smoke.jsonl",
+   "forced": false,
+   "kind": "ckpt"
+  }
+ }
+}

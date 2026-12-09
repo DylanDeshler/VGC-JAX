@@ -2,7 +2,7 @@
 
 Fixed-rating anchor bots play Reg M-D (`gen9championsvgc2026regmd`, Bo1) on a **local** Pokémon Showdown server, so
 the policy's Elo can be put on one scale across training runs (docs/design/13-training-dashboard.md, decision 3).
-Nothing here ever connects to the public Showdown servers, the ladder or VGC Arena: the server binds 127.0.0.1 and
+Nothing here ever connects to the public Showdown servers, the public ladder or VGC Arena: the server binds 127.0.0.1 and
 every client is pointed at it explicitly.
 
 ## Layout
@@ -19,7 +19,10 @@ every client is pointed at it explicitly.
 | `results.jsonl`, `anchor_ratings.json` | the calibration record and its fit |
 | `policy/` | phase 2, our policy's client: `protocol.py` (port of `oracle/lib/protocol.js`), `masks.py` (request -> masks, port of `player.js` legalOptions), `tracker.py` (public info -> the State fields `observe` reads), `agent.py` (checkpoint / random policy, Bo1 belief) |
 | `runners/policy_runner.py` | the checkpoint runner (venv `arena-venvs/policy`: project deps + pikapro), same contract as the anchors' |
-| `rate.py` | `python -m arena rate <spec>`: a checkpoint vs each anchor, BT fit with the anchors fixed |
+| `rate.py` | `python -m arena rate <spec>`: a checkpoint vs adaptively chosen ladder references, BT fit with the ladder fixed |
+| `ladder.py`, `ladder.json` | the reference ladder (anchors + frozen checkpoint rungs, fixed ratings, versioned), `promote`, `ladder [--check]` |
+| `ladder_smoke.json`, `results_ladder_smoke.jsonl` | the ladder smoke record (a mock checkpoint promoted as a rung) |
+| `../train/arena_hook.py` | the trainer's background rating (`pilot_ppo.py --arena_every`) |
 | `tools/` | `gen_views.js` (oracle battles: logs, requests, snapshots, legal pairs), `diff_obs.py` (differential validation), `make_fixture.py` (unit-test fixture) |
 | `results_smoke.jsonl` | phase 2 smoke record (random and mock-trained policies vs anchors) |
 
@@ -126,20 +129,22 @@ rating. The anchors' own SEs are not propagated.
 ## Phase 2: rating a policy checkpoint
 
 ```sh
-python -m arena rate run:runs/pilot/ppo@5000 --games 20      # params_5000.msgpack + config.json of the run
+python -m arena rate run:runs/pilot/ppo@5000                  # adaptive, against the ladder (next section)
 python -m arena rate run:runs/pilot/ppo                       # its latest params_*.msgpack (run dir, then elo/)
-python -m arena rate random:64x2:s0 --games 20                # a randomly initialised Bo1 policy
+python -m arena rate random:64x2:s0 --games 40                # a randomly initialised Bo1 policy
+python -m arena rate run:runs/pilot/ppo@5000 --anchors pikapro-random pikapro-sh --games 20   # fixed opponents
 python -m arena match run:runs/pilot/ppo@5000 pikapro-sh --games 10
 python -m arena rate run:runs/pilot/ppo@5000 --fit-only       # refit from results.jsonl, no games
 ```
 
-`rate` plays the checkpoint against each of `--anchors` (default pikapro-random, pokeenv-mbp, pikapro-mbp,
-pikapro-sh) for `--games` games (half per seat, fixed pool team pairs), appends the rows to `--out`
-(`results.jsonl`), and fits the checkpoint with every anchor held at its `anchor_ratings.json` rating
-(`elo.fit_with_fixed`; all its games in the file, or `--session-only`). The player identity is
-`ckpt:<run dir name>/<update>`. The checkpoint's process runs under `scripts/memguard.sh` (`ARENA_MEM_CAP_GB`,
-default 10; it peaks at about 0.6 GB) and compiles only `observe`, the reveal fold, the belief reveal update and the
-policy forward pass, never the engine step.
+`rate` plays the checkpoint against references of the ladder (`ladder.json`: the anchors plus promoted checkpoints),
+choosing them adaptively (see "Reference ladder"), appends the rows to `--out` (`results.jsonl`), and fits the
+checkpoint with every ladder rating held fixed (`elo.fit_with_fixed`; all its games in the file, or `--session-only`).
+With `--anchors` / `--opponents` it plays `--games` games against each listed opponent instead (the phase 2
+behaviour). The player identity is `ckpt:<run dir name>/<update>`. The checkpoint's process runs under
+`scripts/memguard.sh` on macOS (`ARENA_MEM_CAP_GB`, default 10; it peaks at about 0.6 GB; elsewhere only with
+`ARENA_MEMGUARD=1`, the guard is macOS-only) and compiles only `observe`, the reveal fold, the belief reveal update and
+the policy forward pass, never the engine step.
 
 **How a decision is made** (`runners/policy_runner.py`): pikapro's `ShowdownClient` (login, challenges, request ids,
 stale / invalid choice handling) feeds every room line to `policy/tracker.py`, which rebuilds from public information
@@ -190,6 +195,136 @@ The mock env's per-player observation has exactly the real engine's shapes and d
 the mock checkpoint loads into the real-obs model; its training dynamics are not the game's (it learned "hit live foes
 with high-power moves", which already beats the random and max-base-power anchors).
 
+## Reference ladder
+
+Elo is informative only where expected scores are roughly 10-90 %. The anchors span 1000-1681; a policy that beats
+all of them ~100 % gets a prior-dominated rating with a huge SE. The ladder (`ladder.py`, `ladder.json`) adds frozen
+policy checkpoints ("rungs") as references above the anchors. **Every ladder rating is fixed**: a rung's rating is fit
+once, with all existing ladder ratings held fixed, and then never moves, so numbers reported against an older ladder
+version stay valid and adding a rung needs only its own match set.
+
+```sh
+python -m arena ladder                                   # players, ratings, SE, games, provenance, version
+python -m arena ladder --check [--results a.jsonl ...]   # free refit of all ladder games; ALARM if a drift > 2 SE
+python -m arena ladder init [--force]                    # rebuild ladder.json from anchor_ratings.json (rev 0)
+python -m arena rate run:runs/x@4000                     # adaptive rating against the ladder
+python -m arena promote run:runs/x@4000                  # freeze it, play the nearest references, add it as a rung
+```
+
+**File** (`ladder.json`, schema 1; `--ladder` or env `ARENA_LADDER` selects another file):
+
+```json
+{"schema": 1, "rev": 1, "origin": {"pikapro-random@0.3.0": 1000.0}, "format": "gen9championsvgc2026regmd",
+ "ps": "dd7a835", "pool": "md_v1", "created": "...",
+ "players": {
+  "pikapro-sh@0.3.0": {"kind": "anchor", "anchor": "pikapro-sh", "version": "pikapro==0.3.0", "elo": 1681.0,
+                       "se": 37.3, "games": 500, "added": "...", "source": "anchor_ratings.json <ts>"},
+  "ckpt:mock_a-u150-060a4d72/150": {"kind": "ckpt", "store_dir": "mock_a-u150-060a4d72", "update": 150,
+                       "run_id": "mock_a", "run_dir": "/abs/path/runs/ladder_smoke/mock_a",
+                       "config_sha256": "...", "params_sha256": "...", "elo": 1377.8, "se": 31.1, "games": 160,
+                       "vs": {"pikapro-mbp@0.3.0": {"games": 40, "score": 0.425}, "...": {}},
+                       "added": "...", "ladder_version": "r0-d7a056c9", "results": "arena/results_ladder_smoke.jsonl",
+                       "forced": false}}}
+```
+
+The **ladder version** is `r<rev>-<first 8 hex of sha256 of the canonical JSON>`. Every results row played against
+the ladder carries it (row key `ladder`), and `rate` / `promote` / the trainer report ratings with it. The committed
+`ladder.json` is the anchors only (rev 0, `r0-d7a056c9`); `ladder_smoke.json` is the smoke ladder below.
+
+**Store.** A rung's checkpoint is copied into an arena-managed store (env `ARENA_LADDER_STORE`, default
+`<workspace>/arena-ladder-store`, next to `arena-venvs` and `ps-server`), one directory `<run>-u<update>-<sha8>` with
+`config.json`, `params_<u>.msgpack` and `provenance.json`. The params sha256 is checked before every game, so a rung
+cannot change under the ladder (a training run that overwrites its `params_<u>` does not affect it). The rung is played
+as `run:<store>/<dir>@<u>`; its player identity is `ckpt:<dir>/<u>`. A machine that uses a ladder with rungs needs
+the store directories too (they are outside git: `*.msgpack` is ignored).
+
+**Adaptive rating** (`rate`, default): rounds of `--batch` games (10; half per seat, fixed pool team pairs) against
+one reference at a time. The opponent is chosen from the current estimate (`ladder.select_opponent`): among the
+references whose expected score lies in `--band` (0.1-0.9), the one with the most information per game, p(1-p)
+divided by (1 + games already played against it / batch), so the rating spreads over the two or three nearest
+references. With no reference in the band, the nearest one. The first round starts at `--estimate` (the trainer
+passes the previous anchored rating) or the ladder median. After each round the player is refit with the whole ladder
+fixed over all its games in `--out`. Stops at SE <= `--se-target` (40), at `--games` session games (100), or when no
+reference is in the band and the nearest already has two rounds. The report lists rating +- SE, the stop reason,
+score and games per opponent, client problem counts, a warning when the rating is above the top rung ("rating
+extrapolated; promote a new reference") and, if the player qualifies, the `arena promote` command.
+
+**Promotion rules** (`ladder.promotion_check`, defaults; all configurable on `promote`):
+
+- pooled score against the `--k` (2) references nearest its rating is within `--band` (0.40-0.90): the rating is
+  anchored by references it neither crushes nor loses to;
+- SE <= `--max-se` (60) and at least `--min-gap` (25) Elo from every existing reference (no redundant rungs);
+- `rate` *offers* promotion only when, in addition, the rating is within 150 Elo of the top rung or above it (rungs are
+  wanted where the ladder runs out).
+
+`promote <spec>` freezes the checkpoint into the store, plays its frozen copy against the `--refs` (4) references
+nearest its estimate (the original spec's fit from `--out`, else `--estimate`, else the ladder median), `--games` (40)
+each, both seats; games the frozen copy already has against a reference count, so a rerun with other thresholds plays
+nothing new. It fits the rung with all ladder ratings fixed and, if the check passes (or with `--force`, recorded as
+`forced`), adds it (rev + 1). `--dry-run` checks without games or changes.
+
+**Consistency check** (`ladder --check`): every ok game between ladder players in the given results files is refit
+with only the origin (pikapro-random at 1000) fixed; drift = free - fixed, z = drift / free SE. Exit 3 and `ALARM`
+if any |z| > 2 (a fixed rating no longer matches what the games say: recalibrate rather than silently move it).
+
+**Trainer hook** (`train/arena_hook.py`, `train/pilot_ppo.py --arena_every=N --arena_games=G [--arena_ladder=...]
+[--arena_port=8791]`): every N-th evaluation, after `evaluate(u)` has saved `{out_dir}/elo/params_<u>.msgpack` and
+written its diag file, the trainer launches `python -m arena rate run:<out_dir>@<u> --games G --out
+<out_dir>/arena/results.jsonl --json-out <out_dir>/arena/rate_<u>.json [--estimate <previous anchored Elo>]` as a
+background subprocess (own session, `JAX_PLATFORMS=cpu`, no visible GPU, log `<out_dir>/arena/rate_<u>.log`). At most
+one runs at a time; an eval that comes while one runs is skipped (printed). Each update polls it without blocking; at
+the end of training the trainer waits up to 30 min for a running one. Missing venvs / no server / no arena package:
+one warning per reason, then skipped (re-checked at the next eligible eval). A failed rating prints the log tail.
+When a rating finishes, one line goes to `train_log.jsonl` (with the usual ts / session / wall_hours) and the same
+`eval/*` fields into `diagnostics/diag_<u>.json` (`eval`; the full result under `arena`). **Log fields** (for the
+dashboard):
+
+| field | meaning |
+|---|---|
+| `update` | the rated snapshot's update (the line arrives after later training lines: key by update) |
+| `eval/anchored_elo`, `eval/anchored_elo_se` | rating and SE on the ladder scale |
+| `eval/anchored_ladder` | ladder version (`r<rev>-<hash>`) the rating refers to |
+| `eval/anchored_games` | games behind the fit (all of this player's games in the run's arena results) |
+| `eval/anchored_extrapolated` | 1 if above the top rung (promote a new reference) |
+| `eval/anchored_promotable` | 1 if it qualifies (and is offered) as a new rung |
+| `eval/anchored_vs/<player>/score`, `.../games` | score and games against each reference |
+| `eval/anchored_problems/<k>` | session problem counts: invalid, unavailable, fallbacks, mask_mismatch, unknown_lines, decisions, not_ok |
+| `eval/anchored_seconds` | wall time of the rating |
+| `arena/logged_at_update` | the trainer's update when the line was written |
+
+**Ladder smoke record** (`ladder_smoke.json`, `results_ladder_smoke.jsonl`, pool md_v1, local server, 0 invalid /
+unavailable / fallbacks / mask mismatches / unknown lines). `mock_a` = `pilot_ppo.py --recipe=mock`, 150 updates,
+seed 0; `mock_b` = 300 updates, seed 1.
+
+| step | ladder | player | Elo | SE | games | per opponent (score / games) |
+|---|---|---|---|---|---|---|
+| rate (budget 60) | r0 (anchors) | random:64x2:s0 | 992 | 51 | 60 | pikapro-mbp .30/10, pokeenv-mbp .20/10, pokeenv-random .35/20, pikapro-random .40/20 |
+| rate (budget 80) | r0 | mock_a@150 | 1491 | 41 | 80 | pikapro-sh .35/20, pokeenv-sh .20/20, pikapro-mbp .55/20, pokeenv-mbp .70/20 |
+| promote (40 per ref) | r0 | frozen mock_a@150 | 1378 | 31 | 160 | pikapro-sh .10/40, pokeenv-sh .25/40, pikapro-mbp .43/40, pokeenv-mbp .48/40 |
+| rate (budget 60) | r0 | mock_b@250 | 1440 | 47 | 60 | pikapro-sh .20/10, pokeenv-sh .20/10, pikapro-mbp .50/20, pokeenv-mbp .60/20 |
+| rate (budget 60) | r1 (+ rung) | mock_b@250 | 1475 | 49 | 55 | pikapro-sh .50/10, pokeenv-sh .30/10, pikapro-mbp .40/15, rung .70/10, pokeenv-mbp .50/10 |
+
+- `rate` on mock_a did not offer promotion (score 0.375 against the two nearest references, and far below the top).
+  `promote` with the default thresholds refused the frozen copy: score 0.45 against the two nearest is in the band,
+  but it sits 15 Elo from pokeenv-mbp (min gap 25). It was promoted with `--min-gap 0` (the rerun played no new
+  games), giving rung `ckpt:mock_a-u150-060a4d72/150` at 1377.8 and ladder `r1-50e4f5d0`. The run recorded
+  `r1-1c2f587c`; the rung's `run_dir` was then made repo-relative, which changed the hash, and the rows were relabelled
+  to match. `ladder --check` over all 1660 ladder games: every drift is within 0.14 SE.
+- The same parameters rated 1491 +- 41 (80 games, as `ckpt:mock_a/150`) and 1378 +- 31 (160 games, as the frozen
+  copy; different seeds, so different team pairs). The gap is about 2.2 combined SE. The phase 2 smoke's similar mock
+  run got 1420 +- 46. A mock policy's results depend heavily on the team pair, so the binomial SE probably understates
+  the real spread.
+- **No SE gain for mock_b, as expected.** A rung inside the anchors' span (1378, between pokeenv-mbp and pikapro-mbp)
+  adds no information the anchors don't already give: the SE depends on the games played and p(1-p), not on how
+  many references there are. The ladder pays off when a player is above the top anchor. Simulated in
+  `tests/unit/test_arena_ladder.py` (true 2050, 60-game budget): against the anchors alone the rating stops after 30
+  games at 2201 +- 166, extrapolated, with no reference in the band. After promoting a true-1900 checkpoint
+  (fitted at 1898 +- 55), the rating is 2121 +- 59 over 60 games, with 50 of them against the rung (score 0.78).
+- 5 of mock_b's 60 games on r1 were lost: memguard killed one policy runner when *system-wide* anonymous memory grew
+  13.6 GB (other jobs on the machine; the runner itself peaked at 0.4 GB). The other side then waited out the block
+  timeout. `play_block` now stops 30 s after one side exits.
+
+
 ## What remains
 
 - **Bo1 belief likelihoods client-side.** The client's belief applies reveals only; the trainer's belief_step also
@@ -197,12 +332,9 @@ with high-power moves", which already beats the random and max-base-power anchor
   which needs a public board rich enough for the calculator (volatiles, abilities, items, stat stages) and a compile
   of the fast calculator. Until then a Bo1 checkpoint plays with a blunter belief than it trained with.
 - **Phase 3: VGC-Bench BC checkpoint** as a stronger anchor (its own venv with torch, port of its player).
-- **Trainer integration:** every eval already saves `{out_dir}/elo/params_<u>.msgpack` (train/elo.py EloBook), which
-  `run:<out_dir>@<u>` finds. The hook: after `evaluate(u)` in train/pilot_ppo.py, launch
-  `python -m arena rate run:<out_dir>@<u> --games N --out <out_dir>/arena_results.jsonl` as a background subprocess
-  (keeps websockets and a second JAX client out of the trainer; at most one at a time, skipped while the previous one
-  runs) and, when it finishes, log `eval/anchored_elo` / `eval/anchored_elo_se` (and the problem counts) to
-  train_log.jsonl next to `eval/elo`. Needs on the training host: Node, the `ps-server` copy, the three venvs
-  (pikapro, pokeenv, policy) and a running `arena.server`; a CPU core per side; ~0.5-1 s per game (80 games per
-  eval at the default four anchors x 20 is about a minute); the policy runner on CPU (`JAX_PLATFORMS=cpu`, set by
-  the runner) so it never competes for the GPU.
+- **Running on a training box** (GPU or CPU): Node >= 22; the `ps-server` copy (built `oracle/ps` rsynced, or
+  `python -m arena.server start` copies it from a built `oracle/ps`); the three venvs (pikapro, pokeenv, policy; Setup
+  above; `ARENA_VENVS`); `python -m arena.server start` once; the ladder file and, if it has rungs, the store
+  directories (`ARENA_LADDER_STORE`). `scripts/memguard.sh` is macOS-only: on Linux the policy runner runs unguarded
+  unless `ARENA_MEMGUARD=1` (it peaks at about 0.6 GB). Each rating uses a CPU core per side plus the server, about
+  0.5-1 s per game (60 games about a minute), never the GPU.
