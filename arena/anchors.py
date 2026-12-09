@@ -41,12 +41,18 @@ ANCHORS = {
     "pokeenv-random": ("pokeenv", "random"),
     "pokeenv-mbp": ("pokeenv", "max_base_power"),
     "pokeenv-sh": ("pokeenv", "simple_heuristics"),
+    "vgcbench-bc": ("vgcbench", "sample"),
 }
 LIB_PACKAGE = {"pikapro": "pikapro", "pokeenv": "poke-env"}
+#: libraries whose identity is not one pip pin: VGC-Bench is its source commit (d79f953) plus the BC checkpoint
+#: (results/saves_bc/seed1/100.zip, sha256 prefix); pins in arena/setup_vgcbench.sh and arena/runners/vgcbench_runner.py
+LIB_VERSION = {"vgcbench": "vgc-bench==d79f953-bc100-57f5edca"}
 
 
 def lib_version(lib: str) -> str:
     """The pinned version of the anchor's library, from arena/requirements-<lib>.txt (e.g. 'pikapro==0.3.0')."""
+    if lib in LIB_VERSION:
+        return LIB_VERSION[lib]
     pkg = LIB_PACKAGE[lib]
     for line in open(os.path.join(ARENA, f"requirements-{lib}.txt")):
         if line.strip().lower().startswith(pkg + "=="):

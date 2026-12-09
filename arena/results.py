@@ -25,6 +25,9 @@ from collections.abc import Iterable
 
 SCHEMA = 1
 SIDE_KEYS = ("invalid", "unavailable", "fallbacks", "unknown_lines", "team_ok", "mask_mismatch", "decisions")
+#: side keys only some runners report, copied only when present (the VGC-Bench runner: vocabulary misses mapped to its
+#: unknown entries, mean per-decision latency in ms)
+OPTIONAL_SIDE_KEYS = ("vocab_unknown", "decision_ms")
 
 
 def now() -> str:
@@ -36,7 +39,8 @@ def merge(c: dict, a: dict, c_meta: dict, a_meta: dict, **common) -> dict:
     (``*_meta``: {"player", "anchor", "version"}). The side each runner reported decides p1/p2."""
     sides = {}
     for ev, meta in ((c, c_meta), (a, a_meta)):
-        sides[ev.get("side")] = dict(meta, team_id=ev.get("team_id"), **{k: ev.get(k) for k in SIDE_KEYS})
+        sides[ev.get("side")] = dict(meta, team_id=ev.get("team_id"), **{k: ev.get(k) for k in SIDE_KEYS},
+                                     **{k: ev[k] for k in OPTIONAL_SIDE_KEYS if k in ev})
     ok = set(sides) == {"p1", "p2"} and c.get("room") == a.get("room")
     note = None
     winner = None

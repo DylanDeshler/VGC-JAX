@@ -151,6 +151,14 @@ class Ladder:
         r = {p: x for p, x in self.ratings().items() if among is None or p in among}
         return sorted(r, key=lambda p: (abs(r[p] - est), p))[:k]
 
+    def playable(self, player: str) -> bool:
+        """Whether this machine can play ``player``: an anchor needs its library's venv (arena/README.md, Setup)."""
+        e = self.players[player]
+        if e["kind"] != "anchor" or e["anchor"] not in anchors.ANCHORS:
+            return e["kind"] != "anchor"
+        lib = anchors.ANCHORS[e["anchor"]][0]
+        return os.path.exists(os.path.join(anchors.VENVS, lib, "bin", "python"))
+
     def spec(self, player: str, verify: bool = True) -> str:
         """The arena spec that plays ``player``: the anchor's name, or the rung's frozen store copy (sha checked)."""
         e = self.players[player]
@@ -428,7 +436,11 @@ def promote(spec: str, ladder: str | None = None, store: str | None = None, game
                 break
     if estimate is None:
         estimate = sorted(r.values())[len(r) // 2]
-    refs = lad.nearest(estimate, k_refs)
+    # only references this machine can play (an anchor needs its venv; tests pass ``play`` and play everything)
+    among = None if play is not anchors.play_match else [p for p in r if lad.playable(p)]
+    if verbose and among is not None and len(among) < len(r):
+        print(f"promote: skipping references without a venv: {sorted(set(r) - set(among))}", flush=True)
+    refs = lad.nearest(estimate, k_refs, among=among)
     if verbose:
         print(f"promote {spec} -> {player} (ladder {ver}): estimate {estimate:.0f}, references {refs}", flush=True)
     if not dry_run:
@@ -501,11 +513,13 @@ def show(lad: Ladder) -> str:
 
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(prog="python -m arena ladder")
-    ap.add_argument("action", nargs="?", default="show", choices=("show", "init", "pairings"))
+    ap.add_argument("action", nargs="?", default="show", choices=("show", "init", "pairings", "anchors"))
     ap.add_argument("--ladder", default=None)
     ap.add_argument("--store", default=None)
     ap.add_argument("--check", action="store_true", help="free refit of the ladder's games; alarm if drift > 2 SE")
-    ap.add_argument("--results", nargs="+", default=[anchors.RESULTS], help="results files for --check")
+    ap.add_argument("--results", nargs="+", default=None,
+                    help="results files for --check (default arena/results.jsonl); anchors: the files to refit from")
+    ap.add_argument("--write", action="store_true", help="anchors: replace the anchor block by the refit (rev + 1)")
     ap.add_argument("--z-alarm", type=float, default=2.0)
     ap.add_argument("--force", action="store_true", help="init: overwrite an existing ladder file")
     ap.add_argument("--ratings", default=calibrate.RATINGS,
@@ -540,10 +554,12 @@ def main(argv=None) -> int:
         lad.save()
         print(f"ladder {lad.path}: pairings {lad.doc['pairings']['id']}, version {ver}")
         return 0
+    if a.action == "anchors":
+        return anchors_main(a)
     lad = Ladder.load(a.ladder, a.store)
     print(show(lad))
     if a.check:
-        rows = [r for path in a.results for r in results.load(path)]
+        rows = [r for path in (a.results or [anchors.RESULTS]) for r in results.load(path)]
         c = consistency(lad, rows, a.z_alarm)
         print(f"\nconsistency: free refit of {c['n_games']} games between ladder players, origin "
               f"{lad.doc['origin']} fixed")
@@ -556,6 +572,37 @@ def main(argv=None) -> int:
               f"{a.z_alarm} SE from the free refit" if c["alarm"] else "ok: every fixed rating within "
               f"{a.z_alarm} SE of the free refit")
         return 3 if c["alarm"] else 0
+    return 0
+
+
+def anchors_main(a) -> int:
+    """``ladder anchors``: rebuild the anchor block from committed games (arena/anchor_fit.py). --check: exact match
+    (exit 4 on a difference); --write: replace it (rev + 1) and print each anchor's shift."""
+    from arena import anchor_fit
+    lad = Ladder.load(a.ladder, a.store)
+    files = [os.path.relpath(os.path.abspath(f), ARENA) for f in a.results] if a.results else None
+    if a.write:
+        if not files:
+            print("--write needs --results", file=sys.stderr)
+            return 2
+        shift = anchor_fit.write(lad, files)
+        lad.save()
+        print(show(lad))
+        for p, d in shift.items():
+            print(f"shift {p:<40} {'new' if d is None else f'{d:+.1f}'}")
+        print(f"ladder {lad.path}: version {lad.version}")
+        return 0
+    block, spec = anchor_fit.rebuild(lad, files)
+    legacy = "anchor_fit" not in lad.doc
+    diffs = anchor_fit.compare(lad.players, block, fields=("elo", "se", "games") if legacy else None)
+    for p, v in block.items():
+        print(f"{p:<40} {v['elo']:>7.1f} +- {v['se']:<5} (boot {v['se_boot']}) games {v['games']}")
+    src = ", ".join(r["file"] for r in spec["results"])
+    if diffs:
+        print("MISMATCH between the ladder's anchor block and the refit of " + src + ":\n  " + "\n  ".join(diffs))
+        return 4
+    print(f"ok: the anchor block of {lad.version} is reproduced exactly by the refit of {src}"
+          + (" (legacy ladder: elo, se, games compared)" if legacy else ""))
     return 0
 
 
