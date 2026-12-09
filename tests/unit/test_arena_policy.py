@@ -182,3 +182,74 @@ def test_rate_fit_player_holds_anchors_fixed():
     assert res["games"] == 40 and res["problems"]["fallbacks"] == 1
     assert ratings[a_lo] < res["elo"] < ratings[a_hi] and res["se"] > 0
     assert res["vs"][a_lo]["score"] == 1.0 and res["vs"][a_hi]["score"] == 0.25
+
+
+def _features(b):
+    """Which docs/design/08-rl-interface.md §4.4 cases a fixture battle exercises (read from its protocol)."""
+    f = set()
+    if "Greninja-Bond" in " ".join(b["teams"]):
+        f.add("details_species")
+    up, on = 0, {}
+    for d in b["decisions"]:
+        if any(a.get("maybeTrapped") for r in d["requests"] if r for a in r.get("active") or []):
+            f.add("maybe_trapped")
+        for line in d["log"]:
+            parts = line.split("|")
+            if line.startswith("|replace|"):
+                f.add("illusion_replace")
+            elif line.startswith("|-sidestart|") or (line.startswith("|-weather|") and "[upkeep]" not in line) \
+                    or line.startswith("|-fieldstart|"):
+                on[parts[2] if line.startswith("|-weather|") else "|".join(parts[2:4])] = 0
+            elif line.startswith(("|-sideend|", "|-fieldend|")) or line == "|-weather|none":
+                on.pop("|".join(parts[2:4]), None)
+            elif line == "|upkeep":
+                on = {k: v + 1 for k, v in on.items()}
+                if any(v >= 5 and ("Reflect" in k or "Light Screen" in k or "Aurora Veil" in k or "Rain" in k
+                                   or "Sun" in k or "Terrain" in k) for k, v in on.items()):
+                    f.add("extended_duration")
+    return f
+
+
+def test_fixture_covers_obs_contract_cases():
+    """The fixture keeps battles with every hidden-information rule of the tracker contract (08 §4.4), so
+    test_tracker_observation_matches_engine_reference pins them: an extended timed effect past its base duration,
+    Greninja-Bond's details species, an Illusion ended by '|replace|'."""
+    got = set().union(*(_features(b) for b in BATTLES))
+    assert {"extended_duration", "details_species", "illusion_replace"} <= got, got
+
+
+@pytest.mark.slow
+def test_client_belief_matches_training_reference():
+    """Bo1 belief parity: the client's belief_step chain on its own public boards (Tracker.board, as
+    arena/policy/agent.py runs it) == the reference chain on the engine states of PS's snapshots (ref_bel.npz,
+    arena/tools/make_fixture.py), at every decision point of both sides."""
+    import jax
+    import jax.numpy as jnp
+    from arena.policy import belief as AB
+    from arena.tools import belief_parity as BP
+    from vgcjax.agent import belief as BL
+    ref = np.load(os.path.join(FX, "ref_bel.npz"))
+    pri = AB.load_priors()
+    step = jax.jit(AB.belief_step_fn(pri=pri, cfg=AB.engine_cfg()))
+    n = 0
+    for bi, b in enumerate(BATTLES):
+        for p, side in enumerate(("p1", "p2")):
+            trk = Tracker(side, b["teams"][p], closed_sheets=True)
+            trk.keep_boards = True
+            bel = prev = None
+            for d in b["decisions"]:
+                trk.feed_many(P.player_view(d["log"], side))
+                req = d["requests"][p]
+                if req is None:
+                    continue
+                trk.on_request(req)
+                board = jax.tree_util.tree_map(jnp.asarray, trk.boards.pop()[0])
+                bel = BL.init(pri, jnp.asarray(trk.team["species"][1 - p], jnp.int32)) if bel is None else \
+                    step(bel, prev, board, jnp.asarray(p, jnp.int32))
+                prev = board
+                bn = jax.device_get(bel)
+                key = f"{bi}/{side}/{d['k']}"
+                np.testing.assert_allclose(BP._probs(bn), ref[key + "/p"], atol=1e-5, err_msg=key)
+                np.testing.assert_allclose(np.asarray(bn.sp), ref[key + "/sp"], atol=1e-5, err_msg=key)
+                n += 1
+    assert n > 30
