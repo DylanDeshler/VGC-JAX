@@ -22,6 +22,16 @@ export class RunData {
     this.meta = null;
     this.elo = null;
     this._kept = null;
+    this.diags = [];          // per-eval summaries (loaders.summarize_diag), ascending update
+    this.evalTable = [];      // per (update, opponent) eval results with Wilson CIs
+    this._diagSig = null;
+    this._diagFull = new Map();
+  }
+
+  // Full diagnostics/diag_<u>.json (species usage, lead pairs), cached per update.
+  async diag(u) {
+    if (!this._diagFull.has(u)) this._diagFull.set(u, await getJSON(`/api/diag?run=${q(this.id)}&update=${u}`));
+    return this._diagFull.get(u);
   }
 
   async refresh() {
@@ -40,6 +50,16 @@ export class RunData {
     this.meta = meta;
     this.elo = elo;
     if (log.reset || log.records.length) this._kept = null;
+    // diag summaries: re-fetched when the set of diag files or the eval lines change
+    const dsig = JSON.stringify([meta.diagnostics, this.records.length && this.evals().length]);
+    if (dsig !== this._diagSig) {
+      const d = await getJSON(`/api/diags?run=${q(this.id)}`);
+      this.diags = d.diags || [];
+      this.evalTable = d.evals || [];
+      this._diagSig = dsig;
+      this._diagFull.clear();
+      return true;
+    }
     return grew;
   }
 

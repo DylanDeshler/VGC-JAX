@@ -7,8 +7,9 @@ export const title = 'PPO health';
 
 const PANELS = [
   ['pg_loss', 'policy loss'], ['v_loss', 'value loss'], ['explained_var', 'explained variance'],
-  ['entropy', 'entropy'], ['kl_uniform', 'KL(uniform || π)'], ['approx_kl', 'approx KL', 'target_kl'],
+  ['entropy', 'entropy'], ['entropy_norm', 'normalised entropy (entropy / log #legal)'], ['kl_uniform', 'KL(uniform || π)'], ['approx_kl', 'approx KL', 'target_kl'],
   ['epochs_used', 'epochs used (target-KL early stop)', 'max_epochs'], ['clipfrac', 'clip fraction'], ['grad_norm', 'grad norm'],
+  ['grad_clip_frac', 'grad-clip fraction (norm > max_grad_norm)'],
   ['adv_std', 'advantage std'], ['lr', 'learning rate'],
 ];
 const NONFINITE = ['nonfinite/value', 'nonfinite/logp', 'nonfinite/reward', 'nonfinite/v_final', 'nonfinite/adv',

@@ -10,6 +10,7 @@ export function tokens() {
     surface: v('--surface'), text: v('--text'), text2: v('--text-2'), grid: v('--grid'), axis: v('--axis'),
     ref: v('--ref'), series: [1, 2, 3, 4, 5, 6, 7, 8].map((i) => v(`--s${i}`)),
     rawAlpha: parseFloat(v('--raw-alpha')) || 0.25, bandAlpha: parseFloat(v('--band-alpha')) || 0.18,
+    seq: [v('--seq-lo'), v('--seq-mid'), v('--seq-hi')], div: [v('--div-neg'), v('--div-mid'), v('--div-pos')],
   };
 }
 
@@ -129,9 +130,19 @@ function baseOption(t, x, opts = {}) {
   };
 }
 
-// markLine items: resume markers (thin solid verticals) and reference levels (dashed horizontals), each styled.
-function markItems(t, resumeXs, refLines) {
+// Evaluation markers: faint dotted verticals (thinned to at most `max` so dense eval schedules stay readable).
+export function thin(xs, max = 40) {
+  if (xs.length <= max) return xs;
+  const step = Math.ceil(xs.length / max);
+  return xs.filter((_, i) => i % step === 0 || i === xs.length - 1);
+}
+
+// markLine items: resume markers (thin solid verticals), eval markers (faint dotted verticals) and reference levels
+// (dashed horizontals), each styled.
+function markItems(t, resumeXs, refLines, evalXs = []) {
   return [
+    ...thin(evalXs).map((x) => ({ xAxis: x, lineStyle: { color: t.text2, width: 1, type: 'dotted', opacity: 0.35 },
+      label: { show: false } })),
     ...resumeXs.map((x) => ({ xAxis: x, lineStyle: { color: t.text2, width: 1, type: 'solid', opacity: 0.6 },
       label: { formatter: 'resume', color: t.text2, fontSize: 10, position: 'insideEndTop' } })),
     ...refLines.map((r) => ({ yAxis: r.y, lineStyle: { color: t.ref, type: r.dotted ? 'dotted' : 'dashed', width: 1.2 },
@@ -141,10 +152,12 @@ function markItems(t, resumeXs, refLines) {
 
 // A small-multiple panel. series: [{name, rows: [[x, y], ...], color}] (one series = run colour, raw faint + EMA);
 // refLines: [{y, label}] dashed horizontal references; resumeXs: x of each resume.
-export function linePanel(el, { series, smoothing, x, group, refLines = [], resumeXs = [], yLog = false, xName = false }) {
+export function linePanel(el, { series, smoothing, x, group, refLines = [], resumeXs = [], evalXs = [], yLog = false, xName = false, yMin, yMax }) {
   const t = tokens();
   const c = init(el, group);
   const opt = baseOption(t, x, { yLog, xName });
+  if (yMin != null) opt.yAxis.min = yMin;
+  if (yMax != null) opt.yAxis.max = yMax;
   opt.series = [];
   series.forEach((s, i) => {
     const ys = s.rows.map((p) => p[1]);
@@ -162,7 +175,7 @@ export function linePanel(el, { series, smoothing, x, group, refLines = [], resu
       });
     }
     if (i === 0) {
-      const items = markItems(t, resumeXs, refLines);
+      const items = markItems(t, resumeXs, refLines, evalXs);
       if (items.length) opt.series[opt.series.length - 1].markLine = { silent: true, symbol: 'none', animation: false, data: items };
     }
   });
@@ -266,4 +279,129 @@ export function tableHTML(series, x, n = 200) {
   const head = `<tr><th>${x.label}</th>${series.map((s) => `<th>${s.name}</th>`).join('')}</tr>`;
   const body = keys.map((k) => `<tr><td>${fx(k)}</td>${series.map((_, i) => `<td>${fmtNum(xs.get(k)[i], 5)}</td>`).join('')}</tr>`).join('');
   return `<div class="data-wrap"><table class="data">${head}${body}</table></div>`;
+}
+
+// ---------------------------------------------------------------------------------------------------- P2 charts
+const tipBase = (t) => ({ confine: true, backgroundColor: t.surface, borderColor: t.axis, textStyle: { color: t.text, fontSize: 12 } });
+const axisCommon = (t) => ({ axisLine: { lineStyle: { color: t.axis } }, axisTick: { show: false },
+  axisLabel: { color: t.text2, fontSize: 11, hideOverlap: true }, nameTextStyle: { color: t.text2, fontSize: 11 } });
+
+// Lines with a shaded interval per series (e.g. win rate ± Wilson 95% CI). series: [{name, color, pts: [{x, y, lo, hi}]}].
+// Bands are one polygon per series (custom series), like the Elo SE band.
+export function bandPanel(el, { series, x, group, refLines = [], resumeXs = [], evalXs = [], yMin, yMax, digits = 3 }) {
+  const t = tokens();
+  const c = init(el, group);
+  const opt = baseOption(t, x, {});
+  if (yMin != null) opt.yAxis.min = yMin;
+  if (yMax != null) opt.yAxis.max = yMax;
+  opt.series = [];
+  const byName = {};
+  series.forEach((s, si) => {
+    const pts = s.pts.filter((p) => p.x != null && p.y != null && Number.isFinite(p.y));
+    byName[s.name] = pts;
+    const bp = pts.filter((p) => p.lo != null && p.hi != null);
+    opt.series.push({ name: `_band${si}`, type: 'custom', silent: true, tooltip: { show: false }, clip: true, z: 1,
+      data: bp.map((p) => [p.x, p.hi, p.lo]), encode: { x: 0, y: [1, 2] },
+      renderItem: (params, api) => {
+        if (params.dataIndex !== 0 || bp.length < 2) return null;
+        const up = bp.map((p) => api.coord([p.x, p.hi]));
+        const dn = bp.map((p) => api.coord([p.x, p.lo])).reverse();
+        return { type: 'polygon', shape: { points: up.concat(dn) }, style: { fill: s.color, opacity: t.bandAlpha } };
+      } });
+    opt.series.push({ name: s.name, type: 'line', data: pts.map((p) => [p.x, p.y]), color: s.color, lineStyle: { width: 2 },
+      symbol: 'circle', symbolSize: 5, showSymbol: pts.length < 60, z: 3 });
+  });
+  opt.tooltip.formatter = (params) => {
+    const ps = (Array.isArray(params) ? params : [params]).filter((p) => !p.seriesName.startsWith('_') && p.value?.[1] != null);
+    if (!ps.length) return '';
+    const head = x.type === 'time' ? new Date(ps[0].value[0]).toLocaleString() : `${x.label} ${fmtNum(ps[0].value[0], 6)}`;
+    return `<div style="color:${t.text2}">${head}</div>` + ps.map((p) => {
+      const q = byName[p.seriesName]?.[p.dataIndex];
+      const ci = q && q.lo != null ? ` <span style="color:${t.text2}">[${fmtNum(q.lo, digits)}, ${fmtNum(q.hi, digits)}]</span>` : '';
+      const n = q && q.n != null ? ` <span style="color:${t.text2}">n ${fmtNum(q.n, 4)}</span>` : '';
+      return `${p.marker}${p.seriesName} <b>${fmtNum(p.value[1], digits)}</b>${ci}${n}`;
+    }).join('<br>');
+  };
+  const items = markItems(t, resumeXs, refLines, evalXs);
+  const first = opt.series.find((sr) => sr.type === 'line');
+  if (items.length && first) first.markLine = { silent: true, symbol: 'none', animation: false, data: items };
+  c.setOption(opt);
+  return c;
+}
+
+// 100%-stacked area over x. layers: [{name, color, rows: [[x, y]]}] sharing x positions (rows aligned by index).
+// Drawn as one polygon per layer between cumulative edges (custom series), plus invisible lines for the tooltip.
+// Optional `normalize`: divide each x by the layer sum (else values are used as given, e.g. fractions).
+export function stackedAreaPanel(el, { layers, x, group, resumeXs = [], evalXs = [], normalize = true }) {
+  const t = tokens();
+  const c = init(el, group);
+  const opt = baseOption(t, x, {});
+  opt.yAxis.min = 0;
+  opt.yAxis.max = 1;
+  opt.yAxis.scale = false;
+  const n = layers[0]?.rows.length || 0;
+  const xs = layers[0]?.rows.map((r) => r[0]) || [];
+  const vals = layers.map((l) => l.rows.map((r) => (r[1] != null && Number.isFinite(r[1]) ? r[1] : 0)));
+  const tot = xs.map((_, i) => vals.reduce((a, v) => a + v[i], 0));
+  const frac = vals.map((v) => v.map((y, i) => (normalize ? (tot[i] > 0 ? y / tot[i] : 0) : y)));
+  const cum = [];
+  let acc = xs.map(() => 0);
+  for (const f of frac) { const next = acc.map((a, i) => a + f[i]); cum.push([acc, next]); acc = next; }
+  opt.series = [];
+  layers.forEach((l, li) => {
+    const [lo, hi] = cum[li];
+    opt.series.push({ name: `_area${li}`, type: 'custom', silent: true, tooltip: { show: false }, clip: true, z: 1,
+      data: xs.map((xv, i) => [xv, hi[i], lo[i]]), encode: { x: 0, y: [1, 2] },
+      renderItem: (params, api) => {
+        if (params.dataIndex !== 0 || n < 2) return null;
+        const up = xs.map((xv, i) => api.coord([xv, hi[i]]));
+        const dn = xs.map((xv, i) => api.coord([xv, lo[i]])).reverse();
+        return { type: 'polygon', shape: { points: up.concat(dn) },
+          style: { fill: l.color, opacity: 0.85, stroke: t.surface, lineWidth: 1 } };
+      } });
+    opt.series.push({ name: l.name, type: 'line', data: xs.map((xv, i) => [xv, frac[li][i]]), symbol: 'none',
+      lineStyle: { opacity: 0 }, color: l.color, z: 0 });
+  });
+  opt.tooltip.formatter = (params) => {
+    const ps = (Array.isArray(params) ? params : [params]).filter((p) => !p.seriesName.startsWith('_') && p.value?.[1] != null);
+    if (!ps.length) return '';
+    const head = x.type === 'time' ? new Date(ps[0].value[0]).toLocaleString() : `${x.label} ${fmtNum(ps[0].value[0], 6)}`;
+    return `<div style="color:${t.text2}">${head}</div>` + ps.slice().reverse().map((p) =>
+      `<span style="display:inline-block;width:9px;height:9px;border-radius:2px;margin-right:5px;background:${p.color}"></span>${p.seriesName} <b>${(100 * p.value[1]).toFixed(1)}%</b>`).join('<br>');
+  };
+  opt.yAxis.axisLabel.formatter = (v) => `${Math.round(v * 100)}%`;
+  const items = markItems(t, resumeXs, [], evalXs);
+  if (items.length) opt.series[0].markLine = { silent: true, symbol: 'none', animation: false, data: items };
+  c.setOption(opt);
+  return c;
+}
+
+// Heatmap on category axes. cells: [[xi, yi, value, extra?]]; ramp 'div' (diverging, centred on `mid`) or 'seq'.
+// tip(cell) -> HTML. xLabels / yLabels: category names.
+export function heatmapPanel(el, { xLabels, yLabels, cells, ramp = 'div', min = 0, max = 1, tip, xName = '', yName = '', fmt = (v) => fmtNum(v, 3), yInverse = false, rampText = null }) {
+  const t = tokens();
+  const c = init(el, null);
+  const colors = ramp === 'div' ? t.div : t.seq;
+  c.setOption({
+    animation: false,
+    textStyle: { fontFamily: 'system-ui, -apple-system, "Segoe UI", sans-serif' },
+    grid: { left: 70, right: 14, top: 8, bottom: 62 },
+    tooltip: { ...tipBase(t), formatter: (p) => (tip ? tip(p.data) : `${xLabels[p.data[0]]} · ${yLabels[p.data[1]]}: <b>${fmt(p.data[2])}</b>`) },
+    xAxis: { type: 'category', data: xLabels, ...axisCommon(t), name: xName, nameLocation: 'middle', nameGap: 22, splitArea: { show: false } },
+    yAxis: { type: 'category', data: yLabels, inverse: yInverse, ...axisCommon(t), name: yName, nameLocation: 'middle', nameGap: 56, splitArea: { show: false } },
+    visualMap: { type: 'continuous', min, max, dimension: 2, orient: 'horizontal', left: 'center', bottom: 0, itemHeight: 140, itemWidth: 10,
+      calculable: false, inRange: { color: colors }, ...(rampText ? { text: rampText, showLabel: true } : {}), textStyle: { color: t.text2, fontSize: 11 }, formatter: (v) => fmt(v) },
+    series: [{ type: 'heatmap', data: cells, itemStyle: { borderColor: t.surface, borderWidth: cells.length > 2000 ? 0 : 1 },
+      emphasis: { itemStyle: { borderColor: t.text, borderWidth: 1 } }, progressive: 0 }],
+  });
+  return c;
+}
+
+// Generic chart from a full ECharts option builder: build(t) -> option (theme tokens passed in). Registered for
+// dispose / resize like the others.
+export function customPanel(el, build, group = null) {
+  const t = tokens();
+  const c = init(el, group);
+  c.setOption({ animation: false, textStyle: { fontFamily: 'system-ui, -apple-system, "Segoe UI", sans-serif' }, ...build(t, { tipBase: tipBase(t), axis: axisCommon(t) }) });
+  return c;
 }

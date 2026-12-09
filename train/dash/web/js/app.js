@@ -8,15 +8,19 @@ import * as runsPage from './pages/runs.js';
 import * as overview from './pages/overview.js';
 import * as ppo from './pages/ppo.js';
 import * as system from './pages/system.js';
+import * as evaluation from './pages/evaluation.js';
+import * as league from './pages/league.js';
+import * as behaviour from './pages/behaviour.js';
+import * as belief from './pages/belief.js';
 
-const RUN_PAGES = { overview, ppo, system };
+const RUN_PAGES = { overview, ppo, evaluation, league, behaviour, belief, system };
 
 const store = window.localStorage;
 const state = {
   x: store.getItem('dash.x') || 'update',
   smoothing: parseFloat(store.getItem('dash.ema') ?? '0.6'),
   refresh: parseInt(store.getItem('dash.refresh') ?? '15', 10),
-  theme: store.getItem('dash.theme') || 'auto',
+  theme: new URLSearchParams(location.search).get('theme') || store.getItem('dash.theme') || 'auto',  // ?theme= for screenshots
 };
 
 const $ = (id) => document.getElementById(id);
@@ -89,9 +93,10 @@ async function render(force = false) {
     const kept = run.kept();
     const resumeXs = run.segments.filter((s) => s.index > 0).map((s) => kept.find((rec) => rec._seg === s.index))
       .filter(Boolean).map((rec) => x.of(rec)).filter((v) => v != null);
+    const evalXs = [...new Set(run.evals().map((rec) => rec.update))].map((u) => x.fromUpdate(u)).filter((v) => v != null);
     disposeAll();
     main.innerHTML = '';
-    RUN_PAGES[r.page].render({ main, run, state, x, resumeXs, group: `g-${r.page}` });
+    await RUN_PAGES[r.page].render({ main, run, state, x, resumeXs, evalXs, group: `g-${r.page}` });
     main.dataset.rendered = key;
     restoreZoom();
     const st = run.meta?.status;

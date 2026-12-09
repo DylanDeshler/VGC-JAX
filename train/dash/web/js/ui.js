@@ -47,8 +47,50 @@ export function panelCard(parent, title, latest = '') {
   return { el, chartEl: el.querySelector('.chart') };
 }
 
+export const NOT_LOGGED = 'not logged in this run';
+export function notLogged(chartEl, what = '') {
+  chartEl.style.height = 'auto';
+  chartEl.innerHTML = `<p class="muted small notlogged">${NOT_LOGGED}${what ? ` (${esc(what)})` : ''}</p>`;
+}
+
+// Wire a card's "table" button to swap the chart for an HTML table (html() is built lazily on first toggle).
+export function withTable(el, chartEl, html) {
+  const btn = el.querySelector('.table-toggle');
+  btn.addEventListener('click', () => {
+    const tb = el.querySelector('.data-wrap');
+    if (tb) { tb.remove(); chartEl.style.display = ''; btn.textContent = 'table'; return; }
+    chartEl.insertAdjacentHTML('afterend', `<div class="data-wrap">${html()}</div>`);
+    chartEl.style.display = 'none';
+    btn.textContent = 'chart';
+  });
+}
+
+// Plain HTML table: head = [labels], rows = [[cells]] (cells already formatted / escaped).
+export function simpleTable(head, rows, cls = 'data') {
+  return `<table class="${cls}"><tr>${head.map((h) => `<th>${esc(h)}</th>`).join('')}</tr>` +
+    rows.map((r) => `<tr>${r.map((c) => `<td>${c}</td>`).join('')}</tr>`).join('') + '</table>';
+}
+
+// A card with a title, an optional legend and a chart area; table(): HTML for the table toggle.
+export function chartCard(parent, { title, latest = '', legend = null, table = null, height = null, wide = false }) {
+  const { el, chartEl } = panelCard(parent, title, latest);
+  if (wide) el.classList.add('wide');
+  if (height) chartEl.style.height = `${height}px`;
+  if (legend && legend.length) {
+    const lg = document.createElement('div');
+    lg.className = 'legend';
+    lg.innerHTML = legend.map((l) => `<span><span class="sw ${l.kind || ''}" style="${l.kind === 'box' ? `background:${l.color}` : `border-color:${l.color}`}"></span>${esc(l.name)}</span>`).join('');
+    el.insertBefore(lg, chartEl);
+  }
+  if (table) withTable(el, chartEl, table);
+  else el.querySelector('.table-toggle').remove();
+  return { el, chartEl };
+}
+
+export const has = (rows, key) => rows.some((r) => r[key] != null);
+
 // Panel of metric(s) from log rows: specs = [{key, name?, color}], plus optional reference lines.
-export function metricPanel(parent, { title, specs, rows, x, ctx, refLines = [], yLog = false }) {
+export function metricPanel(parent, { title, specs, rows, x, ctx, refLines = [], yLog = false, yMin, yMax, evalMarks = true }) {
   const series = specs.map((s) => ({
     name: s.name || s.key, color: s.color,
     rows: seriesRows(rows, s.key, x),
@@ -56,7 +98,8 @@ export function metricPanel(parent, { title, specs, rows, x, ctx, refLines = [],
   const last = series.length === 1 && series[0].rows.length ? fmtNum(series[0].rows[series[0].rows.length - 1][1], 4) : '';  // last row is never a gap
   const { el, chartEl } = panelCard(parent, title, last ? `latest ${last}` : '');
   if (!series.some((s) => s.rows.length)) {
-    chartEl.innerHTML = '<p class="muted small" style="padding:8px">no data</p>';
+    if (!specs.some((s) => rows.some((r) => s.key in r))) notLogged(chartEl);
+    else chartEl.innerHTML = '<p class="muted small" style="padding:8px">no data</p>';
     return;
   }
   if (series.length > 1) {
@@ -65,7 +108,8 @@ export function metricPanel(parent, { title, specs, rows, x, ctx, refLines = [],
     lg.innerHTML = series.map((s) => `<span><span class="sw" style="border-color:${s.color}"></span>${esc(s.name)}</span>`).join('');
     el.insertBefore(lg, chartEl);
   }
-  linePanel(chartEl, { series, smoothing: ctx.state.smoothing, x, group: ctx.group, refLines, resumeXs: ctx.resumeXs, yLog });
+  linePanel(chartEl, { series, smoothing: ctx.state.smoothing, x, group: ctx.group, refLines, resumeXs: ctx.resumeXs,
+    evalXs: evalMarks ? (ctx.evalXs || []) : [], yLog, yMin, yMax });
   const btn = el.querySelector('.table-toggle');
   btn.addEventListener('click', () => {
     let tb = el.querySelector('.data-wrap');
