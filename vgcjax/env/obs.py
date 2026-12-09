@@ -7,9 +7,10 @@ items / abilities / moves revealed by PublicEvents (State.events.rev, vgcjax/bat
 order, never the sheet's slot order); natures stay hidden; a 12th sheet column holds the known bits (1 item, 2
 ability, 4 << j move j; own rows 63). The opponent's brought-mon rows then show the revealed sheet item (0 once a
 public item loss was seen) and ability instead of the current ones, and can_mega = 0 (a held mega stone is hidden).
-Timed effects (weather, terrain, side conditions) show the Champions counter, the same for both players: turns left
-counted from the condition's base duration until that runs out, then the true remainder (shown_duration; a hidden
-Light Clay / weather rock / Terrain Extender never shows before the base count expires). The opponent's mon rows show
+Timed effects (weather, terrain, side conditions) show the observer's counter: the true turns left when the observer
+knows the source's item (own mon; opponent with open sheets or a revealed item), else the Champions counter counted
+from the condition's base duration until that runs out, then the true remainder (shown_duration; a hidden Light Clay
+/ weather rock / Terrain Extender never shows before the base count expires). The opponent's mon rows show
 the species of the protocol details (apparent_species: Greninja-Bond reads 'Greninja'; closed sheets also in the sheet
 rows, as '|poke|' shows it) and, under Illusion, the disguise's identity (see observe). Own rows keep the truth.
 External rebuilds of this observation (the arena tracker) follow docs/design/08-rl-interface.md §4.4.
@@ -73,7 +74,7 @@ def apparent_species(sp):
 
 
 def shown_duration(dur, ext):
-    """Turns left as Pokemon Champions shows them (both players see the same counter): counted from the condition's
+    """Turns left as Pokemon Champions shows them to a player who does not know the source's item: counted from the condition's
     base duration while that has not run out (elapsed < base, i.e. dur > ext), so a hidden extension (Light Clay,
     the weather rocks, Terrain Extender: ext = durationCallback result - base duration) does not show; once the base
     count has run out with the effect still up, the true remainder. dur = the engine's remaining duration."""
@@ -97,19 +98,43 @@ def observe(st: S.State, player, cfg, masks) -> Obs:
     meta_v = jnp.stack([meta.phase.astype(I32), meta.turn.astype(I32), turns_to_cap, mega_av.astype(I32),
                         must[0].astype(I32), must[1].astype(I32), meta.mid_turn.astype(I32),
                         sd.mega_used[o].astype(I32)]).astype(I16)
+    closed = cfg.closed_sheets
+    from vgcjax.battle import revealed as RV
+    rv = RV.revealed(st) if closed else None
+    known = RV.known_bits(rv) if closed else None    # [2, 6]
+
+    def knows_item(src):
+        """Whether `player` knows the item the effect's source (ref, -1 none) held: its own mons always; the
+        opponent's with open sheets (the sheet lists it; item changes are public); with closed sheets once the
+        sheet slot's item has been revealed (State.events.rev)."""
+        src = jnp.asarray(src, I32)
+        side, b = jnp.clip(src, 0, 7) // 4, jnp.clip(src, 0, 7) % 4
+        opp = jnp.asarray(True)
+        if closed:
+            sh = jnp.clip(sd.brought_sheet_idx[side, b].astype(I32), 0, 5)
+            opp = rv.item[side, sh] != 0
+        return (src >= 0) & ((side == p) | opp)
+
+    def counter(dur, ext, src):
+        """The observer's counter: the true remainder when it knows whether the effect was extended, else the
+        default-duration countdown (shown_duration)."""
+        return jnp.where(knows_item(src), jnp.asarray(dur, I32), shown_duration(dur, ext))
+
     f = st.field
     pw_on = ((f.pw_bits >> jnp.arange(S.NPW, dtype=jnp.uint32)) & 1).astype(I32)
     # pseudo-weathers: every durationCallback is a constant in the format, so the remaining duration is public as is
-    field_v = jnp.concatenate([jnp.stack([f.weather.astype(I32), shown_duration(f.weather_state[0], f.dur_ext[0]),
-                                          f.terrain.astype(I32), shown_duration(f.terrain_state[0], f.dur_ext[1])]),
+    field_v = jnp.concatenate([jnp.stack([f.weather.astype(I32), counter(f.weather_state[0], f.dur_ext[0], f.dur_src[0]),
+                                          f.terrain.astype(I32),
+                                          counter(f.terrain_state[0], f.dur_ext[1], f.dur_src[1])]),
                                pw_on, f.pw_state[:, 0].astype(I32)]).astype(I16)
     side_rows = []
     for s in (p, o):
         on = ((sd.side_cond_bits[s] >> jnp.arange(S.NSC, dtype=jnp.uint32)) & 1) == 1
         side_rows.append(jnp.concatenate([jnp.stack([sd.pokemon_left[s].astype(I32), sd.total_fainted[s].astype(I32),
                                                      sd.mega_used[s].astype(I32)]),
-                                          jnp.where(on, jnp.maximum(shown_duration(sd.side_cond_state[s, :, 0],
-                                                                                   sd.side_cond_ext[s]), 1), 0)]))
+                                          jnp.where(on, jnp.maximum(jax.vmap(counter)(
+                                              sd.side_cond_state[s, :, 0], sd.side_cond_ext[s],
+                                              sd.side_cond_src[s]), 1), 0)]))
     side_v = jnp.stack(side_rows).astype(I16)
     team = st.team
     revealed = m.previously_switched_in > 0          # has been on the field
@@ -126,10 +151,6 @@ def observe(st: S.State, player, cfg, masks) -> Obs:
     ident_b = jnp.stack(ident_b)                                               # [4] brought idx whose identity shows
     vis_o = jnp.stack(vis_o)                                                   # [4] opponent rows shown
     sheet_app_o = sd.brought_sheet_idx[o].astype(I32)[ident_b]                 # [4] apparent sheet index
-    closed = cfg.closed_sheets
-    from vgcjax.battle import revealed as RV
-    rv = RV.revealed(st) if closed else None
-    known = RV.known_bits(rv) if closed else None    # [2, 6]
     sheet_rows = []
     for k, s in enumerate((p, o)):
         brought_sheet = sd.brought_sheet_idx[s].astype(I32)        # [4]
