@@ -67,7 +67,7 @@ SIZES = {
 }
 S = SIZES[recipe]
 os.makedirs(out_dir, exist_ok=True)
-mix = TM.build_mix('impl', 'data/teams/real_sheets_mc_v1.jsonl', 'data/teams/bank_core.npz')
+mix = TM.build_mix('impl', 'data/teams/real_sheets_md_v1.jsonl', 'data/teams/bank_core.npz')
 pri = None
 if bo1:
     from vgcjax.agent import belief as BL

@@ -54,7 +54,7 @@ def main():
     ap.add_argument("--stage", default="impl")
     ap.add_argument("--num_envs", type=int, default=8)
     ap.add_argument("--num_steps", type=int, default=2)
-    ap.add_argument("--meta_teams", default="data/teams/real_sheets_mc_v1.jsonl")
+    ap.add_argument("--meta_teams", default="data/teams/real_sheets_md_v1.jsonl")
     ap.add_argument("--gen_teams", default="data/teams/bank_core.npz")
     ap.add_argument("--bo1", type=int, default=1, help="closed sheets + belief (as train/pilot_ppo.py --bo1)")
     ap.add_argument("--priors", default="data/priors/set_priors_bo1.npz")

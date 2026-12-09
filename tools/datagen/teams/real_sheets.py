@@ -16,7 +16,8 @@ Rules:
   - SP (stored in the packed EV field) are sampled from chaos `Spreads` for the species (Mega forme
     first when the sheet holds its own Mega Stone; other formes fall back to their base species), conditioned on the shown nature, trying the
     --chaos files in order; if no spread has that nature, the top spreads of the first source that
-    lists the species are relabelled with the nature. Draws use a counter-mode sha256 stream seeded
+    lists the species are relabelled with the nature; a species no source lists takes the first source's spreads
+    pooled over all species with that nature ('global'). Draws use a counter-mode sha256 stream seeded
     by sha256('spfill|' + canonical_sheet).
   - Every filled team is validated with PS TeamValidator (tools/datagen/teams/validate.js); invalid
     teams are dropped and counted in the meta file.
@@ -116,6 +117,21 @@ def fill_sp(keys: list[str], nature: str, sources: list[dict[str, list[tuple[str
                 cand = sorted(relab.items(), key=lambda x: (-x[1], x[0]))
                 pick = weighted_pick(cand, u)
                 return [int(x) for x in pick.split("/")], f"relabel:{si}:{k}"
+    # last resort (a species no source lists, e.g. one new to the format): the first source's spreads pooled over all
+    # species, conditioned on the nature (any spread if none has it); counted as 'global' in the meta file
+    for si, src in enumerate(sources):
+        pool: dict[str, float] = {}
+        anyn: dict[str, float] = {}
+        for ents in src.values():
+            for s, w in ents:
+                sp = s.split(":", 1)[1]
+                anyn[sp] = anyn.get(sp, 0.0) + w
+                if s.split(":", 1)[0] == nature:
+                    pool[sp] = pool.get(sp, 0.0) + w
+        pool = pool or anyn
+        if pool:
+            cand = sorted(pool.items(), key=lambda x: (-x[1], x[0]))
+            return [int(x) for x in weighted_pick(cand, u).split("/")], f"global:{si}:{keys[0]}"
     raise SystemExit(f"no chaos spreads for any of {keys} in any source")
 
 

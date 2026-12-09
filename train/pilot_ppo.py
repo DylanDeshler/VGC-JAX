@@ -102,7 +102,7 @@ belief_taken = 1 # per-decision budget of damage-taken updates (0 = off)
 belief_dealt = 1 # damage-dealt updates
 belief_speed = 1 # speed-order updates
 # teams
-meta_teams = 'data/teams/real_sheets_mc_v1.jsonl'
+meta_teams = 'data/teams/real_sheets_md_v1.jsonl' # Reg M-D open team sheets (real_sheets_mc_v1: the frozen M-C corpus)
 gen_teams = 'data/teams/bank_core.npz'
 team_weights = '0.5,0.25,0.25' # meta, mutated, generated
 mut_ops = 2 # edits per mutated team

@@ -1,0 +1,32 @@
+{
+ "counts": {
+  "gender_fills": 3808,
+  "invalid": 0,
+  "raw_rows": 9130,
+  "sp_fill_kinds": {
+   "global": 145,
+   "nature": 34362,
+   "relabel": 383
+  },
+  "unique_sheets": 5815,
+  "valid": 5815
+ },
+ "format": "gen9championsvgc2026regmd",
+ "inputs": {
+  "../../../../../../tmp/regmd_all_teams.jsonl": "8d25a80566cf3bb7b050aedb5aae29122c3a5219ff8920528855874c6fc83719",
+  "data/export/legal_pool.json": "7df19ff5c802681d408bfc9318abebfa300448313eea3507db210433c19109f4",
+  "data/raw/smogon-chaos/2026-09/gen9championsvgc2026regmc-0.json": "0486ba6cc0d4b220ea959aa981260ab6feab4f4a8b8297886580968cf10cd5f3",
+  "data/raw/smogon-chaos/2026-10/gen9championsvgc2026regmcbo3-0.json": "98220d7967677f688c8783a6c0729b014f22efa71f90b33fcbff76c2446a728c",
+  "data/raw/smogon-chaos/2026-10/gen9championsvgc2026regmcbo3-1760.json": "8a8b678d980a3c71851d1e1b1392253f547ea70686cfb9580cc1a6ce23e8392c",
+  "data/raw/smogon-chaos/2026-11/gen9championsnationaldex-0.json": "370c1539505c76fb253a28cf324224082200b56856688b46af2880614eda3919"
+ },
+ "invalid": [],
+ "mod": "champions",
+ "rules": {
+  "canonical_sheet": "raw packed team string as scraped (before fills)",
+  "gender": "species fixed gender (M/F/N), else M if ratioM > 0, else F",
+  "rating_bucket": "floor(max player_rating, 100); game_rating if no player rating",
+  "sp": "chaos Spreads weighted by count, conditioned on nature, sources in order; fallback top-10 spreads relabelled; u_slot = sha256(sha256('spfill|'+canonical) || slot)[:8]/2^64"
+ },
+ "sha256": "9a24e424338b268d300ed2ab3f514f97b9f312067882d726f4075fbf66a31365"
+}
