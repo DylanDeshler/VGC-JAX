@@ -184,7 +184,8 @@ def battle_from_trace(recs, bid):
                     act["ab".index(p["slot"][-1])] = s * 4 + p["b"]
             if any(x is not None for x in act):
                 w.tr.set_active(s, act)
-        hp = [sum(p["hp"] / max(p["maxhp"], 1) for p in side["pokemon"] if p["b"] >= 0) for side in proj["sides"]]
+        hp = [sum(p["hp"] / max(p["maxhp"], 1) for p in side["pokemon"] if p["b"] >= 0)
+              if any(p["b"] >= 0 for p in side["pokemon"]) else 4.0 for side in proj["sides"]]   # preview: all 4 full
         start = len(protocol)
         ev = [dict(x) for x in r["events"]]
         for x in ev:

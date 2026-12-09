@@ -1,6 +1,7 @@
 // Router, global controls (x axis, EMA smoothing, auto-refresh, theme) and the page registry.
 // Pages: #/ (runs) and #/run/<id>/<page>. To add a page (evaluation, league, behaviour, belief, compare, replays):
-// write js/pages/<name>.js exporting {title, render(ctx)} and register it in RUN_PAGES below.
+// write js/pages/<name>.js exporting {title, render(ctx)} (optional noAutoRefresh: skip auto-refresh re-renders) and
+// register it in RUN_PAGES below.
 import { getJSON, runData } from './api.js';
 import { disposeAll, hasECharts, makeX } from './charts.js';
 import { esc } from './ui.js';
@@ -12,8 +13,9 @@ import * as evaluation from './pages/evaluation.js';
 import * as league from './pages/league.js';
 import * as behaviour from './pages/behaviour.js';
 import * as belief from './pages/belief.js';
+import * as replays from './pages/replays.js';
 
-const RUN_PAGES = { overview, ppo, evaluation, league, behaviour, belief, system };
+const RUN_PAGES = { overview, ppo, evaluation, league, behaviour, belief, system, replays };
 
 const store = window.localStorage;
 const state = {
@@ -86,6 +88,7 @@ async function render(force = false) {
       return;
     }
     const run = runData(r.run);
+    if (!force && RUN_PAGES[r.page].noAutoRefresh && main.dataset.rendered === key) return;   // e.g. the replay viewer
     const grew = await run.refresh();
     if (!grew && !force && main.dataset.rendered === key) return;
     const metrics = run.metrics();
