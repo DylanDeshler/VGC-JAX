@@ -94,6 +94,13 @@ def team_pairs(pool_rows: list[dict], n: int, seed_text: str) -> list[tuple[dict
     return [tuple(rng.sample(pool_rows, 2)) for _ in range(n)]
 
 
+def _memguard() -> bool:
+    """scripts/memguard.sh is macOS-only (vm_stat, sysctl): used there unless ARENA_MEMGUARD=0; elsewhere (a Linux
+    training box) only with ARENA_MEMGUARD=1."""
+    v = os.environ.get("ARENA_MEMGUARD")
+    return sys.platform == "darwin" if v is None else v == "1"
+
+
 def _cmd(name: str, role: str, me: str, them: str, port: int, teams_file: str, games: int, seed: int, log_dir):
     lib, policy = ("policy", name) if is_ckpt(name) else ANCHORS[name]
     py = os.path.join(VENVS, lib, "bin", "python")
@@ -104,8 +111,8 @@ def _cmd(name: str, role: str, me: str, them: str, port: int, teams_file: str, g
            "--seed", str(seed)]
     if log_dir:
         cmd += ["--log-dir", log_dir]
-    if is_ckpt(name):
-        # the policy client imports JAX: always under the memory guard (default cap 10 GB; ARENA_MEM_CAP_GB)
+    if is_ckpt(name) and _memguard():
+        # the policy client imports JAX: under the memory guard (default cap 10 GB; ARENA_MEM_CAP_GB)
         cmd = ["env", f"MEM_CAP_GB={os.environ.get('ARENA_MEM_CAP_GB', '10')}", "bash",
                os.path.join(os.path.dirname(ARENA), "scripts", "memguard.sh")] + cmd
     return cmd
@@ -208,8 +215,9 @@ def play_block(chal: str, acc: str, chal_teams: list[dict], acc_teams: list[dict
 
 
 def play_match(a: str, b: str, games: int, pool: str = "md_v1", port: int = server.DEFAULT_PORT, seed: int = 0,
-               out: str = RESULTS, work: str | None = None, verbose: bool = True) -> list[dict]:
-    """A vs B for ``games`` games (half with A as p1, half with B as p1, same team pairs), rows appended to ``out``."""
+               out: str = RESULTS, work: str | None = None, verbose: bool = True, extra: dict | None = None) -> list[dict]:
+    """A vs B for ``games`` games (half with A as p1, half with B as p1, same team pairs), rows appended to ``out``.
+    ``extra``: more row-level keys (e.g. {"ladder": version} from arena/rate.py and arena/ladder.py)."""
     if not server.healthy(port):
         raise RuntimeError(f"no PS server on 127.0.0.1:{port}: python -m arena.server start --port {port}")
     rows_pool = load_pool(pool)
@@ -219,7 +227,7 @@ def play_match(a: str, b: str, games: int, pool: str = "md_v1", port: int = serv
     work = work or tempfile.mkdtemp(prefix="arena-")
     os.makedirs(work, exist_ok=True)
     ma, mb = meta(a), meta(b)
-    common = dict(format=server.FORMAT, ps=PS_COMMIT, pool=pool, match=match_id)
+    common = dict(format=server.FORMAT, ps=PS_COMMIT, pool=pool, match=match_id, **(extra or {}))
     rows = []
     blocks = [(a, b, [p[0] for p in pairs], [p[1] for p in pairs], ma, mb),
               (b, a, [p[1] for p in pairs[: games - n1]], [p[0] for p in pairs[: games - n1]], mb, ma)]

@@ -13,7 +13,8 @@ record and skipped by the fit. Policy checkpoints (phase 2, arena/runners/policy
 player "ckpt:<run>/<update>", anchor null, version "vgcjax-client", "spec" (the checkpoint spec) and two more side
 keys: "mask_mismatch" (decisions whose request masks disagreed with player.js legalOptions) and "decisions"; their
 "fallbacks" count the legal choices sent instead of the policy's (a mismatch, an illegal pick, a rejected choice) plus
-pikapro's "default" after repeated invalid choices. Anchors leave both keys null.
+pikapro's "default" after repeated invalid choices. Anchors leave both keys null. Games played against the reference
+ladder (arena/rate.py, arena/ladder.py promote) carry a row key "ladder": the ladder version (r<rev>-<hash>) in force.
 """
 from __future__ import annotations
 
