@@ -11,13 +11,15 @@ max_turns / stage) as train/pilot_ppo.py builds it; params come from params_<u>.
 closed_sheets=bo1, events=True), the training env's.
 
 Bo1 checkpoints (use_belief) read a BeliefObs (train/belief_obs.py) of the opponent's sheet. The client keeps the
-belief of vgcjax/agent/belief.py, starts it from the set priors and applies every public reveal (item / ability /
-move, from the tracker's revealed.py fold: vgcjax/agent/tracker.py _apply_reveals). The damage / speed likelihood
-updates of belief_step are not run client-side (they need full engine boards before and after each turn; see
-arena/README.md): the belief is sharper in training than here.
+belief of vgcjax/agent/belief.py, starts it from the set priors and, at every decision point (each |request|, wait
+included: a training decision state either way), runs the trainer's own update vgcjax/agent/tracker.py belief_step
+(arena/policy/belief.py: fast=True, fallback=False and the run's belief_taken / belief_dealt / belief_speed budgets,
+as train/envs.py RealEnv) on the public boards the tracker rebuilds (Tracker.board) and the PublicEvents in
+between: reveals plus the damage-taken / damage-dealt / speed-order likelihoods. belief="reveals" keeps the earlier
+reveals-only update (vgcjax/agent/tracker.py _apply_reveals).
 
-Only observe(), the reveal fold, the belief reveal update and the policy forward pass are compiled (none pulls in
-the engine step).
+Compiled: observe(), the reveal fold, belief_step (fastcalc's event chain + action speed + the belief maths, about
+30 s and 4 GB on CPU: arena/tools/probe_belief_compile.py) and the policy forward pass; never the engine step.
 """
 from __future__ import annotations
 
@@ -37,7 +39,8 @@ def _jax():
 
 
 class PolicyAgent:
-    def __init__(self, model, params, config: dict, name: str, greedy: bool = False, seed: int = 0):
+    def __init__(self, model, params, config: dict, name: str, greedy: bool = False, seed: int = 0,
+                 belief: str = "full"):
         import jax
         import jax.numpy as jnp
         from train import policy as P
@@ -67,6 +70,12 @@ class PolicyAgent:
             self._bel_init = jax.jit(lambda sp: BL.init(pri, sp))
             self._bel_reveal = jax.jit(lambda b, rv0, rv1, o: TR._apply_reveals(b, pri, rv0, rv1, o))
             self._bel_obs = jax.jit(lambda b: BO.belief_obs(b, pri))
+        self.belief = belief if self.pri is not None else "none"
+        if self.belief == "full":
+            from arena.policy import belief as AB
+            self._bel_step = jax.jit(AB.belief_step_fn(
+                n_taken=int(config.get("belief_taken", 1)), n_dealt=int(config.get("belief_dealt", 1)),
+                n_speed=int(config.get("belief_speed", 1)), pri=self.pri, cfg=self.cfg))
         self.jnp = jnp
 
     # ------------------------------------------------------------------ construction
@@ -105,17 +114,18 @@ class PolicyAgent:
         return BO.BObs(obs=ob, bel=BO.prior_obs(pri, jnp.zeros(6, jnp.int32)))
 
     @classmethod
-    def random(cls, d_model=64, depth=2, n_heads=4, bo1=True, seed=0, greedy=False, name=None, **kw):
+    def random(cls, d_model=64, depth=2, n_heads=4, bo1=True, seed=0, greedy=False, name=None, belief="full", **kw):
         import jax
         config = dict(d_model=d_model, depth=depth, n_heads=n_heads, bo1=bo1, stage="impl", max_turns=40,
                       mlp_ratio=4.0, vocab_headroom=1.5, priors="data/priors/set_priors_bo1.npz", **kw)
         model = cls.build_model(config)
         params = model.init(jax.random.PRNGKey(seed), cls.sample_obs(config))
-        return cls(model, params, config, name or f"ckpt:random-d{d_model}x{depth}-s{seed}", greedy=greedy, seed=seed)
+        return cls(model, params, config, name or f"ckpt:random-d{d_model}x{depth}-s{seed}", greedy=greedy, seed=seed,
+                   belief=belief)
 
     @classmethod
     def load(cls, run_dir: str, update: int | None = None, params_path: str | None = None, greedy=False, seed=0,
-             name=None):
+             name=None, belief="full"):
         import jax
         from flax import serialization
         config = json.load(open(os.path.join(run_dir, "config.json")))
@@ -139,11 +149,40 @@ class PolicyAgent:
         m = re.findall(r"params_(\d+)", os.path.basename(params_path))
         u = m[0] if m else (str(update) if update is not None else "last")
         run = os.path.basename(os.path.normpath(run_dir))
-        return cls(model, params, config, name or f"ckpt:{run}/{u}", greedy=greedy, seed=seed)
+        return cls(model, params, config, name or f"ckpt:{run}/{u}", greedy=greedy, seed=seed, belief=belief)
 
     # ------------------------------------------------------------------ playing
     def new_battle(self) -> dict:
-        return {"bel": None, "rv": None}
+        return {"bel": None, "rv": None, "stats": []}
+
+    def attach(self, trk):
+        """Before the tracker is fed: with belief="full" it keeps a public board at every request (Tracker.board)."""
+        trk.keep_boards = self.belief == "full"
+
+    def update_belief(self, trk, game: dict):
+        """Fold every decision point the tracker recorded since the last call into game["bel"] (belief="full"), or
+        the reveals since the last call (belief="reveals")."""
+        import jax
+        jnp = self.jnp
+        if self.belief == "full" and trk.boards:
+            for board, _ in trk.boards:
+                if game["bel"] is None:
+                    game["bel"] = self._bel_init(jnp.asarray(trk.team["species"][trk.o], jnp.int32))
+                else:
+                    game["bel"] = self._bel_step(game["bel"], game["prev"], jax.tree_util.tree_map(jnp.asarray, board),
+                                                 jnp.asarray(trk.p, jnp.int32))
+                game["prev"] = jax.tree_util.tree_map(jnp.asarray, board)
+            trk.boards = []
+            return game["bel"]
+        from vgcjax.battle import state as S
+        st = trk.state()
+        if game["bel"] is None:
+            game["bel"] = self._bel_init(jnp.asarray(trk.team["species"][trk.o], jnp.int32))
+            game["rv"] = S.unpack_revealed(jnp.asarray(np.asarray(S.pack_revealed(S.empty_revealed()))))
+        rv1 = S.unpack_revealed(jnp.asarray(st.events.rev))
+        game["bel"] = self._bel_reveal(game["bel"], game["rv"], rv1, trk.o)
+        game["rv"] = rv1
+        return game["bel"]
 
     def observe(self, trk, game: dict):
         """The policy input for the tracker's current decision: (obs, request-mask dict for the own side)."""
@@ -157,15 +196,12 @@ class PolicyAgent:
         if self.pri is None:
             return ob, mk_side
         from train import belief_obs as BO
-        from vgcjax.battle import state as S
-        jnp = self.jnp
-        if game["bel"] is None:
-            game["bel"] = self._bel_init(jnp.asarray(trk.team["species"][trk.o], jnp.int32))
-            game["rv"] = S.unpack_revealed(jnp.asarray(np.asarray(S.pack_revealed(S.empty_revealed()))))
-        rv1 = S.unpack_revealed(jnp.asarray(st.events.rev))
-        game["bel"] = self._bel_reveal(game["bel"], game["rv"], rv1, trk.o)
-        game["rv"] = rv1
-        return BO.BObs(obs=ob, bel=self._bel_obs(game["bel"])), mk_side
+        from arena.policy import belief as AB
+        bel = self.update_belief(trk, game)
+        sh = AB.sharpness(jax.device_get(bel))
+        game["stats"].append(dict(turn=trk.turn, entropy=sh["entropy"].tolist(), pmax=sh["pmax"].tolist(),
+                                  sp_std=sh["sp_std"].tolist(), overflow=bool(bel.overflow)))
+        return BO.BObs(obs=ob, bel=self._bel_obs(bel)), mk_side
 
     def act(self, ob) -> int:
         import jax
@@ -176,4 +212,4 @@ class PolicyAgent:
     def describe(self) -> dict:
         from train import policy as P
         return dict(player=self.name, d_model=self.model.d_model, depth=self.model.depth, bo1=self.bo1,
-                    n_params=P.count_params(self.params), greedy=self.greedy)
+                    n_params=P.count_params(self.params), greedy=self.greedy, belief=self.belief)

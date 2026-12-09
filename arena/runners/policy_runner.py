@@ -4,6 +4,7 @@ server through pikapro.showdown.ShowdownClient (MIT) with arena/policy's handler
 Contract: see common.py, with ``--policy`` a checkpoint spec instead of a built-in name:
     run:<run_dir>[@<update>]      params_<update>.msgpack (latest params_*.msgpack, else ckpt.msgpack) + config.json
     random:<d_model>x<depth>[:s<seed>][:open]   a randomly initialised policy (Bo1 unless ':open')
+    <spec>+reveals                the Bo1 belief from reveals only (default: belief_step with the likelihoods)
 ``--greedy`` takes the argmax action (default: sample, as the trainer's evaluation does).
 
 Each decision: the room's lines go into arena/policy/tracker.py (one player's view of the battle), the request into
@@ -39,6 +40,10 @@ log = logging.getLogger("arena.policy")
 
 def load_agent(spec: str, greedy: bool, seed: int):
     from arena.policy.agent import PolicyAgent
+    if spec.endswith("+reveals"):                    # the earlier reveals-only Bo1 belief (comparison runs)
+        agent = load_agent(spec[: -len("+reveals")], greedy, seed)
+        return PolicyAgent(agent.model, agent.params, agent.config, agent.name + "+reveals", greedy=greedy, seed=seed,
+                           belief="reveals")
     if spec.startswith("random:"):
         parts = spec.split(":")[1:]
         d, depth = (int(x) for x in parts[0].split("x"))
@@ -83,6 +88,7 @@ class PolicyHandler(BattleHandler):
             from arena.policy.tracker import Tracker
             g.tracker = Tracker(room.side, self.team_of_room(room), closed_sheets=self.agent.bo1)
             g.agent_state = self.agent.new_battle()
+            self.agent.attach(g.tracker)                 # Bo1: a public board at every request (belief updates)
             g.tracker.feed_many(g.pending)
             g.pending = []
 
@@ -173,7 +179,8 @@ class PolicyHandler(BattleHandler):
         unk = g.tracker.unknown if g.tracker else []
         return dict(decisions=g.decisions, mask_mismatch=g.mask_mismatch, policy_fallbacks=g.fallbacks,
                     unknown_lines=len(unk), unknown_sample=unk[:5], mismatch_samples=g.mismatch_samples,
-                    think_ms=1000 * g.think_s / max(g.decisions, 1))
+                    think_ms=1000 * g.think_s / max(g.decisions, 1),
+                    belief=(g.agent_state or {}).get("stats", []))
 
     def close(self, room):
         pass
@@ -233,7 +240,8 @@ async def run(a) -> int:
                         unknown_lines=x.get("unknown_lines", 0), unknown_sample=x.get("unknown_sample", []),
                         mask_mismatch=x.get("mask_mismatch", 0), decisions=x.get("decisions", 0),
                         mismatch_samples=x.get("mismatch_samples", []), think_ms=x.get("think_ms", 0.0),
-                        player=agent.name, reason=r.reason)
+                        player=agent.name, reason=r.reason, belief_mode=agent.belief,
+                        belief=_belief_summary(x.get("belief", [])))
         emitted = len(res)
 
     # compile observe / the policy / the reveal fold before logging in (the first decision would stall otherwise)
@@ -251,10 +259,27 @@ async def run(a) -> int:
     return 0
 
 
+def _belief_summary(stats):
+    """Per game: mean over the opponent's slots of the skeleton entropy / max probability / SP std at the first and
+    the last decision, and the fraction of decisions with a dropped update (Belief.overflow)."""
+    import math
+    if not stats:
+        return {}
+
+    def mean(v):
+        v = [x for x in v if x is not None and not math.isnan(x)]
+        return round(sum(v) / len(v), 4) if v else None
+    first, last = stats[0], stats[-1]
+    return dict(n=len(stats), turns=last["turn"], entropy0=mean(first["entropy"]), entropy=mean(last["entropy"]),
+                pmax0=mean(first["pmax"]), pmax=mean(last["pmax"]), sp_std0=mean(first["sp_std"]),
+                sp_std=mean(last["sp_std"]), overflow=round(sum(s["overflow"] for s in stats) / len(stats), 3))
+
+
 def _warm(agent):
     """One fake decision on a tiny synthetic battle (team preview only) to trigger the compiles."""
     from arena.policy.tracker import Tracker
     trk = Tracker("p1", None, closed_sheets=agent.bo1)
+    agent.attach(trk)
     for s in ("p1", "p2"):
         for sp in ("Incineroar", "Rillaboom", "Garchomp", "Amoonguss", "Kingambit", "Dragonite"):
             trk.feed(f"|poke|{s}|{sp}, L50, M|")
@@ -263,10 +288,14 @@ def _warm(agent):
              "baseAbility": "intimidate", "item": "", "ability": "intimidate"}
             for sp in ("Incineroar", "Rillaboom", "Garchomp", "Amoonguss", "Kingambit", "Dragonite")]
     trk.on_request({"teamPreview": True, "maxChosenTeamSize": 4, "side": {"id": "p1", "pokemon": mons}})
-    ob, _ = agent.observe(trk, agent.new_battle())
+    game = agent.new_battle()
+    ob, _ = agent.observe(trk, game)
     agent.act(ob)
     if agent.bo1:
         trk.fold_reveals()
+    if agent.belief == "full":                           # belief_step on (preview board, preview board): a no-op
+        import jax.numpy as jnp
+        agent._bel_step(game["bel"], game["prev"], game["prev"], jnp.asarray(0, jnp.int32))
 
 
 def main() -> int:
