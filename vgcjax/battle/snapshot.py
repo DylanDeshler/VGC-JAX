@@ -83,6 +83,8 @@ def from_ps_snapshot(snap: dict, team_sets) -> S.State:
             b = refs.by_species[s][p["set"]["species"]]
             _mon(m, s, b, p, ident[s][b]["sheet"])
             _attacked_by(m, s, b, p, refs)
+            if p.get("illusion"):                 # pokemon.illusion -> Events.alias (effects/batch_forme.py)
+                st.events.alias[s * 4 + b] = refs(p["illusion"])
     meta = st.meta
     rs = ps.get("requestState", "")
     meta_vals = dict(
@@ -111,7 +113,9 @@ def from_ps_snapshot(snap: dict, team_sets) -> S.State:
         for r, n in ts.get("moveActs", []):
             if r >= 0:
                 sc.move_actions[r // 4, r % 4] = n
-    _field(st, ps["field"])
+    _field(st, ps["field"], refs)
+    for s, side in enumerate(ps["sides"]):
+        _side_conditions(st, s, side.get("sideConditions") or {}, refs)
     import jax
     return jax.tree_util.tree_map(lambda x: np.asarray(x), st)
 
@@ -234,15 +238,65 @@ def _queue(st, queue, refs, prepend):
     st.scratch.queue_seq[...] = len(queue)
 
 
-def _field(st, field):
+# durationCallback extenders (obs-only State.field.dur_ext / sides.side_cond_ext): PS data/conditions.ts sunnyday /
+# raindance / sandstorm / snowscape and data/moves.ts reflect / lightscreen / auroraveil / the terrains: 8 turns when
+# the source holds the item, else the base duration.
+_EXTENDER = {"sunnyday": "heatrock", "raindance": "damprock", "sandstorm": "smoothrock", "snowscape": "icyrock",
+             "reflect": "lightclay", "lightscreen": "lightclay", "auroraveil": "lightclay",
+             "electricterrain": "terrainextender", "grassyterrain": "terrainextender",
+             "psychicterrain": "terrainextender", "mistyterrain": "terrainextender"}
+_EXTENDED = 8
+_HAZARDS = ("stealthrock", "spikes", "toxicspikes", "stickyweb")     # effects/hazards.py: effectOrder in raw slot EO
+
+
+def _ext(st, name, es, refs) -> int:
+    """The extension a snapshot's condition was set with. PS keeps no record of it: the source's current item (it may
+    have changed since: then only a duration above the base proves it)."""
+    from vgcjax.core.dex import load_tables_np
+    base = int(load_tables_np()["cond_duration"][_I["CONDITIONS"][name]])
+    item = _EXTENDER.get(name)
+    if item is None or item not in _I["ITEMS"]:
+        return 0
+    src = refs(es.get("source"))
+    held = src >= 0 and int(st.mons.item[src // 4, src % 4]) == _I["ITEMS"][item]
+    return _EXTENDED - base if held or (es.get("duration", 0) or 0) > base else 0
+
+
+def _side_conditions(st, s, conds, refs):
+    """side.sideConditions -> side_cond_bits / side_cond_state (duration, the declared fields with their presence bits:
+    the inverse of harness/project.py _eff_state; hazards' effectOrder) / side_cond_ext."""
+    from vgcjax.effects import conditions as CO
+    from vgcjax.effects import registry  # noqa: F401  (field declarations)
+    sd = st.sides
+    bits = 0
+    for name, es in conds.items():
+        k = _I["CONDITIONS"][name] - ids.SIDE_BASE
+        bits |= 1 << k
+        row = np.zeros(4, np.int16)
+        row[0] = es.get("duration", 0) or 0
+        for key, slot, kind in CO.FIELDS.get(name, []):
+            if key in es:
+                assert kind == "int", (name, key, kind)
+                row[slot] = es[key]
+                row[3] |= 1 << slot
+        if name in _HAZARDS:
+            row[2] = es.get("effectOrder", 0)
+        sd.side_cond_state[s, k] = row
+        sd.side_cond_ext[s, k] = _ext(st, name, es, refs)
+    sd.side_cond_bits[s] = bits
+
+
+def _field(st, field, refs):
     f = st.field
-    for key, arr, state in (("weather", f.weather, f.weather_state), ("terrain", f.terrain, f.terrain_state)):
+    for i, (key, arr, state) in enumerate((("weather", f.weather, f.weather_state),
+                                           ("terrain", f.terrain, f.terrain_state))):
         v = field.get(key)
         if v:
             arr[...] = _I["CONDITIONS"][v]
             es = field.get(key + "State") or {}
             state[0] = es.get("duration", 0) or 0
             state[1] = es.get("effectOrder", 0)
+            f.dur_ext[i] = _ext(st, v, es, refs)
     bits = 0
     for pw, es in (field.get("pseudoWeather") or {}).items():
         k = _I["CONDITIONS"][pw] - ids.PW_BASE

@@ -7,6 +7,12 @@ items / abilities / moves revealed by PublicEvents (State.events.rev, vgcjax/bat
 order, never the sheet's slot order); natures stay hidden; a 12th sheet column holds the known bits (1 item, 2
 ability, 4 << j move j; own rows 63). The opponent's brought-mon rows then show the revealed sheet item (0 once a
 public item loss was seen) and ability instead of the current ones, and can_mega = 0 (a held mega stone is hidden).
+Timed effects (weather, terrain, side conditions) show the Champions counter, the same for both players: turns left
+counted from the condition's base duration until that runs out, then the true remainder (shown_duration; a hidden
+Light Clay / weather rock / Terrain Extender never shows before the base count expires). The opponent's mon rows show
+the species of the protocol details (apparent_species: Greninja-Bond reads 'Greninja'; closed sheets also in the sheet
+rows, as '|poke|' shows it) and, under Illusion, the disguise's identity (see observe). Own rows keep the truth.
+External rebuilds of this observation (the arena tracker) follow docs/design/08-rl-interface.md §4.4.
 `events` holds the last 16 PublicEvents (03 §4.7, vgcjax/battle/events.py) in the observer's frame: refs become
 side_rel * 6 + sheet index (brought order is hidden), [spread] slot bits are side-swapped for player 1.
 """
@@ -26,8 +32,8 @@ I16, I32 = jnp.int16, jnp.int32
 @struct.dataclass
 class Obs:
     meta: jax.Array        # i16[8]: phase, turn, turns_to_cap, mega_available, must_act slot0/1, mid_turn, opp_mega_used
-    field: jax.Array       # i16[4 + 2*NPW]: weather, weather turns left, terrain, terrain turns left, pw bits/durations
-    side: jax.Array        # i16[2, 3 + NSC]: mons left, fainted count, mega used, side-condition durations
+    field: jax.Array       # i16[4 + 2*NPW]: weather, shown turns left, terrain, shown turns left, pw bits/durations
+    side: jax.Array        # i16[2, 3 + NSC]: mons left, fainted count, mega used, side-condition shown turns left
     sheet: jax.Array       # i16[2, 6, 11 (+1 known bits if closed_sheets)]: species, item, ability, nature, gender,
                            #   moves[4], brought(0 unk/1 yes/2 no), revealed
     own: jax.Array         # i16[6, 18]: (self only, by sheet idx) stats[5], sp[6], hp, maxhp, pp[4], brought_pos
@@ -41,6 +47,39 @@ class Obs:
 MON_FIELDS = ("present", "sheet", "slot", "hp", "hp_colour", "maxhp_known", "status", "fainted", "species", "item",
               "ability", "last_move", "active_turns", "boosts0", "boosts1", "boosts2", "boosts3", "boosts4", "boosts5",
               "boosts6", "can_mega", "is_active")
+
+
+# PS: sim/pokemon.ts:557-563 getUpdatedDetails: the details ('|poke|', '|switch|', '|detailschange|' ...) of these
+# formes name the base species, so a player never sees them on the opponent's side until the forme changes.
+_DETAILS_AS_BASE = (("GRENINJABOND", "GRENINJA"), ("ROCKRUFFDUSK", "ROCKRUFF"))
+
+
+def _apparent_table():
+    import numpy as np
+    from vgcjax.data import ids
+    t = np.arange(len(ids.SPECIES), dtype=np.int32)
+    for a, b in _DETAILS_AS_BASE:
+        if hasattr(ids, f"SPECIES_{a}") and hasattr(ids, f"SPECIES_{b}"):
+            t[getattr(ids, f"SPECIES_{a}")] = getattr(ids, f"SPECIES_{b}")
+    return t
+
+
+APPARENT_SPECIES = _apparent_table()
+
+
+def apparent_species(sp):
+    """The species a player sees in the protocol details (Greninja-Bond -> Greninja)."""
+    return jnp.asarray(APPARENT_SPECIES)[jnp.asarray(sp, I32)]
+
+
+def shown_duration(dur, ext):
+    """Turns left as Pokemon Champions shows them (both players see the same counter): counted from the condition's
+    base duration while that has not run out (elapsed < base, i.e. dur > ext), so a hidden extension (Light Clay,
+    the weather rocks, Terrain Extender: ext = durationCallback result - base duration) does not show; once the base
+    count has run out with the effect still up, the true remainder. dur = the engine's remaining duration."""
+    dur = jnp.asarray(dur, I32)
+    ext = jnp.asarray(ext, I32)
+    return jnp.where(dur > ext, dur - ext, dur)
 
 
 def observe(st: S.State, player, cfg, masks) -> Obs:
@@ -60,17 +99,33 @@ def observe(st: S.State, player, cfg, masks) -> Obs:
                         sd.mega_used[o].astype(I32)]).astype(I16)
     f = st.field
     pw_on = ((f.pw_bits >> jnp.arange(S.NPW, dtype=jnp.uint32)) & 1).astype(I32)
-    field_v = jnp.concatenate([jnp.stack([f.weather.astype(I32), f.weather_state[0].astype(I32), f.terrain.astype(I32),
-                                          f.terrain_state[0].astype(I32)]), pw_on, f.pw_state[:, 0].astype(I32)]).astype(I16)
+    # pseudo-weathers: every durationCallback is a constant in the format, so the remaining duration is public as is
+    field_v = jnp.concatenate([jnp.stack([f.weather.astype(I32), shown_duration(f.weather_state[0], f.dur_ext[0]),
+                                          f.terrain.astype(I32), shown_duration(f.terrain_state[0], f.dur_ext[1])]),
+                               pw_on, f.pw_state[:, 0].astype(I32)]).astype(I16)
     side_rows = []
     for s in (p, o):
         on = ((sd.side_cond_bits[s] >> jnp.arange(S.NSC, dtype=jnp.uint32)) & 1) == 1
         side_rows.append(jnp.concatenate([jnp.stack([sd.pokemon_left[s].astype(I32), sd.total_fainted[s].astype(I32),
                                                      sd.mega_used[s].astype(I32)]),
-                                          jnp.where(on, jnp.maximum(sd.side_cond_state[s, :, 0].astype(I32), 1), 0)]))
+                                          jnp.where(on, jnp.maximum(shown_duration(sd.side_cond_state[s, :, 0],
+                                                                                   sd.side_cond_ext[s]), 1), 0)]))
     side_v = jnp.stack(side_rows).astype(I16)
     team = st.team
     revealed = m.previously_switched_in > 0          # has been on the field
+    # Illusion (opponent side): a disguised mon (Events.alias >= 0) is shown as its disguise A everywhere: its row
+    # takes A's identity (sheet index, species, item, ability, can_mega) and keeps its own battle state (HP%, status,
+    # boosts, position ...); A's own row is hidden meanwhile and the disguised mon has no row of its own.
+    alias_o = st.events.alias.astype(I32).reshape(2, 4)[o]                    # [4] refs (-1 = itself)
+    ident_b, vis_o = [], []
+    for b in range(4):
+        a = alias_o[b]
+        ident_b.append(jnp.where(a >= 0, a % 4, b))
+        shown_as = (alias_o == o * 4 + b) & revealed[o]                        # some disguised mon shows as b
+        vis_o.append(revealed[o, b] & ~jnp.any(shown_as))
+    ident_b = jnp.stack(ident_b)                                               # [4] brought idx whose identity shows
+    vis_o = jnp.stack(vis_o)                                                   # [4] opponent rows shown
+    sheet_app_o = sd.brought_sheet_idx[o].astype(I32)[ident_b]                 # [4] apparent sheet index
     closed = cfg.closed_sheets
     from vgcjax.battle import revealed as RV
     rv = RV.revealed(st) if closed else None
@@ -82,12 +137,12 @@ def observe(st: S.State, player, cfg, masks) -> Obs:
         for i in range(6):
             in_brought = jnp.any(brought_sheet == i)
             b = jnp.argmax(brought_sheet == i)
-            rev = in_brought & revealed[s, b]
+            rev = in_brought & revealed[s, b] if k == 0 else jnp.any(vis_o & (sheet_app_o == i))
             # self knows the brought set; for the opponent only revealed mons are known to be brought
             brought_code = jnp.where(k == 0, jnp.where(in_brought, 1, 2),
                                      jnp.where(rev, 1, jnp.where(meta.phase == S.PREVIEW, 0, 0)))
             if closed and k == 1:                    # Bo1: only what PublicEvents revealed
-                head = jnp.stack([team.species[s, i].astype(I32), rv.item[s, i].astype(I32),
+                head = jnp.stack([apparent_species(team.species[s, i]), rv.item[s, i].astype(I32),
                                   rv.ability[s, i].astype(I32), jnp.asarray(0, I32), team.gender[s, i].astype(I32)])
                 mv = rv.moves[s, i].astype(I32)
             else:
@@ -113,21 +168,24 @@ def observe(st: S.State, player, cfg, masks) -> Obs:
     for k, s in enumerate((p, o)):
         rows = []
         for b in range(4):
-            vis = (k == 0) | revealed[s, b]
+            vis = (k == 0) | vis_o[b]
+            ib = b if k == 0 else ident_b[b]                 # whose identity the row shows (Illusion)
             pos = jnp.where(sd.active[s, 0] == b, 0, jnp.where(sd.active[s, 1] == b, 1, -1))
             pct, colour = hp_public(m.hp[s, b], m.maxhp[s, b])
             hp = jnp.where(k == 0, m.hp[s, b].astype(I32), pct)
-            item, ability, can_mega = m.item[s, b].astype(I32), m.ability[s, b].astype(I32), m.can_mega[s, b]
+            item, ability, can_mega = m.item[s, ib].astype(I32), m.ability[s, ib].astype(I32), m.can_mega[s, ib]
+            sheet_b = sd.brought_sheet_idx[s, ib].astype(I32)
+            species = m.species[s, b].astype(I32) if k == 0 else apparent_species(m.species[s, ib])
             if closed and k == 1:
-                sh = jnp.maximum(sd.brought_sheet_idx[s, b].astype(I32), 0)
+                sh = jnp.maximum(sheet_b, 0)
                 item = jnp.where((rv.taint[s, sh] & RV.T_GONE) != 0, 0, rv.item[s, sh].astype(I32))
                 ability = rv.ability[s, sh].astype(I32)
                 can_mega = jnp.zeros((), bool)
-            row = jnp.concatenate([jnp.stack([jnp.asarray(1, I32), sd.brought_sheet_idx[s, b].astype(I32), pos,
+            row = jnp.concatenate([jnp.stack([jnp.asarray(1, I32), sheet_b, pos,
                                               hp, jnp.where(k == 0, 0, colour),
                                               jnp.where(k == 0, m.maxhp[s, b].astype(I32), 100),
                                               m.status[s, b].astype(I32), m.fainted[s, b].astype(I32),
-                                              m.species[s, b].astype(I32), item,
+                                              species, item,
                                               ability, m.last_move[s, b].astype(I32),
                                               m.active_turns[s, b].astype(I32)]),
                                    m.boosts[s, b].astype(I32),
@@ -136,7 +194,7 @@ def observe(st: S.State, player, cfg, masks) -> Obs:
         rows = jnp.stack(rows)
         if k == 1:
             # opponent: canonical order by sheet index, unrevealed last (brought / bench order is hidden)
-            key = jnp.where(revealed[s], sd.brought_sheet_idx[s].astype(I32), 99)
+            key = jnp.where(vis_o, sheet_app_o, 99)
             rows = rows[jnp.argsort(key, stable=True)]
         mon_rows.append(rows)
     mon_v = jnp.stack(mon_rows).astype(I16)
