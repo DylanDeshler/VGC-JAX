@@ -9,7 +9,11 @@
 
 ``player`` is the rating identity (anchor name + library version: a version bump is a new player). ``ok`` is false
 when the two sides' reports disagree, a side did not finish, or a team check failed; such games are kept for the
-record and skipped by the fit. Policy checkpoints (phase 2) use the same schema with player "ckpt:<run>/<update>".
+record and skipped by the fit. Policy checkpoints (phase 2, arena/runners/policy_runner.py) use the same schema with
+player "ckpt:<run>/<update>", anchor null, version "vgcjax-client", "spec" (the checkpoint spec) and two more side
+keys: "mask_mismatch" (decisions whose request masks disagreed with player.js legalOptions) and "decisions"; their
+"fallbacks" count the legal choices sent instead of the policy's (a mismatch, an illegal pick, a rejected choice) plus
+pikapro's "default" after repeated invalid choices. Anchors leave both keys null.
 """
 from __future__ import annotations
 
@@ -19,7 +23,7 @@ import os
 from collections.abc import Iterable
 
 SCHEMA = 1
-SIDE_KEYS = ("invalid", "unavailable", "fallbacks", "unknown_lines", "team_ok")
+SIDE_KEYS = ("invalid", "unavailable", "fallbacks", "unknown_lines", "team_ok", "mask_mismatch", "decisions")
 
 
 def now() -> str:
@@ -97,13 +101,13 @@ def bt_games(rows: Iterable[dict], players: set | None = None) -> list[tuple[str
 def summary(rows: Iterable[dict]) -> dict:
     """Per ordered pair (p1 player vs p2 player): games, p1 wins, ties, and totals of problems."""
     pairs: dict = {}
-    tot = dict(games=0, ok=0, invalid=0, unavailable=0, fallbacks=0, unknown_lines=0, turns=0)
+    tot = dict(games=0, ok=0, invalid=0, unavailable=0, fallbacks=0, unknown_lines=0, mask_mismatch=0, turns=0)
     for r in rows:
         tot["games"] += 1
         tot["ok"] += bool(r.get("ok"))
         tot["turns"] += int(r.get("turns") or 0)
         for s in ("p1", "p2"):
-            for k in ("invalid", "unavailable", "fallbacks", "unknown_lines"):
+            for k in ("invalid", "unavailable", "fallbacks", "unknown_lines", "mask_mismatch"):
                 tot[k] += int((r.get(s) or {}).get(k) or 0)
         if not r.get("ok"):
             continue

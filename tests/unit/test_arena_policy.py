@@ -163,3 +163,22 @@ def test_ckpt_player_names(tmp_path):
     assert anchors.ckpt_player(f"run:{run}") == "ckpt:myrun/2000"
     assert anchors.ckpt_player(f"run:{run}@300") == "ckpt:myrun/300"
     assert anchors.meta(f"run:{run}@300")["anchor"] is None
+
+
+def test_rate_fit_player_holds_anchors_fixed():
+    """fit_player rates a checkpoint from results rows with the calibrated anchors held at their ratings."""
+    from arena import calibrate, rate, results
+    ratings = calibrate.load_anchor_ratings()
+    a_lo, a_hi = "pikapro-random@0.3.0", "pikapro-sh@0.3.0"
+    me = {"player": "ckpt:test/1", "anchor": None, "version": "vgcjax-client"}
+    rows = []
+    for k in range(40):
+        opp = a_lo if k % 2 else a_hi
+        won = (k % 2 == 1) or (k % 8 == 0)          # beats the weak anchor always, the strong one 1 in 4
+        c = dict(room=f"r{k}", side="p1", won=won, tie=False, finished=True, team_ok=True, turns=5, fallbacks=k == 3)
+        a = dict(room=f"r{k}", side="p2", won=not won, tie=False, finished=True, team_ok=True, turns=5)
+        rows.append(results.merge(c, a, me, {"player": opp, "anchor": opp.split("@")[0], "version": "x"}))
+    res = rate.fit_player("ckpt:test/1", rows)
+    assert res["games"] == 40 and res["problems"]["fallbacks"] == 1
+    assert ratings[a_lo] < res["elo"] < ratings[a_hi] and res["se"] > 0
+    assert res["vs"][a_lo]["score"] == 1.0 and res["vs"][a_hi]["score"] == 0.25

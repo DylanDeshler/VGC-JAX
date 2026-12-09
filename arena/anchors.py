@@ -54,7 +54,30 @@ def lib_version(lib: str) -> str:
     raise ValueError(f"{pkg} not pinned in requirements-{lib}.txt")
 
 
+def is_ckpt(name: str) -> bool:
+    """A policy checkpoint spec (arena/runners/policy_runner.py): run:<dir>[@<update>] or random:<d>x<depth>[...]."""
+    return name.startswith(("run:", "random:"))
+
+
+def ckpt_player(spec: str) -> str:
+    """The rating identity of a checkpoint spec, ckpt:<run>/<update> (the name arena/policy/agent.py gives it)."""
+    if spec.startswith("random:"):
+        parts = spec.split(":")[1:]
+        d, depth = parts[0].split("x")
+        s = next((p[1:] for p in parts[1:] if p.startswith("s")), "0")
+        return f"ckpt:random-d{d}x{depth}-s{s}{'-open' if 'open' in parts[1:] else ''}"
+    run, _, upd = spec[4:].partition("@")
+    if not upd:
+        import glob
+        import re
+        us = [int(re.findall(r"params_(\d+)", f)[0]) for f in glob.glob(os.path.join(run, "params_*.msgpack"))]
+        upd = str(max(us)) if us else "last"
+    return f"ckpt:{os.path.basename(os.path.normpath(run))}/{upd}"
+
+
 def meta(name: str) -> dict:
+    if is_ckpt(name):
+        return {"player": ckpt_player(name), "anchor": None, "version": "vgcjax-client", "spec": name}
     lib, _ = ANCHORS[name]
     v = lib_version(lib)
     return {"player": f"{name}@{v.split('==')[1]}", "anchor": name, "version": v}
@@ -71,7 +94,7 @@ def team_pairs(pool_rows: list[dict], n: int, seed_text: str) -> list[tuple[dict
 
 
 def _cmd(name: str, role: str, me: str, them: str, port: int, teams_file: str, games: int, seed: int, log_dir):
-    lib, policy = ANCHORS[name]
+    lib, policy = ("policy", name) if is_ckpt(name) else ANCHORS[name]
     py = os.path.join(VENVS, lib, "bin", "python")
     if not os.path.exists(py):
         raise FileNotFoundError(f"{py} missing: set up the {lib} venv (arena/README.md)")
@@ -80,6 +103,10 @@ def _cmd(name: str, role: str, me: str, them: str, port: int, teams_file: str, g
            "--seed", str(seed)]
     if log_dir:
         cmd += ["--log-dir", log_dir]
+    if is_ckpt(name):
+        # the policy client imports JAX: always under the memory guard (default cap 10 GB; ARENA_MEM_CAP_GB)
+        cmd = ["env", f"MEM_CAP_GB={os.environ.get('ARENA_MEM_CAP_GB', '10')}", "bash",
+               os.path.join(os.path.dirname(ARENA), "scripts", "memguard.sh")] + cmd
     return cmd
 
 
@@ -107,7 +134,29 @@ class _Proc:
     def games(self):
         return [e for e in self.events if e.get("event") == "game"]
 
+    def _descendants(self):
+        try:
+            out = subprocess.run(["ps", "-axo", "pid=,ppid="], capture_output=True, text=True).stdout
+        except OSError:
+            return []
+        kids = {}
+        for line in out.splitlines():
+            pid, ppid = (int(x) for x in line.split())
+            kids.setdefault(ppid, []).append(pid)
+        todo, seen = [self.p.pid], []
+        while todo:
+            q = todo.pop()
+            for c in kids.get(q, []):
+                seen.append(c)
+                todo.append(c)
+        return seen
+
     def kill(self):
+        for pid in self._descendants():         # memguard runs its command in its own process group
+            try:
+                os.kill(pid, 15)
+            except OSError:
+                pass
         if self.p.poll() is None:
             try:
                 os.killpg(self.p.pid, 15)
@@ -119,6 +168,8 @@ class _Proc:
 
 def _username(name: str) -> str:
     # PS names are at most 18 characters; a fresh suffix per block avoids stale sessions holding the name
+    if is_ckpt(name):
+        return "arckpt" + secrets.token_hex(3)
     return ("ar" + name.replace("-", "").replace("pokeenv", "pe").replace("pikapro", "pk"))[:12] + secrets.token_hex(2)
 
 
@@ -139,7 +190,7 @@ def play_block(chal: str, acc: str, chal_teams: list[dict], acc_teams: list[dict
     c = None
     err = None
     try:
-        if not a.ready.wait(60):
+        if not a.ready.wait(300):
             return [], a.games(), f"acceptor {acc} not ready (see {work}/{au}.err)"
         c = _Proc(_cmd(chal, "challenge", cu, au, port, files["c"], n, seed + 1, logs), os.path.join(work, f"{cu}.err"))
         deadline = time.time() + 60 + per_game_timeout * n
@@ -195,8 +246,8 @@ def main(argv=None):
     sub = ap.add_subparsers(dest="cmd", required=True)
     sub.add_parser("list")
     m = sub.add_parser("match")
-    m.add_argument("a", choices=sorted(ANCHORS))
-    m.add_argument("b", choices=sorted(ANCHORS))
+    m.add_argument("a", help="an anchor name or a checkpoint spec (run:<dir>[@u], random:<d>x<depth>[:s<seed>])")
+    m.add_argument("b")
     m.add_argument("--games", type=int, default=6)
     m.add_argument("--pool", default="md_v1")
     m.add_argument("--port", type=int, default=server.DEFAULT_PORT)
@@ -208,6 +259,9 @@ def main(argv=None):
         for name in ANCHORS:
             print(name, json.dumps(meta(name)))
         return 0
+    for n in (x.a, x.b):
+        if n not in ANCHORS and not is_ckpt(n):
+            ap.error(f"{n!r}: not an anchor ({', '.join(sorted(ANCHORS))}) or a checkpoint spec")
     rows = play_match(x.a, x.b, x.games, x.pool, x.port, x.seed, x.out, x.work)
     print(json.dumps(results.summary(rows), indent=1))
     return 0 if all(r["ok"] for r in rows) else 1
