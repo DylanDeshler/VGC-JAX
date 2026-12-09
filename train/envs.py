@@ -76,7 +76,9 @@ class RealEnv(AutoResetEnv):
 
     # ---- Bo1 beliefs
     def _init_beliefs(self, st):
-        sp = st.team.species.astype(I32)
+        # the opponent's species as team preview shows them (apparent: Greninja-Bond reads Greninja); the true forme
+        # would leak hidden information and has no prior skeletons of its own
+        sp = apparent_species(st.team.species.astype(I32))
         return jax.vmap(lambda p: BL.init(self.pri, sp[1 - p]))(jnp.arange(2))
 
     def _bobs(self, obs, bel):
@@ -311,7 +313,7 @@ class MockEnv:
                  masks_slot=mk["slot"][p], masks_pair=mk["pair_ok"][p], masks_preview=mk["preview"][p])
         if self.pri is None:
             return ob
-        return BO.BObs(obs=ob, bel=BO.prior_obs(self.pri, t.species[o].astype(I32)))
+        return BO.BObs(obs=ob, bel=BO.prior_obs(self.pri, apparent_species(t.species[o].astype(I32))))
 
     def outcome(self, ms):
         sh = self.shaping(ms)

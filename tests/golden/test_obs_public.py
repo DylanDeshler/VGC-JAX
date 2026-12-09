@@ -3,10 +3,13 @@ apparent species. States come from PS snapshots (vgcjax/battle/snapshot.py) of o
 set weather / terrain / screens with and without their duration extenders (Heat Rock, Terrain Extender, Light Clay)
 and to field Greninja-Bond; the expectations are read off the snapshot's protocol log, never hand-written:
 
-  counters  the turn an effect started is its '-weather' / '-fieldstart' / '-sidestart' line; elapsed = the
-            '|upkeep' lines since (each residual phase ends with one, sim/battle.ts runAction 'residual'). While
-            elapsed < the condition's base duration (PS data, generated cond_duration) the counter is base - elapsed;
-            after that (the extension has shown) PS's true remaining duration.
+  counters  the source of each effect is PS's effectState.source. The observer knows whether the effect was
+            extended when the source is its own mon, or the opponent's with open sheets (the sheet lists the item):
+            then the counter is PS's true remaining duration. Otherwise (closed sheets, the source's item not shown
+            in the protocol) it counts from the start line ('-weather' / '-fieldstart' / '-sidestart'): elapsed =
+            the '|upkeep' lines since (each residual phase ends with one, sim/battle.ts runAction 'residual'); while
+            elapsed < the condition's base duration (PS data, generated cond_duration) it is base - elapsed, after
+            that (the extension has shown) PS's true remaining duration.
   species   an opponent mon row shows the species of its last details line ('|switch|' / '|drag|' /
             '|detailschange|' / '|replace|'); with closed sheets the opponent sheet rows show the '|poke|' species.
 
@@ -121,6 +124,23 @@ def _expected_counter(cond, elapsed, ps_duration):
     return base - elapsed if elapsed < base else ps_duration
 
 
+def _source(ps, es):
+    """(side, nickname, item id) of an effectState's source ('[Pokemon:p1b]': side.pokemon[1] in this snapshot)."""
+    ref = es["source"].split(":", 1)[1].rstrip("]")
+    side, pos = int(ref[1]) - 1, "abcdef".index(ref[2])
+    pk = ps["sides"][side]["pokemon"][pos]
+    return side, pk["set"]["name"], _toid(pk["item"] or "")
+
+
+def _item_shown(log, side, nick, item):
+    """Whether a public line named the mon and its item (Frisk, '[from] item:', '-enditem' ...)."""
+    who = f"p{side + 1}"
+    for line in _public(log):
+        f = line.split("|")[1:]
+        if any(x.startswith(who) and x.endswith(": " + nick) for x in f) and any(
+                _toid(x.split(":", 1)[-1]) == item for x in f[2:]):
+            return True
+    return False
 @functools.lru_cache(maxsize=None)
 def _observe_fn(closed):
     cfg = EngineConfig(stage="core", closed_sheets=closed)
@@ -150,89 +170,115 @@ def _state(snap, teams):
     return jax.tree_util.tree_map(jnp.asarray, from_ps_snapshot(snap, [_sets(t) for t in teams]))
 
 
-def _check_counters(seed, k, snap, st, ob, p):
+def _effects(snap, st):
+    """[(key, cond, elapsed, ps duration, source side, item shown, engine ext)] of the live timed effects."""
     ps = snap["state"]
     eff, _, _ = _protocol_view(ps["log"])
-    n = 0
+    out = []
     for key, (cond, elapsed) in eff.items():
         if key == "weather":
-            got, ps_dur = int(ob.field[1]), ps["field"]["weatherState"]["duration"]
+            es, ext = ps["field"]["weatherState"], int(st.field.dur_ext[0])
         elif key == "terrain":
-            got, ps_dur = int(ob.field[3]), ps["field"]["terrainState"]["duration"]
+            es, ext = ps["field"]["terrainState"], int(st.field.dur_ext[1])
         elif key[0] == "side":
-            s = key[1]
-            ps_dur = ps["sides"][s]["sideConditions"][cond]["duration"]
-            got = int(ob.side[0 if s == p else 1, 3 + COND[cond] - ids.SIDE_BASE])
+            es = ps["sides"][key[1]]["sideConditions"][cond]
+            ext = int(st.sides.side_cond_ext[key[1], COND[cond] - ids.SIDE_BASE])
         else:
             continue                                   # pseudo-weathers: constant durationCallbacks (no extender)
-        want = _expected_counter(cond, elapsed, ps_dur)
-        assert got == want, (seed, k, p, key, cond, elapsed, ps_dur, got, want)
-        n += 1
-    return n
+        side, nick, item = _source(ps, es)
+        out.append((key, cond, elapsed, es["duration"], side, _item_shown(ps["log"], side, nick, item), ext))
+    return out
 
 
-def test_duration_counters_follow_protocol(snaps):
-    """Counters are base - elapsed until the base duration has run out, then PS's true remainder: identical for
-    both observers, whatever item the setter holds. The run must include extended and unextended effects."""
-    obs_fn = _observe_fn(False)
-    n, extended, revealed = 0, set(), 0
+def _got(ob, key, cond, p):
+    if key == "weather":
+        return int(ob.field[1])
+    if key == "terrain":
+        return int(ob.field[3])
+    return int(ob.side[0 if key[1] == p else 1, 3 + COND[cond] - ids.SIDE_BASE])
+
+
+@pytest.mark.parametrize("closed", [False, True])
+def test_duration_counters_follow_knowledge(snaps, closed):
+    """Own source or open sheets: PS's true remaining duration from the start (8 with an extender). Closed sheets and
+    an opponent source whose item the protocol has not shown: base - elapsed until the base runs out, then the true
+    remainder (5..1 then 3..1 with an extender). Coverage: every case with extended effects."""
+    obs_fn = _observe_fn(closed)
+    n, cases, skipped = 0, set(), 0
     for seed, k, snap, teams in snaps:
         st = _state(snap, teams)
-        eff, _, _ = _protocol_view(snap["state"]["log"])
+        effs = _effects(snap, st)
         for p in (0, 1):
             ob = jax.tree_util.tree_map(np.asarray, obs_fn(st, p))
-            n += _check_counters(seed, k, snap, st, ob, p)
-        for key, (cond, elapsed) in eff.items():
-            if key == "weather" and int(st.field.dur_ext[0]) > 0 or key == "terrain" and int(st.field.dur_ext[1]) > 0 \
-                    or key[0] == "side" and int(st.sides.side_cond_ext[key[1], COND[cond] - ids.SIDE_BASE]) > 0:
-                extended.add(cond)
-                revealed += elapsed >= int(BASE[COND[cond]])
-    assert n > 50 and len(extended) >= 3 and revealed > 0, (n, extended, revealed)
+            for key, cond, elapsed, ps_dur, side, shown, ext in effs:
+                own = side == p
+                if closed and not own and shown and ext > 0:
+                    skipped += 1                       # the snapshot carries no Revealed record (State.events.rev)
+                    continue
+                known = own or not closed or shown     # shown and unextended: both counters agree
+                want = ps_dur if known else _expected_counter(cond, elapsed, ps_dur)
+                got = _got(ob, key, cond, p)
+                assert got == want, (seed, k, p, key, cond, elapsed, ps_dur, side, got, want)
+                n += 1
+                if ext > 0:
+                    base = int(BASE[COND[cond]])
+                    cases.add(("own" if own else "opp_known" if known else "opp_hidden",
+                               elapsed == 0, elapsed >= base))
+    want_cases = {("own", True, False), ("own", False, True)} | (
+        {("opp_hidden", True, False), ("opp_hidden", False, True)} if closed else {("opp_known", True, False)})
+    assert n > 50 and want_cases <= cases and skipped == 0, (n, cases, skipped)
 
 
-def test_extension_hidden_until_base_runs_out(snaps):
-    """Perturbing the hidden extension (and the true duration with it) changes no counter before the base expires."""
-    obs_fn = _observe_fn(False)
-    n = 0
-    for seed, k, snap, teams in snaps:
-        st = _state(snap, teams)
-        f, sd = st.field, st.sides
-        ext = np.asarray(f.dur_ext)
-        side_ext = np.asarray(sd.side_cond_ext)
-        dur = np.asarray([f.weather_state[0], f.terrain_state[0]], np.int32)
-        sdur = np.asarray(sd.side_cond_state[..., 0], np.int32)
-        # elapsed = dur - (base + ext); before expiry flip ext 0 <-> 3 keeping elapsed fixed
-        for p in (0, 1):
-            base_ob = jax.tree_util.tree_map(np.asarray, obs_fn(st, p))
+def test_extension_hidden_only_when_unknown(snaps):
+    """Flipping the extension (and the true duration with it) before the base expires: no counter changes for an
+    observer who does not know the source's item (closed sheets, opponent source); a knowing observer (own source,
+    or open sheets) sees the change."""
+    n_hidden = n_known = 0
+    for closed in (False, True):
+        obs_fn = _observe_fn(closed)
+        for seed, k, snap, teams in snaps:
+            st = _state(snap, teams)
+            f, sd = st.field, st.sides
+            variants = []                              # (source ref, perturbed state, obs group)
             for i, c in enumerate((int(f.weather), int(f.terrain))):
-                if c <= 0 or dur[i] <= 0:
+                dur = int([f.weather_state, f.terrain_state][i][0])
+                ext = int(f.dur_ext[i])
+                if c <= 0 or dur <= 0 or ext not in (0, 3):
                     continue
-                base = int(BASE[c])
-                elapsed = base + ext[i] - dur[i]
-                if elapsed >= base:
+                elapsed = int(BASE[c]) + ext - dur
+                if elapsed >= int(BASE[c]):
                     continue
-                e2 = 3 - ext[i] if ext[i] in (0, 3) else 0
+                e2 = 3 - ext
                 ws = [f.weather_state, f.terrain_state][i]
                 new = {"dur_ext": f.dur_ext.at[i].set(np.int8(e2)),
-                       ["weather_state", "terrain_state"][i]: ws.at[0].set(np.int16(base + e2 - elapsed))}
-                ob2 = jax.tree_util.tree_map(np.asarray, obs_fn(st.replace(field=f.replace(**new)), p))
-                assert np.array_equal(ob2.field, base_ob.field), (seed, k, i)
-                n += 1
+                       ["weather_state", "terrain_state"][i]: ws.at[0].set(np.int16(int(BASE[c]) + e2 - elapsed))}
+                variants.append((int(f.dur_src[i]), st.replace(field=f.replace(**new)), "field"))
             for s in range(2):
                 for kk in range(S.NSC):
-                    if not (int(sd.side_cond_bits[s]) >> kk) & 1 or sdur[s, kk] <= 0:
-                        continue
+                    dur, ext = int(sd.side_cond_state[s, kk, 0]), int(sd.side_cond_ext[s, kk])
                     base = int(BASE[ids.SIDE_BASE + kk])
-                    elapsed = base + side_ext[s, kk] - sdur[s, kk]
-                    if elapsed >= base:
+                    if not (int(sd.side_cond_bits[s]) >> kk) & 1 or dur <= 0 or ext not in (0, 3) \
+                            or base + ext - dur >= base:
                         continue
-                    e2 = 3 - side_ext[s, kk] if side_ext[s, kk] in (0, 3) else 0
+                    e2 = 3 - ext
                     sd2 = sd.replace(side_cond_ext=sd.side_cond_ext.at[s, kk].set(np.int8(e2)),
-                                     side_cond_state=sd.side_cond_state.at[s, kk, 0].set(np.int16(base + e2 - elapsed)))
-                    ob2 = jax.tree_util.tree_map(np.asarray, obs_fn(st.replace(sides=sd2), p))
-                    assert np.array_equal(ob2.side, base_ob.side), (seed, k, s, kk)
-                    n += 1
-    assert n > 20, n
+                                     side_cond_state=sd.side_cond_state.at[s, kk, 0].set(
+                                         np.int16(base + e2 - (base + ext - dur))))
+                    variants.append((int(sd.side_cond_src[s, kk]), st.replace(sides=sd2), "side"))
+            for p in (0, 1):
+                base_ob = jax.tree_util.tree_map(np.asarray, obs_fn(st, p))
+                for src, st2, grp in variants:
+                    if src < 0:
+                        continue
+                    same = np.array_equal(getattr(jax.tree_util.tree_map(np.asarray, obs_fn(st2, p)), grp),
+                                          getattr(base_ob, grp))
+                    if closed and src // 4 != p:
+                        assert same, (seed, k, p, src, grp)
+                        n_hidden += 1
+                    else:
+                        assert not same, (seed, k, p, src, grp, closed)
+                        n_known += 1
+    assert n_hidden > 20 and n_known > 20, (n_hidden, n_known)
 
 
 @pytest.mark.parametrize("closed", [False, True])
@@ -268,3 +314,39 @@ def test_opponent_species_as_details(snaps, closed):
                 assert [ids.SPECIES[int(x)] for x in ob.sheet[1, :4, 0]] == [m["species"] for m in sheets[o]]
             assert [ids.SPECIES[int(x)] for x in ob.sheet[0, :4, 0]] == [m["species"] for m in sheets[p]]
     assert n_bond > 0 and n_ill > 0, (n_bond, n_ill)
+
+
+def test_revealed_item_shows_true_duration(snaps):
+    """Closed sheets: once the Revealed record (State.events.rev, what PublicEvents showed) lists the opponent source's
+    sheet item, the counter is PS's true remaining duration (8 from the start with an extender)."""
+    obs_fn = _observe_fn(True)
+    n = 0
+    for seed, k, snap, teams in snaps:
+        st = _state(snap, teams)
+        for key, cond, elapsed, ps_dur, side, shown, ext in _effects(snap, st):
+            if ext <= 0 or elapsed >= int(BASE[COND[cond]]):
+                continue
+            src = int(st.field.dur_src[0 if key == "weather" else 1]) if key in ("weather", "terrain") else \
+                int(st.sides.side_cond_src[key[1], COND[cond] - ids.SIDE_BASE])
+            sh = int(st.sides.brought_sheet_idx[src // 4, src % 4])
+            rv = S.unpack_revealed(st.events.rev)
+            rv = rv.replace(item=rv.item.at[src // 4, sh].set(st.team.item[src // 4, sh]))
+            st2 = st.replace(events=st.events.replace(rev=S.pack_revealed(rv)))
+            p = 1 - side
+            assert _got(jax.tree_util.tree_map(np.asarray, obs_fn(st, p)), key, cond, p) != ps_dur
+            assert _got(jax.tree_util.tree_map(np.asarray, obs_fn(st2, p)), key, cond, p) == ps_dur, (seed, k, key)
+            n += 1
+    assert n > 10, n
+
+
+@pytest.mark.parametrize("closed", [False, True])
+def test_perspective_symmetry_on_snapshots(snaps, closed):
+    """observe(st, 1) == observe(swap_sides(st), 0) (08 §4 leak test 2) on the snapshot states, counters included."""
+    from vgcjax.env.symmetry import swap_sides
+    obs_fn = _observe_fn(closed)
+    for seed, k, snap, teams in snaps[::3]:
+        st = _state(snap, teams)
+        a = jax.tree_util.tree_map(np.asarray, obs_fn(st, 1))
+        b = jax.tree_util.tree_map(np.asarray, obs_fn(swap_sides(st), 0))
+        for x, y in zip(jax.tree_util.tree_leaves(a), jax.tree_util.tree_leaves(b)):
+            assert np.array_equal(x, y), (seed, k)

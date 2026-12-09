@@ -136,7 +136,8 @@ def set_weather(st, dex, rng, c, on, source=-1, source_effect=-1):
                                     weather_state=jnp.where(go & ~started, prev_s, f.weather_state)))
     f = st.field                                            # obs-only: the extension over the base duration
     st = st.replace(field=f.replace(dur_ext=jnp.where(go & started, f.dur_ext.at[0].set(
-        (dur - dex.cond_duration[c].astype(I32)).astype(f.dur_ext.dtype)), f.dur_ext)))
+        (dur - dex.cond_duration[c].astype(I32)).astype(f.dur_ext.dtype)), f.dur_ext),
+        dur_src=jnp.where(go & started, f.dur_src.at[0].set(jnp.asarray(source).astype(f.dur_src.dtype)), f.dur_src)))
     return st, rng, RS.where(go & started, RS.R(RS.BOOL, 1), RS.R(RS.BOOL, 0))
 
 

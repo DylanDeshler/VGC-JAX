@@ -17,6 +17,8 @@ def swap_sides(st: S.State) -> S.State:
     flip0 = lambda x: x[::-1] if x.ndim >= 1 and x.shape[0] == 2 else x  # noqa: E731
     team = jax.tree_util.tree_map(flip0, st.team)
     sides = jax.tree_util.tree_map(flip0, st.sides)
+    sides = sides.replace(side_cond_src=_flip_ref(sides.side_cond_src))
+    fld = st.field.replace(dur_src=_flip_ref(st.field.dur_src))
     mons = jax.tree_util.tree_map(flip0, st.mons)
     meta = st.meta
     w = meta.winner
@@ -36,5 +38,6 @@ def swap_sides(st: S.State) -> S.State:
     rv = S.unpack_revealed(ev.rev)
     rv = rv.replace(item=rv.item[::-1], ability=rv.ability[::-1], moves=rv.moves[::-1], taint=rv.taint[::-1],
                     prev=rv.prev.at[0].set(_flip_ref(rv.prev[0])).at[2].set(_flip_ref(rv.prev[2])))
-    return st.replace(team=team, sides=sides, mons=mons, meta=meta, queue=q, scratch=sc,
-                      events=ev.replace(buf=b, rev=S.pack_revealed(rv)))
+    return st.replace(team=team, sides=sides, mons=mons, field=fld, meta=meta, queue=q, scratch=sc,
+                      events=ev.replace(buf=b, rev=S.pack_revealed(rv),
+                                        alias=_flip_ref(jnp.roll(ev.alias, 4))))   # Illusion: indexed by ref

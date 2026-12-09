@@ -283,6 +283,7 @@ def _side_conditions(st, s, conds, refs):
             row[2] = es.get("effectOrder", 0)
         sd.side_cond_state[s, k] = row
         sd.side_cond_ext[s, k] = _ext(st, name, es, refs)
+        sd.side_cond_src[s, k] = refs(es.get("source"))
     sd.side_cond_bits[s] = bits
 
 
@@ -297,6 +298,7 @@ def _field(st, field, refs):
             state[0] = es.get("duration", 0) or 0
             state[1] = es.get("effectOrder", 0)
             f.dur_ext[i] = _ext(st, v, es, refs)
+            f.dur_src[i] = refs(es.get("source"))
     bits = 0
     for pw, es in (field.get("pseudoWeather") or {}).items():
         k = _I["CONDITIONS"][pw] - ids.PW_BASE
