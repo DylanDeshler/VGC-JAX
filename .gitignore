@@ -25,3 +25,6 @@ train/dash/web/vendor/
 
 # replay viewer data + sprites (train/dash/fetch_assets.py; third-party content, never commit)
 train/dash/web/assets/
+
+# coach: saved battles and analyses (local, personal)
+coach/battles/
