@@ -21,10 +21,13 @@ Hidden opponent fields observe masks under closed sheets (sheet item / ability /
 can_mega, stats, SPs, PP) stay at placeholders: zeros, and HP is stored as a synthetic (hp, maxhp = 1000) pair whose
 public percentage and colour are the ones the protocol showed.
 
-Durations: a weather / terrain / pseudo-weather / side condition starts at its dex duration (cond_duration;
-extended to 8 when the setter's item is a known extender: Heat / Damp / Smooth / Icy Rock, Terrain Extender, Light
-Clay) and loses one turn at each '|upkeep' (the end-of-turn residual). An opponent's unrevealed extender is hidden
-information the engine's observation shows (a documented difference).
+Durations, species and Illusion follow docs/design/08-rl-interface.md §4.4 (the contract of env/obs.py observe):
+every timed effect keeps `elapsed` = the '|upkeep' lines since the line that started it and its source (the [of] mon,
+else the last mover); its counter is the true remainder D - elapsed when the observer knows the source's item (own
+mon; opponent with open sheets or a revealed item; D = 8 with the matching extender, else base = cond_duration), else
+base - elapsed while elapsed < base, then 8 - elapsed (an extender showed itself by keeping it up); side conditions
+max(counter, 1) while present, pseudo-weathers base - elapsed. Opponent rows show the species of the latest
+details line (Greninja-Bond reads 'Greninja'); a disguised Zoroark is the disguise's row until '|replace|'.
 """
 from __future__ import annotations
 
@@ -39,10 +42,11 @@ from arena.policy import protocol as P
 BOOST7 = ["atk", "def", "spa", "spd", "spe", "accuracy", "evasion"]
 STAT5 = ["atk", "def", "spa", "spd", "spe"]
 GENDER = {"M": 0, "F": 1}
-EXTENDERS = {"sunnyday": "heatrock", "raindance": "damprock", "sandstorm": "smoothrock", "snowscape": "icyrock",
-             "hail": "icyrock", "electricterrain": "terrainextender", "grassyterrain": "terrainextender",
-             "mistyterrain": "terrainextender", "psychicterrain": "terrainextender", "reflect": "lightclay",
-             "lightscreen": "lightclay", "auroraveil": "lightclay"}
+EXTENDED = 8                # every extender's durationCallback (Light Clay, the weather rocks, Terrain Extender)
+EXTENDER = {"sunnyday": "heatrock", "raindance": "damprock", "sandstorm": "smoothrock", "snowscape": "icyrock",
+            "reflect": "lightclay", "lightscreen": "lightclay", "auroraveil": "lightclay",
+            "electricterrain": "terrainextender", "grassyterrain": "terrainextender",
+            "psychicterrain": "terrainextender", "mistyterrain": "terrainextender"}
 WEATHER_ALIAS = {"snow": "snowscape", "sunnyday": "sunnyday", "raindance": "raindance", "sandstorm": "sandstorm"}
 
 
@@ -66,6 +70,8 @@ class _Idx:
         self.cond_duration = t["cond_duration"]
         self.species_mega = t["species_mega"]
         self.move_pp = t["move_pp"]
+        self.species_types = t["species_types"]
+        self.species_weight_hg = t["species_weight_hg"]
 
 
 _IDX = None
@@ -128,7 +134,11 @@ def _match_species(sheet_species: list[str], sp: str) -> int:
 
 class Mon:
     __slots__ = ("sheet", "species", "hp", "maxhp", "status", "fainted", "item", "ability", "last_move",
-                 "active_turns", "boosts", "can_mega", "is_active", "stats", "sp", "pp", "switched_in", "name")
+                 "active_turns", "boosts", "can_mega", "is_active", "stats", "sp", "pp", "switched_in", "name",
+                 "base_ability", "last_item", "types", "added_type", "transformed", "species_before",
+                 "pp_before")
+    BATTLE = ("hp", "maxhp", "status", "fainted", "last_move", "active_turns", "boosts", "is_active", "switched_in",
+              "added_type", "transformed")       # what a disguised Zoroark carries over to its own row at '|replace|'
 
     def __init__(self, sheet: int, name: str):
         self.sheet, self.name = sheet, name
@@ -146,6 +156,20 @@ class Mon:
         self.sp = [0] * 6
         self.pp = [0] * 4
         self.switched_in = 0
+        self.base_ability = 0
+        self.last_item = 0
+        self.types = None
+        self.added_type = 0
+        self.transformed = False
+        self.species_before = 0
+        self.pp_before = [0] * 4
+
+    def copy(self) -> "Mon":
+        m = Mon(self.sheet, self.name)
+        for k in self.__slots__:
+            v = getattr(self, k)
+            setattr(m, k, list(v) if isinstance(v, list) else v)
+        return m
 
 
 class Tracker:
@@ -173,10 +197,18 @@ class Tracker:
         self.pokemon_left = [6, 6]
         self.total_fainted = [0, 0]
         self.mega_used = [False, False]
-        self.side_cond = [{}, {}]                       # cond index -> remaining turns
-        self.weather, self.weather_dur = 0, 0
-        self.terrain, self.terrain_dur = 0, 0
-        self.pw = {}                                    # cond index -> remaining turns
+        self.side_cond = [{}, {}]                       # cond index -> elapsed upkeeps (08 §4.4)
+        self.weather, self.weather_el = 0, 0
+        self.terrain, self.terrain_el = 0, 0
+        self.pw = {}                                    # cond index -> elapsed upkeeps
+        self.src = {}                                   # "w" / "t" / (side, cond) -> (source ref, own item then)
+        self.pressure = set()                           # opponent refs whose Pressure has been shown
+        self.pre_switch = {}                            # (side, b) -> Mon before its latest switch-in (Illusion)
+        self._own_ordered = False
+        self.shadow = [{}, {}]                          # slot -> hidden real mon while an Illusion copies it
+        self.keep_boards = False                        # Bo1 belief likelihoods: push_board at every request
+        self.boards: list = []                          # (board State, record count) per decision point
+        self._board_count = 0                           # record count at the last pushed board
         self.turn = 0
         self.started = False
         self.ended = False
@@ -205,9 +237,44 @@ class Tracker:
         b = self.names[s].get(m.group(2))
         return -1 if b is None else s * 4 + b
 
-    def _mon(self, ident) -> Mon | None:
+    def state_ref(self, ident) -> int:
+        """The ref whose battle state a line changes. Records keep the protocol's name (ref_of: under Illusion the
+        disguise, as the engine's PublicEvents do); the own side's state goes to the mon really in the named slot
+        (a disguised own Zoroark is named after its disguise)."""
         r = self.ref_of(ident)
+        k = self._slot(ident)
+        if k >= 0 and self._side_of(ident) == self.p:
+            b = self.active[self.p][k]
+            if b >= 0 and b != r % 4 and self._is_illusion_own(b):
+                return self.p * 4 + b
+        return r
+
+    def _mon(self, ident) -> Mon | None:
+        k = self._slot(ident)
+        if k >= 0 and k in self.shadow[self._side_of(ident)]:
+            return self.shadow[self._side_of(ident)][k]
+        r = self.state_ref(ident)
         return None if r < 0 else self.mons[r // 4][r % 4]
+
+    def _is_illusion_own(self, b) -> bool:
+        mon = self.mons[self.p][b]
+        ill = self._I.abilities.get("illusion", -1)
+        return mon.ability == ill or (mon.sheet >= 0 and int(self.team["ability"][self.p, mon.sheet]) == ill)
+
+    def _own_switch_target(self, k: int, name: str, cond: str) -> int:
+        """Brought index of the own mon a switch line brings in. Under Illusion the line names the disguise but shows
+        the Zoroark's own exact HP / max HP (PS Pokemon.getDetails / getHealth), which picks it out."""
+        b = self.names[self.p][name]
+        _, mx, _, _ = P.condition(cond)
+        mon = self.mons[self.p][b]
+        other = self.active[self.p][1 - k]
+        clash = (mon.maxhp and mx and mon.maxhp != mx) or (b == other and not mon.fainted)
+        if not clash:
+            return b
+        for bb, m in enumerate(self.mons[self.p]):
+            if bb != b and self._is_illusion_own(bb) and not m.fainted and bb != other and (not mx or m.maxhp == mx):
+                return bb
+        return b
 
     def _slot(self, ident) -> int:
         m = re.match(r"^p[12]([ab])", ident or "")
@@ -328,6 +395,8 @@ class Tracker:
             if i < 0:
                 continue
             if s == self.o:
+                # open sheets show the true species (Greninja-Bond stays Greninja-Bond: 08 §4.4)
+                self.team["species"][s, i] = I.species.get(st["species"], int(self.team["species"][s, i]))
                 self.team["item"][s, i] = I.items.get(st["item"], 0)
                 self.team["ability"][s, i] = I.abilities.get(st["ability"], 0)
                 self.team["nature"][s, i] = I.natures.get(st["nature"], 0)
@@ -336,6 +405,11 @@ class Tracker:
 
     # ------------------------------------------------------------------ request (own side, authoritative)
     def on_request(self, req: dict) -> None:
+        self._on_request(req)
+        if self.keep_boards and self.closed:
+            self.push_board()
+
+    def _on_request(self, req: dict) -> None:
         self.request = req
         if req.get("wait"):
             return
@@ -362,10 +436,8 @@ class Tracker:
                         self.team["moves"][self.p, i, j] = I.moves.get(mv, 0)
             return
         s = self.p
-        if not self.mons[s]:                            # first post-preview request: brought order = PS order
-            for pm in mons[:4]:
-                name = pm["ident"].split(": ", 1)[1]
-                self._bring_own(name, pm["details"])
+        if not self._own_ordered:                       # first post-preview request: brought order = PS order
+            self._order_own(mons)
         order = []
         for j, pm in enumerate(mons[:4]):
             name = pm["ident"].split(": ", 1)[1]
@@ -381,14 +453,21 @@ class Tracker:
             mon.stats = [int(pm["stats"][k]) for k in STAT5]
             mon.item = I.items.get(pm.get("item") or "", 0)
             mon.ability = I.abilities.get(pm.get("ability") or "", 0)
-            mon.species = I.species.get(forme_of(species_of_details(pm["details"]), self.sheet_species[s][mon.sheet]),
-                                        mon.species)
+            mon.base_ability = I.abilities.get(pm.get("baseAbility") or "", 0)
+            if not mon.transformed:                     # the request's details keep the untransformed species
+                mon.species = I.species.get(forme_of(species_of_details(pm["details"]), self.sheet_species[s][mon.sheet]),
+                                            mon.species)
             mon.is_active = bool(pm.get("active")) and not fnt
         self.ps_order[s] = order + [b for b in range(4) if b not in order]
         for k, act in enumerate((req.get("active") or [])[:2]):
             b = self.ps_order[s][k]
             mon = self.mons[s][b]
             moves = act.get("moves") or []
+            if mon.transformed:                         # the copied moves (5 PP each), in their own order
+                for j, mv in enumerate(moves[:4]):
+                    if "pp" in mv:
+                        mon.pp[j] = int(mv["pp"])
+                continue
             if len(moves) > 1 or (moves and "pp" in moves[0] and not MK.is_locked(act)):
                 for j, mv in enumerate(moves[:4]):
                     if "pp" in mv:
@@ -399,6 +478,38 @@ class Tracker:
         # Mega Evolved). Per mon: its species + held item form a Mega pair (vgcjax/battle/init.py build_mon).
         for mon in self.mons[s]:
             mon.can_mega = (not self.mega_used[s]) and self._mega_pair(mon.species, mon.item)
+
+    def _order_own(self, mons):
+        """Register the own brought mons in the request's (PS) order. Lead switch-ins seen before it were registered
+        by name; under Illusion that name is the disguise's, so their battle state moves by slot (actives come first
+        in the request, in slot order) and the records' own refs are remapped by name."""
+        s = self.p
+        old, old_active = self.mons[s], list(self.active[s])
+        self.mons[s], self.names[s] = [], {}
+        for pm in mons[:4]:
+            self._bring_own(pm["ident"].split(": ", 1)[1], pm["details"])
+        for k, ob in enumerate(old_active):
+            if ob >= 0 and k < len(mons) and mons[k].get("active"):
+                src, dst = old[ob], self.mons[s][k]
+                if src.transformed:
+                    dst.species_before, dst.species, dst.pp_before = dst.species, src.species, list(dst.pp)
+                for key in Mon.BATTLE:
+                    v = getattr(src, key)
+                    setattr(dst, key, list(v) if isinstance(v, list) else v)
+                self.active[s][k] = k
+        remap = {ob: self.names[s].get(m.name, ob) for ob, m in enumerate(old)}
+        from vgcjax.battle import events as EV
+        for r in self.records:
+            for col in (2, 3):
+                v = r[col]
+                if v >= 0 and v // 4 == s and not (col == 2 and r[1] in (EV.EV_SIDESTART, EV.EV_SIDEEND)):
+                    r[col] = s * 4 + remap.get(v % 4, v % 4)
+        for r in self.records_str:
+            for key in ("actor", "target"):
+                v = r.get(key)
+                if isinstance(v, int) and v >= 0 and v // 4 == s and not (key == "actor" and r["kind"] in ("SIDESTART", "SIDEEND")):
+                    r[key] = s * 4 + remap.get(v % 4, v % 4)
+        self._own_ordered = True
 
     def _mega_pair(self, species: int, item: int) -> bool:
         mega = self._I.species_mega[species]
@@ -445,6 +556,9 @@ class Tracker:
     def _clear_volatile(self, mon: Mon):
         mon.boosts = [0] * 7
         mon.last_move = 0
+        if mon.transformed:                              # Transform ends with the switch-out / faint
+            mon.transformed = False
+            mon.species, mon.pp = mon.species_before, list(mon.pp_before)
 
     def _apply(self, typ, parts, line):
         I = self._I
@@ -452,8 +566,18 @@ class Tracker:
         if typ in ("switch", "drag"):
             s = self._side_of(parts[1])
             k = self._slot(parts[1])
-            b = self.names[s][parts[1].split(": ", 1)[1]]
+            name = parts[1].split(": ", 1)[1]
+            b = self._own_switch_target(k, name, parts[3]) if s == self.p else self.names[s][name]
+            self.pre_switch[(s, b)] = self.mons[s][b].copy()
             old = self.active[s][k]
+            if k in self.shadow[s]:                      # the hidden real mon of this slot leaves (see below)
+                self.shadow[s].pop(k)
+                old = -1
+            if s == self.o and b == self.active[s][1 - k] and not self.mons[s][b].fainted and (1 - k) not in self.shadow[s]:
+                # an Illusion disguised as the active ally (PS: any non-fainted mon to its right). observe shows
+                # the disguise's row with the switched-in mon's state and hides the real one (08 §4.4); the real
+                # one's lines (its slot) go to a hidden shadow until it leaves or the Illusion ends
+                self.shadow[s][1 - k] = self.mons[s][b].copy()
             if old >= 0 and old != b:
                 om = self.mons[s][old]
                 om.is_active = False
@@ -467,8 +591,7 @@ class Tracker:
             mon.switched_in += 1
             mon.fainted = False
             self._clear_volatile(mon)
-            mon.species = I.species.get(forme_of(species_of_details(parts[2]), self.sheet_species[s][mon.sheet]),
-                                        mon.species)
+            mon.species = self._shown_species(s, mon, parts[2])
             self._hp_from(s, mon, parts[3])
             self._status_from(mon, parts[3])
             if s == self.p:                              # PS swaps the two side.pokemon positions
@@ -478,6 +601,8 @@ class Tracker:
                     po[i], po[j] = po[j], po[i]
             if not self.started:
                 self.started = True
+        elif typ == "replace":
+            self._on_replace(parts)
         elif typ == "swap":
             s = self._side_of(parts[1])
             k = self._slot(parts[1])
@@ -561,11 +686,14 @@ class Tracker:
             a, b_ = self._mon(parts[1]), self._mon(parts[2])
             if a is not None and b_ is not None:
                 a.boosts = list(b_.boosts)
+                if not a.transformed:
+                    a.species_before, a.pp_before = a.species, list(a.pp)
                 a.species = b_.species
+                a.transformed = True
         elif typ == "detailschange":
             mon = self._mon(parts[1])
             if mon is not None:
-                mon.species = I.species.get(species_of_details(parts[2]), mon.species)
+                mon.species = self._shown_species(self._side_of(parts[1]), mon, parts[2])
         elif typ == "-formechange":
             mon = self._mon(parts[1])
             if mon is not None:
@@ -576,7 +704,7 @@ class Tracker:
             for mon in self.mons[s]:
                 mon.can_mega = False
         elif typ == "move":
-            r = self.ref_of(parts[1])
+            r = self.state_ref(parts[1])
             self.last_mover = r
             frm = next((x for x in tags if x.startswith("[from]")), "")
             if r >= 0 and (not frm or "lockedmove" in frm):
@@ -585,48 +713,55 @@ class Tracker:
                 mon.last_move = mid
                 if r // 4 == self.p and not frm and mid in list(self.team["moves"][self.p, mon.sheet]):
                     j = list(self.team["moves"][self.p, mon.sheet]).index(mid)
-                    mon.pp[j] = max(0, mon.pp[j] - 1)
+                    mon.pp[j] = max(0, mon.pp[j] - 1 - self._pressure(parts, tags))
         elif typ == "cant":
             pass
+        elif typ == "-ability" and len(parts) > 2 and P.to_id(parts[2]) == "pressure":
+            r = self.ref_of(parts[1])
+            if r >= 0:
+                self.pressure.add(r)
         elif typ == "-weather":
             w = P.to_id(parts[1])
             if w == "none":
-                self.weather, self.weather_dur = 0, 0
+                self.weather, self.weather_el = 0, 0
             elif "[upkeep]" not in tags:
-                c = I.conds.get(WEATHER_ALIAS.get(w, w), 0)
-                self.weather = c
-                src = self._source(tags)
-                self.weather_dur = self._duration(c, w, src)
+                self.weather, self.weather_el = I.conds.get(WEATHER_ALIAS.get(w, w), 0), 0
+                self._set_source("w", tags)
         elif typ == "-fieldstart":
             k, name = P.from_effect(parts[1])
             c = I.conds.get(name, 0)
             if c:
                 kind = self._cond_kind(c)
-                src = self._source(tags)
                 if kind == "TERRAIN":
-                    self.terrain, self.terrain_dur = c, self._duration(c, name, src)
+                    self.terrain, self.terrain_el = c, 0
+                    self._set_source("t", tags)
                 elif kind == "PW":
-                    self.pw[c] = self._duration(c, name, src)
+                    self.pw[c] = 0
+        elif typ == "-fieldactivate":                    # Fairy Lock: a pseudo-weather shown by -fieldactivate
+            k, name = P.from_effect(parts[1])
+            c = I.conds.get(name, 0)
+            if c and self._cond_kind(c) == "PW":
+                self.pw[c] = 0
         elif typ == "-fieldend":
             k, name = P.from_effect(parts[1])
             c = I.conds.get(name, 0)
             if c == self.terrain:
-                self.terrain, self.terrain_dur = 0, 0
+                self.terrain, self.terrain_el = 0, 0
             self.pw.pop(c, None)
         elif typ == "-sidestart":
             s = 0 if parts[1].startswith("p1") else 1
             k, name = P.from_effect(parts[2])
             c = I.conds.get(name, 0)
             if c and self._cond_kind(c) == "SIDE":
-                src = self.last_mover
-                self.side_cond[s][c] = self._duration(c, name, src)
+                self.side_cond[s][c] = 0
+                self._set_source((s, c), tags)
         elif typ == "-singleturn":
             # Wide Guard / Quick Guard (/ Crafty Shield, Mat Block) are one-turn side conditions shown by '-singleturn'
             k, name = P.from_effect(parts[2])
             c = I.conds.get(name, 0)
             if c and self._cond_kind(c) == "SIDE":
                 s = self._side_of(parts[1])
-                self.side_cond[s][c] = max(int(self._I.cond_duration[c]), 1)
+                self.side_cond[s][c] = 0
                 self._single_turn.add(c)
         elif typ == "-sideend":
             s = 0 if parts[1].startswith("p1") else 1
@@ -641,25 +776,26 @@ class Tracker:
                     for b in self.active[s]:
                         if b >= 0 and self.mons[s][b].fainted:
                             self.mons[s][b].status = I.conds.get("fnt", 0)
-            if self.weather_dur > 0:
-                self.weather_dur -= 1
-            if self.terrain_dur > 0:
-                self.terrain_dur -= 1
+            if self.weather:
+                self.weather_el += 1
+            if self.terrain:
+                self.terrain_el += 1
             for c in list(self.pw):
-                if self.pw[c] > 0:
-                    self.pw[c] -= 1
+                self.pw[c] += 1
+                if self.pw[c] >= int(I.cond_duration[c]) > 0:   # e.g. Fairy Lock ends without a line
+                    self.pw.pop(c)
             for s in range(2):
                 for c in list(self.side_cond[s]):
-                    if self.side_cond[s][c] > 0:
-                        self.side_cond[s][c] -= 1
-                        if self.side_cond[s][c] == 0 and c in self._single_turn:   # ends silently
-                            self.side_cond[s].pop(c)
+                    self.side_cond[s][c] += 1
+                    if c in self._single_turn and self.side_cond[s][c] >= max(int(I.cond_duration[c]), 1):
+                        self.side_cond[s].pop(c)                         # ends silently
         elif typ == "turn":
             self.turn = int(parts[1])
             for s in range(2):
-                for b in self.active[s]:
-                    if b >= 0 and not self.mons[s][b].fainted:
-                        self.mons[s][b].active_turns += 1
+                for k, b in enumerate(self.active[s]):
+                    mon = self.shadow[s].get(k) or (self.mons[s][b] if b >= 0 else None)
+                    if mon is not None and not mon.fainted:
+                        mon.active_turns += 1
             self.last_mover = -1
 
     def _cond_kind(self, c: int) -> str:
@@ -672,31 +808,99 @@ class Tracker:
             return "TERRAIN"
         return ""
 
-    def _source(self, tags) -> int:
-        of = next((x for x in tags if x.startswith("[of]")), "")[5:]
-        return self.ref_of(of) if of else self.last_mover
+    def _pressure(self, parts, tags) -> int:
+        """Extra PP an own move loses to Pressure (PS battle-actions.ts useMove: one per pressure target that is a
+        foe with Pressure; sim/pokemon.ts getMoveTargets): the foes the line targets ([spread] slots, else the
+        target), counted when their Pressure has been shown."""
+        if any(t.startswith("[notarget]") for t in tags):
+            return 0
+        spread = next((t for t in tags if t.startswith("[spread]")), "")
+        foe = "p2" if self.p == 0 else "p1"
+        if spread:
+            idents = [f"{x.strip()}" for x in spread[8:].split(",") if x.strip().startswith(foe)]
+            refs = [self.o * 4 + self.active[self.o]["ab".index(x[2])] for x in idents if len(x) > 2 and x[2] in "ab"]
+        else:
+            tgt = parts[3] if len(parts) > 3 else ""
+            refs = [self.ref_of(tgt)] if tgt.startswith(foe) else []
+        return sum(1 for r in refs if r >= 0 and r in self.pressure)
 
-    def _known_item(self, ref: int) -> int:
-        """The item a ref is known to hold: own side exactly (request), the opponent's only once revealed."""
-        if ref < 0:
-            return 0
-        s, b = ref // 4, ref % 4
-        if b >= len(self.mons[s]):
-            return 0
-        mon = self.mons[s][b]
+    def _set_source(self, key, tags):
+        """The effect's source (08 §4.4): the [of] mon of the start line, else the user of the last |move| line; with
+        the own source's item at that moment (whether it set the effect with an extender)."""
+        of = next((x for x in tags if x.startswith("[of]")), "")[5:].strip()
+        src = self.state_ref(of) if of else self.last_mover
+        item = 0
+        if src >= 0 and src // 4 == self.p and src % 4 < len(self.mons[self.p]):
+            mon = self.mons[self.p][src % 4]
+            item = mon.item
+            if not self._own_ordered and mon.sheet >= 0:     # lead switch-ins, before the first request
+                item = int(self.team["item"][self.p, mon.sheet])
+        self.src[key] = (src, item)
+
+    def _known_item(self, src: int, own_item: int):
+        """The source's item as the observer knows it (None: unknown): own mons exactly (at the start line), the
+        opponent's sheet item with open sheets, or once revealed in battle (revealed.py, closed sheets)."""
+        if src < 0:
+            return None
+        s, b = src // 4, src % 4
         if s == self.p:
-            return mon.item
+            return own_item
+        if b >= len(self.mons[s]) or self.mons[s][b].sheet < 0:
+            return None
+        sh = self.mons[s][b].sheet
         if not self.closed:
-            return int(self.team["item"][s, mon.sheet])
+            return int(self.team["item"][s, sh])
         rv = self.revealed()
-        return int(rv["item"][s, mon.sheet]) if rv is not None else 0
+        it = int(rv["item"][s, sh]) if rv is not None else 0
+        return it or None
 
-    def _duration(self, c: int, name: str, src: int) -> int:
-        d = int(self._I.cond_duration[c]) if c < len(self._I.cond_duration) else 0
-        ext = EXTENDERS.get(name)
-        if ext and d and self._known_item(src) == self._I.items.get(ext, -1):
-            d = 8
-        return d
+    def counter(self, c: int, elapsed: int, key=None) -> int:
+        """Turns left as observe shows a timed effect to this observer (08 §4.4): the true remainder D - elapsed
+        when it knows the source's item (D = 8 with the matching extender, else base), else the default countdown
+        base - elapsed while the base duration runs, then 8 - elapsed; 0 for an effect without a duration."""
+        base = int(self._I.cond_duration[c]) if 0 < c < len(self._I.cond_duration) else 0
+        if base <= 0:
+            return 0
+        src, own_item = self.src.get(key, (-1, 0))
+        item = self._known_item(src, own_item)
+        if item is not None:
+            ext = EXTENDER.get(self._I.ids.CONDITIONS[c])
+            d = EXTENDED if ext and item == self._I.items.get(ext, -1) else base
+            return max(d - elapsed, 0)
+        return base - elapsed if elapsed < base else max(EXTENDED - elapsed, 0)
+
+    def _shown_species(self, s: int, mon: Mon, details: str) -> int:
+        """Species of a details line: the opponent's as shown (Greninja-Bond reads 'Greninja': 08 §4.4); the own
+        side's true forme (the sheet's, when PS names only its base species)."""
+        sp = species_of_details(details)
+        if s == self.p:
+            sp = forme_of(sp, self.sheet_species[s][mon.sheet])
+        return self._I.species.get(sp, mon.species)
+
+    def _on_replace(self, parts):
+        """'|replace|pNx: Zoroark|details': Illusion ended. Opponent: the battle state shown on the disguise's row
+        moves to the Zoroark's own row (registered by feed), and the disguise reverts to what it was before that
+        switch-in (unrevealed if it had never been seen itself). Own side: names / slots already follow the Zoroark."""
+        s = self._side_of(parts[1])
+        k = self._slot(parts[1])
+        name = parts[1].split(": ", 1)[1]
+        nb = self.names[s].get(name)
+        if s == self.p or nb is None or k < 0:
+            return
+        ob = self.active[s][k]
+        if ob < 0 or ob == nb:
+            return
+        shown, real = self.mons[s][ob], self.mons[s][nb]
+        for key in Mon.BATTLE:
+            v = getattr(shown, key)
+            setattr(real, key, list(v) if isinstance(v, list) else v)
+        real.species = self._shown_species(s, real, parts[2])
+        shadow = self.shadow[s].pop(1 - k, None)          # the real disguise is active in the other slot
+        before = shadow or self.pre_switch.get((s, ob))
+        if before is not None:
+            self.mons[s][ob] = before
+            before.is_active = shadow is not None
+        self.active[s][k] = nb
 
     # ------------------------------------------------------------------ Bo1 reveals (engine reducer)
     def fold_reveals(self):
@@ -764,27 +968,27 @@ class Tracker:
                 m.pp[s, b] = mon.pp
                 m.move_ids[s, b] = self.team["moves"][s, mon.sheet]
                 m.previously_switched_in[s, b] = min(mon.switched_in, 127)
-            sd.active[s] = self.active[s]
+            sd.active[s] = [-1 if k in self.shadow[s] else b for k, b in enumerate(self.active[s])]
             sd.ps_order[s] = self.ps_order[s]
             sd.pokemon_left[s] = self.pokemon_left[s]
             sd.total_fainted[s] = self.total_fainted[s]
             sd.mega_used[s] = self.mega_used[s]
             bits = 0
             ids = self._I.ids
-            for c, d in self.side_cond[s].items():
+            for c, el in self.side_cond[s].items():
                 k = c - ids.SIDE_BASE
                 bits |= 1 << k
-                sd.side_cond_state[s, k, 0] = d
+                sd.side_cond_state[s, k, 0] = self.counter(c, el, (s, c))  # side_cond_ext 0: shown as is
             sd.side_cond_bits[s] = bits
         f.weather[...] = self.weather
-        f.weather_state[0] = self.weather_dur
+        f.weather_state[0] = self.counter(self.weather, self.weather_el, "w") if self.weather else 0
         f.terrain[...] = self.terrain
-        f.terrain_state[0] = self.terrain_dur
+        f.terrain_state[0] = self.counter(self.terrain, self.terrain_el, "t") if self.terrain else 0
         bits = 0
-        for c, d in self.pw.items():
+        for c, el in self.pw.items():
             k = c - self._I.ids.PW_BASE
             bits |= 1 << k
-            f.pw_state[k, 0] = d
+            f.pw_state[k, 0] = max(int(self._I.cond_duration[c]) - el, 0)   # constant durationCallbacks: exact
         f.pw_bits[...] = bits
         ev = st.events
         if "events_buf" in extra:
@@ -802,6 +1006,40 @@ class Tracker:
         st = self._fill_events({}, len(self.records))
         st["events_rev"] = self.rev
         return self._as_state(st)
+
+    def board(self, step_start: int = 0):
+        """The public engine board Bo1 belief updates read (vgcjax/agent/tracker.py belief_step; arena/policy/belief.py):
+        state() plus the per-mon fields the damage calculator and action speed read that observe does not: species
+        types and weight, started actives, the own side's base ability / nature / SPs / max PP (exact, from the
+        request and the uploaded team). The opponent's hidden fields stay placeholders: belief_step's public_board
+        replaces them with the belief's MAP set before any likelihood. events.step_start = the record count at the
+        previous decision (the records since then are the decision's evidence)."""
+        st = self.state()
+        I = self._I
+        m = st.mons
+        for s in range(2):
+            for b, mon in enumerate(self.mons[s][:4]):
+                m.types[s, b] = I.species_types[mon.species]
+                m.weight_hg[s, b] = I.species_weight_hg[mon.species]
+                m.is_started[s, b] = mon.is_active
+                m.base_species[s, b] = self.team["species"][s, mon.sheet] if mon.sheet >= 0 else mon.species
+                if s == self.p:
+                    m.base_ability[s, b] = mon.base_ability or mon.ability
+                    m.ability_state_of[s, b] = mon.ability
+                    if mon.sheet >= 0:
+                        m.nature[s, b] = self.team["nature"][s, mon.sheet]
+                        m.sp[s, b] = self.team["sp"][s, mon.sheet]
+                    mv = m.move_ids[s, b].astype(np.int64)
+                    m.maxpp[s, b] = np.where(mv > 0, I.move_pp[mv], 0)
+        st.events.step_start[...] = step_start
+        return st
+
+    def push_board(self):
+        """Keep the board of this decision point (every request, wait included: a training decision state either
+        way) for the belief updates; agent.py consumes them in order."""
+        n = len(self.records)
+        self.boards.append((self.board(self._board_count), n))
+        self._board_count = n
 
     # ------------------------------------------------------------------ masks / choices
     def brought_of_pos(self) -> list[int]:

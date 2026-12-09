@@ -60,7 +60,10 @@ def is_ckpt(name: str) -> bool:
 
 
 def ckpt_player(spec: str) -> str:
-    """The rating identity of a checkpoint spec, ckpt:<run>/<update> (the name arena/policy/agent.py gives it)."""
+    """The rating identity of a checkpoint spec, ckpt:<run>/<update> (the name arena/policy/agent.py gives it); a
+    '+reveals' suffix (the reveals-only Bo1 belief) is kept in the name."""
+    if spec.endswith("+reveals"):
+        return ckpt_player(spec[: -len("+reveals")]) + "+reveals"
     if spec.startswith("random:"):
         parts = spec.split(":")[1:]
         d, depth = parts[0].split("x")

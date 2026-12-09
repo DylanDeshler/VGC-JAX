@@ -35,7 +35,7 @@ from vgcjax.battle import state as S
 from vgcjax.env import actions as A
 from vgcjax.env.api import StepOut
 from vgcjax.env.autoreset import AutoResetEnv, EnvState, EpisodeStats
-from vgcjax.env.obs import Obs
+from vgcjax.env.obs import Obs, apparent_species
 
 from train import belief_obs as BO
 from train import teams as TM
@@ -76,7 +76,9 @@ class RealEnv(AutoResetEnv):
 
     # ---- Bo1 beliefs
     def _init_beliefs(self, st):
-        sp = st.team.species.astype(I32)
+        # the opponent's species as team preview shows them (apparent: Greninja-Bond reads Greninja); the true forme
+        # would leak hidden information and has no prior skeletons of its own
+        sp = apparent_species(st.team.species.astype(I32))
         return jax.vmap(lambda p: BL.init(self.pri, sp[1 - p]))(jnp.arange(2))
 
     def _bobs(self, obs, bel):
@@ -266,6 +268,7 @@ class MockEnv:
         if self.pri is not None:          # closed sheets: opponent rows keep species + gender; known-bits column
             keep = jnp.zeros(11, bool).at[0].set(True).at[4].set(True).at[9].set(True).at[10].set(True)
             sheet = sheet.at[1].set(jnp.where(keep[None, :], sheet[1], 0))
+            sheet = sheet.at[1, :, 0].set(apparent_species(sheet[1, :, 0]).astype(I16))   # '|poke|' species
             known = jnp.stack([jnp.full(6, 63), jnp.zeros(6)]).astype(I16)[..., None]
             sheet = jnp.concatenate([sheet, known], -1)
         base = self.base[t.species[p].astype(I32)]                                          # [6,6]
@@ -284,7 +287,9 @@ class MockEnv:
                 mx = jnp.where(k == 0, ms.maxhp[s, b], 100.0)
                 row = jnp.concatenate([jnp.stack([jnp.ones((), F32), sh_i.astype(F32), pos.astype(F32), hp,
                                                   jnp.zeros(()), mx, jnp.zeros(()), (~alive[s, b]).astype(F32),
-                                                  t.species[s, sh_i].astype(F32), t.item[s, sh_i].astype(F32),
+                                                  (t.species[s, sh_i] if k == 0 else
+                                                   apparent_species(t.species[s, sh_i])).astype(F32),
+                                                  t.item[s, sh_i].astype(F32),
                                                   t.ability[s, sh_i].astype(F32), ms.last_move[s, b].astype(F32),
                                                   jnp.zeros(())]),
                                        jnp.zeros(7), jnp.stack([self._can_mega(ms, s)[b].astype(F32),
@@ -308,7 +313,7 @@ class MockEnv:
                  masks_slot=mk["slot"][p], masks_pair=mk["pair_ok"][p], masks_preview=mk["preview"][p])
         if self.pri is None:
             return ob
-        return BO.BObs(obs=ob, bel=BO.prior_obs(self.pri, t.species[o].astype(I32)))
+        return BO.BObs(obs=ob, bel=BO.prior_obs(self.pri, apparent_species(t.species[o].astype(I32))))
 
     def outcome(self, ms):
         sh = self.shaping(ms)

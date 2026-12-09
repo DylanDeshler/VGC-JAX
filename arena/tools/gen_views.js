@@ -3,11 +3,11 @@
 /**
  * Oracle battles for the policy client's differential test (arena/policy, arena/tools/diff_obs.py).
  *
- *   PS_ROOT=../ps-server node arena/tools/gen_views.js --n 20 --seed 1 [--pool md_v1] [--legal 1] [--snap 1]
- *       [--policy random] --out FILE.jsonl
+ *   PS_ROOT=../ps-server node arena/tools/gen_views.js --n 20 --seed 1 [--pool md_v1[,probe_v1]] [--focus probe_v1]
+ *       [--legal 1] [--snap 1] [--policy random] --out FILE.jsonl
  *
- * Teams come from the arena pool (arena/teams/<pool>.jsonl, two distinct teams per battle, drawn with the oracle's
- * HarnessRNG). The battle runs in-process on the pinned PS through oracle/lib/trace.js newBattle (the conformance
+ * Teams come from the arena pools (arena/teams/<pool>.jsonl, comma-separated pools are concatenated; two distinct
+ * teams per battle, drawn with the oracle's HarnessRNG; --focus: p1's team from that pool). The battle runs in-process on the pinned PS through oracle/lib/trace.js newBattle (the conformance
  * oracle's instrumented battle); choices come from oracle/lib/policy.js. One JSON line per battle:
  *   {seed, teams: [packed, packed], team_sets, winner, decisions: [{k, turn, phase, requests: [r1, r2],
  *    log: [omniscient protocol lines since the previous decision, |split| blocks included],
@@ -40,8 +40,10 @@ function parseArgs(argv) {
 function main() {
 	const a = parseArgs(process.argv.slice(2));
 	const n = Number(a.n || 10); const S = String(a.seed || '1');
-	const pool = fs.readFileSync(path.join(__dirname, '..', 'teams', `${a.pool || 'md_v1'}.jsonl`), 'utf8')
-		.split('\n').filter(Boolean).map(l => JSON.parse(l));
+	const readPool = names => names.split(',').flatMap(nm => fs.readFileSync(path.join(__dirname, '..', 'teams', `${nm}.jsonl`), 'utf8')
+		.split('\n').filter(Boolean).map(l => JSON.parse(l)));
+	const pool = readPool(a.pool || 'md_v1');
+	const focus = a.focus ? readPool(a.focus) : null;   // --focus POOL: p1's team from POOL, p2's from --pool
 	const legalOn = a.legal === '1' || a.legal === 'true';
 	const snapOn = a.snap === undefined || a.snap === '1' || a.snap === 'true';
 	const support = legalOn ? require(path.join(ORACLE, 'support')) : null;
@@ -50,8 +52,15 @@ function main() {
 	for (let i = 0; i < n; i++) {
 		const sd = seeds.battleSeeds('arena-views-' + S, i);
 		const trng = new T.HarnessRNG(sd.teamSeed);
-		const i0 = trng.int(pool.length); let i1 = trng.int(pool.length - 1); if (i1 >= i0) i1++;
-		const packed = [pool[i0].packed, pool[i1].packed];
+		let packed;
+		if (focus) {
+			const t0 = focus[trng.int(focus.length)].packed;
+			const rest = pool.filter(x => x.packed !== t0);
+			packed = [t0, rest[trng.int(rest.length)].packed];
+		} else {
+			const i0 = trng.int(pool.length); let i1 = trng.int(pool.length - 1); if (i1 >= i0) i1++;
+			packed = [pool[i0].packed, pool[i1].packed];
+		}
 		const teams = packed.map(p => Teams.unpack(p));
 		for (const t of teams) for (const s of t) if (!s.gender) s.gender = 'M';   // never let PS draw a gender (genderless species ignore it)
 		const { battle } = tr.newBattle({ seed: sd.psSeed });

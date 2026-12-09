@@ -91,6 +91,11 @@ class Sides:
     mega_used: jax.Array           # bool[2]
     side_cond_bits: jax.Array      # u32[2]   bit k = SIDE_BASE + k
     side_cond_state: jax.Array     # i16[2,NSC,4] duration, layers, seq, extra
+    side_cond_ext: jax.Array       # i8[2,NSC] durationCallback result - the condition's base duration, set when the
+                                   #     condition is added (Light Clay +3). Not PS state (the projection ignores it):
+                                   #     only env/obs.py reads it, to show the default-duration countdown (08 §4)
+    side_cond_src: jax.Array       # i8[2,NSC] the source ref (side*4+b, -1 none) at add time: obs-only, whether the
+                                   #     observer knows the source's item (08 §4.4)
     slot_cond_bits: jax.Array      # u32[2,2]
     slot_cond_state: jax.Array     # i16[2,2,NSL,6]
     mh_pend: jax.Array             # i16[2,7] Mirror Herb onFoeAfterBoost boosts pending for side s's holders (effects/
@@ -182,6 +187,9 @@ class Field:
     terrain_state: jax.Array       # i16[3]
     pw_bits: jax.Array             # u32
     pw_state: jax.Array            # i16[NPW,3]
+    dur_ext: jax.Array             # i8[2] weather, terrain: durationCallback result - base duration when set (Heat
+                                   #     Rock / Terrain Extender +3); obs-only like Sides.side_cond_ext
+    dur_src: jax.Array             # i8[2] weather, terrain: source ref when set (-1 none); obs-only
 
 
 @struct.dataclass
@@ -469,9 +477,10 @@ def empty_state(team: Team) -> State:
                   active=_z((2, 2), I8, -1), pokemon_left=_z(2, I8, 6), total_fainted=_z(2, I8),
                   fainted_this_turn=_z(2, bool), fainted_last_turn=_z(2, bool), mega_used=_z(2, bool),
                   side_cond_bits=_z(2, U32), side_cond_state=_z((2, NSC, 4), I16), slot_cond_bits=_z((2, 2), U32),
+                  side_cond_ext=_z((2, NSC), I8), side_cond_src=_z((2, NSC), I8, -1),
                   slot_cond_state=_z((2, 2, NSL, 6), I16), mh_pend=_z((2, 7), I16), mh_pos=_z((2, 7), I8))
     field = Field(weather=_z((), I16), weather_state=_z(3, I16), terrain=_z((), I16), terrain_state=_z(3, I16),
-                  pw_bits=_z((), U32), pw_state=_z((NPW, 3), I16))
+                  pw_bits=_z((), U32), pw_state=_z((NPW, 3), I16), dur_ext=_z(2, I8), dur_src=_z(2, I8, -1))
     return State(meta=meta, team=team, sides=sides, mons=empty_mons(), field=field, queue=empty_queue(),
                  scratch=empty_scratch(), events=Events(buf=_z((NE, 8), I16), count=_z((), I32), step_start=_z((), I32),
                                                        last_move=_z((), I32, -1), alias=_z(8, I8, -1),

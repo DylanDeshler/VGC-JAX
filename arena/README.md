@@ -23,7 +23,7 @@ every client is pointed at it explicitly.
 | `ladder.py`, `ladder.json` | the reference ladder (anchors + frozen checkpoint rungs, fixed ratings, versioned), `promote`, `ladder [--check]` |
 | `ladder_smoke.json`, `results_ladder_smoke.jsonl` | the ladder smoke record (a mock checkpoint promoted as a rung) |
 | `../train/arena_hook.py` | the trainer's background rating (`pilot_ppo.py --arena_every`) |
-| `tools/` | `gen_views.js` (oracle battles: logs, requests, snapshots, legal pairs), `diff_obs.py` (differential validation), `make_fixture.py` (unit-test fixture) |
+| `tools/` | `gen_views.js` (oracle battles: logs, requests, snapshots, legal pairs), `diff_obs.py` (observation differential validation), `belief_parity.py` (Bo1 belief parity), `probe_belief_compile.py` (belief step compile cost), `build_probe_pool.py` (`teams/probe_v1.jsonl`: Illusion / extender / Greninja-Bond sheets), `make_fixture.py` (unit-test fixture) |
 | `results_smoke.jsonl` | phase 2 smoke record (random and mock-trained policies vs anchors) |
 
 ## Setup
@@ -142,8 +142,9 @@ choosing them adaptively (see "Reference ladder"), appends the rows to `--out` (
 checkpoint with every ladder rating held fixed (`elo.fit_with_fixed`; all its games in the file, or `--session-only`).
 With `--anchors` / `--opponents` it plays `--games` games against each listed opponent instead (the phase 2
 behaviour). The player identity is `ckpt:<run dir name>/<update>`. The checkpoint's process runs under
-`scripts/memguard.sh` on macOS (`ARENA_MEM_CAP_GB`, default 10; it peaks at about 0.6 GB; elsewhere only with
-`ARENA_MEMGUARD=1`, the guard is macOS-only) and compiles only `observe`, the reveal fold, the belief reveal update and
+`scripts/memguard.sh` on macOS (`ARENA_MEM_CAP_GB`, default 10; it peaks at about 5 GB while compiling the Bo1 belief
+step; elsewhere only with `ARENA_MEMGUARD=1`, the guard is macOS-only) and compiles `observe`, the reveal fold, the
+belief step (fastcalc's event chain, action speed, the belief maths: 7.7 s lower + 22 s compile, 4.2 GB on CPU) and
 the policy forward pass, never the engine step.
 
 **How a decision is made** (`runners/policy_runner.py`): pikapro's `ShowdownClient` (login, challenges, request ids,
@@ -156,31 +157,61 @@ reveals folded by the engine's own `vgcjax/battle/revealed.py`. `observe` then r
 (`policy/masks.py`) feed the Obs; before sending, their legal joint actions (via `vgcjax/interop/ps_choice.py`
 `to_ps_choice`) are compared with `player.js` legalOptions of the same request (`mask_mismatch`); a mismatch with an
 illegal pick, an illegal pick, an exception or a rejected choice sends a random legal choice instead (`fallbacks`).
-Bo1 checkpoints get their belief (`vgcjax/agent/belief.py`) from the set priors plus every public reveal.
+Bo1 checkpoints get the trainer's belief: `policy/belief.py` runs `vgcjax/agent/tracker.py` belief_step exactly as
+train/envs.py RealEnv does (fast=True, fallback=False, the run's belief_taken / dealt / speed budgets) at every
+`|request|` (wait included) on the public board `Tracker.board` rebuilds (own side exact from the request and the
+uploaded team; opponent public state, hidden fields left to belief_step's public_board) and the PublicEvents in
+between: reveals plus damage-taken / damage-dealt / speed-order likelihoods. A `<spec>+reveals` player keeps the
+earlier reveals-only belief (comparison runs); the runner prints a per-game `belief_summary` line to stderr.
 
-**Differential validation** (`tools/diff_obs.py` on `tools/gen_views.js` battles: oracle battles on the md_v1 pool,
-the pinned PS, uniform-random legal choices). At every decision of each side, the tracker's observation (fed that
-side's view of the protocol and its request) is compared with the engine's `observe` of `from_ps_snapshot` of PS's
-omniscient state. 200 battles (seed 11), 4852 decisions: 4641 exactly equal; the reducer equals protocol.js on all
-48112 records; the request masks equal PS's acceptance-enumerated legal pairs (`support.js` legalForBattle) at 4451
-of 4452 decisions. Every remaining difference is information the client cannot have, or a gap of the reference:
+**Differential validation** (`tools/diff_obs.py` on `tools/gen_views.js` battles, the pinned PS, uniform-random legal
+choices). At every decision of each side, the tracker's observation (fed that side's view of the protocol and its
+request) is compared with the engine's `observe` of `from_ps_snapshot` of PS's omniscient state, under the
+observation contract of docs/design/08-rl-interface.md §4.4 (per-observer duration counters, details species,
+Illusion). Two sets of 200 battles: md_v1 (seed 11) and probe (seed 12, `--pool md_v1 --focus probe_v1`: p1 always
+brings a sheet with Zoroark-Hisui / a weather rock / Terrain Extender / Light Clay / Greninja-Bond; 61 battles with
+Illusion, 34 with a `|replace|`, 16 with a screen past its base duration, 12 with Greninja-Bond).
 
-| field | decisions | why |
+| set | decisions | exactly equal (anchors tracker -> this one) | masks vs PS acceptance | reducer vs protocol.js |
+|---|---|---|---|---|
+| md_v1 | 4852 | 4754 -> 4820 | 4452 / 4452 | 48112 records, 0 bad |
+| probe | 5093 | 3783 -> 4841 | 4693 / 4693 | 51532 records, 0 bad |
+
+What remains is information the client cannot have, or a gap of the reference:
+
+| field | decisions (md / probe) | why |
 |---|---|---|
-| sheet / mon species (opponent) | 114 / 81 | Greninja-Bond: PS shows "Greninja" at team preview and switch-in (hidden ability forme) |
-| side auroraveil turns (opponent) | 69 | an unrevealed Light Clay: 8 turns, the client assumes 5 (the engine's observation leaks the duration) |
-| masks_slot / meta must_act | 32 / 31 | reference gap: `from_ps_snapshot` imports no volatiles (choice lock, recharge, encore), so the reference mask is too wide; the tracker's masks equal PS acceptance in 31 of the 32 |
-| masks vs PS acceptance | 1 | a real hidden trap (Gengar-Mega's Shadow Tag): the request says `maybeTrapped`, the client offers switches as `player.js` does; PS answers `[Unavailable choice]` and an updated request |
-| own pp | 1 | a benched mon's PP tracked from the protocol is one off (unexplained, 1 of 4852) |
+| masks_slot / meta must_act | 31+31 / 91+91 | reference gap: `from_ps_snapshot` imports no volatiles (choice lock, recharge, encore), so its mask is too wide; the tracker's masks equal PS acceptance |
+| opponent mon rows (hp, slot, active turns, last move, fainted, ...) and sheet revealed / brought | 0 / at most 122 (Illusion battles: 1371 of 1493 decisions exact) | hidden information under Illusion: a disguised Zoroark that leaves the field unrevealed (the engine hides the benched disguised mon and shows the real teammate again; the client cannot tell it was a disguise), a Zoroark disguised again after it was revealed, and an Illusion copying the active ally where the client guesses the newcomer is the disguise |
+| own stats | 0 / 47 | engine leak: an own Ditto transformed into an opponent shows the opponent's hidden stats (PS requests show the untransformed stats) |
+| own pp | 1 / 4 to 8 | PP tracked from the protocol for benched mons (Pressure is counted once shown) |
+| weather turns | 0 / 2 | reference gap: Trick moved the Damp Rock off the setter, so `from_ps_snapshot` cannot tell the rain was extended |
+| side mega_used | 0 / 2 | reference fill-in: a Ditto transformed into a Mega forme reads as a Mega |
 
-The reference also needed two fill-ins `from_ps_snapshot` lacks (side conditions from the snapshot JSON, `mega_used`
-from a side's Mega forme). Not validated by the differential test: the effect-id space of event records (the
-reference events are the tracker's own encoding mapped to true refs; names round-trip through
+The hidden-trap decision: a `maybeTrapped` request masks switches, as the engine masks a hidden trap (in these
+battles every maybeTrapped request was a real trap). Not validated by the differential test: the effect-id space of
+event records (the reference events are the tracker's own encoding mapped to true refs; names round-trip through
 `harness/events.py` engine_events, but where a name exists in several spaces, e.g. `protect` as a move and a
-condition, the space follows PS's printed prefix, which matches the engine's emit sites that mirror PS's effect type
-and is unverified elsewhere), open-sheet play (no `|showteam|` in oracle battles: anchors never accept OTS), Illusion,
-Pressure's extra PP. `tests/unit/test_arena_policy.py` pins the reducer, masks and observation on a fixture of these
-battles.
+condition, the space follows PS's printed prefix), and open-sheet play (no `|showteam|` in oracle battles).
+`tests/unit/test_arena_policy.py` pins the reducer, masks and observation on a fixture of 14 of these battles
+(including extended screens, Greninja-Bond and ended Illusions).
+
+**Bo1 belief parity** (`tools/belief_parity.py`, same battles). At every decision point of each side, the client's
+chain (belief_step on `Tracker.board`s, belief from the `|poke|` species) is compared with a reference chain run
+on the engine states of PS's snapshots (`from_ps_snapshot`, the PublicEvents ring with true refs; belief from the
+apparent sheet species as train/envs.py). md_v1: 5370 / 5370 steps identical (skeleton posteriors and SP marginals
+within 1e-5); probe: 5564 / 5622 (the rest in Illusion and transformed-Ditto battles, where the boards differ as
+above). The likelihoods moved the belief beyond the reveals at 2616 / 2731 steps; a dropped update (Belief.overflow,
+the trainer's 1/1/1 budget, sticky per battle) is flagged at 40 % of steps in both chains. Neither chain has
+volatiles (`from_ps_snapshot` imports none), which the trainer's engine states have. Sharpness over the opponent's
+revealed slots (md_v1; client = reference to 3 decimals):
+
+| turn | 1 | 3 | 5 | 8 | 12 | 20 |
+|---|---|---|---|---|---|---|
+| skeleton entropy, belief_step | 1.905 | 1.462 | 1.329 | 1.180 | 1.019 | 0.722 |
+| skeleton entropy, reveals only | 1.909 | 1.473 | 1.343 | 1.208 | 1.059 | 0.792 |
+| mean SP std, belief_step | 7.15 | 7.12 | 7.05 | 7.00 | 6.87 | 6.89 |
+| mean SP std, reveals only | 7.17 | 7.20 | 7.18 | 7.21 | 7.15 | 7.86 |
 
 **Smoke record** (`results_smoke.jsonl`, pool md_v1, 20 games per anchor per run, 0 invalid / unavailable /
 fallbacks / unknown lines; 9 mask mismatches in the first random run, before the `maybeTrapped` / Struggle switch fix,
@@ -194,6 +225,20 @@ none since):
 The mock env's per-player observation has exactly the real engine's shapes and dtypes (checked with `eval_shape`), so
 the mock checkpoint loads into the real-obs model; its training dynamics are not the game's (it learned "hit live foes
 with high-power moves", which already beats the random and max-base-power anchors).
+
+**Belief games** (10 games per anchor per player, pool md_v1, local server; 0 invalid / unavailable / fallbacks /
+mask mismatches / unknown lines in all 160 games). `mock_run/150` is a fresh `pilot_ppo.py --recipe=mock`
+(150 updates, Bo1); the mock env never updates its belief, so this checkpoint never trained with likelihood updates.
+
+| player | Elo | SE | vs pikapro-random / pokeenv-mbp / pikapro-mbp / pikapro-sh | final skeleton entropy | final SP std | overflow |
+|---|---|---|---|---|---|---|
+| ckpt:random-d64x2-s0 (belief_step) | 1082 | 78 | 0.6 / 0.2 / 0.1 / 0.0 | 1.73 | 7.19 | 0.41 |
+| ckpt:random-d64x2-s0+reveals | 919 | 92 | 0.5 / 0.0 / 0.0 / 0.0 | 1.64 | 7.18 | 0 |
+| ckpt:mock_run/150 (belief_step) | 1395 | 65 | 0.8 / 0.5 / 0.7 / 0.0 | 1.61 | 6.87 | 0.47 |
+| ckpt:mock_run/150+reveals | 1468 | 65 | 0.9 / 0.6 / 0.5 / 0.3 | 1.65 | 7.23 | 0 |
+
+The Elo differences are within the standard errors. In a game of 5 to 7 turns the likelihoods mostly narrow the SP
+marginals; the skeleton entropy is about the same as with reveals only.
 
 ## Reference ladder
 
@@ -324,17 +369,12 @@ seed 0; `mock_b` = 300 updates, seed 1.
   13.6 GB (other jobs on the machine; the runner itself peaked at 0.4 GB). The other side then waited out the block
   timeout. `play_block` now stops 30 s after one side exits.
 
-
 ## What remains
 
-- **Bo1 belief likelihoods client-side.** The client's belief applies reveals only; the trainer's belief_step also
-  folds damage-taken / damage-dealt / speed-order likelihoods computed on full engine boards (agent/fastcalc.py),
-  which needs a public board rich enough for the calculator (volatiles, abilities, items, stat stages) and a compile
-  of the fast calculator. Until then a Bo1 checkpoint plays with a blunter belief than it trained with.
 - **Phase 3: VGC-Bench BC checkpoint** as a stronger anchor (its own venv with torch, port of its player).
 - **Running on a training box** (GPU or CPU): Node >= 22; the `ps-server` copy (built `oracle/ps` rsynced, or
   `python -m arena.server start` copies it from a built `oracle/ps`); the three venvs (pikapro, pokeenv, policy; Setup
   above; `ARENA_VENVS`); `python -m arena.server start` once; the ladder file and, if it has rungs, the store
   directories (`ARENA_LADDER_STORE`). `scripts/memguard.sh` is macOS-only: on Linux the policy runner runs unguarded
-  unless `ARENA_MEMGUARD=1` (it peaks at about 0.6 GB). Each rating uses a CPU core per side plus the server, about
+  unless `ARENA_MEMGUARD=1` (it peaks at about 5 GB with a Bo1 belief checkpoint). Each rating uses a CPU core per side plus the server, about
   0.5-1 s per game (60 games about a minute), never the GPU.

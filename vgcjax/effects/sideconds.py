@@ -135,6 +135,13 @@ def add_side_condition(st, dex, rng, side, c, on, source=-1, source_effect=-1):
     hc3, st, rng = CO.single_event(ids.HOOK_START, e, st, dex, rng, hc3, add, prefix=ids.PFX_SIDE, effect_range=CO.narrow(CO.SIDE_RANGE, c))
     started = (hc3.ret_t == RS.UNDEF) | RS.truthy((hc3.ret_t, hc3.ret_v))
     st = CO.set_side(st, side, c, False, jnp.zeros(4, I16), add & ~started)
+    sd = st.sides                                           # obs-only: the extension over the base duration
+    k = c - ids.SIDE_BASE
+    ext = (dur - dex.cond_duration[c].astype(I32)).astype(sd.side_cond_ext.dtype)
+    src = jnp.asarray(source).astype(sd.side_cond_src.dtype)
+    st = st.replace(sides=sd.replace(side_cond_ext=sd.side_cond_ext.at[side, k].set(
+        jnp.where(add & started, ext, sd.side_cond_ext[side, k])), side_cond_src=sd.side_cond_src.at[side, k].set(
+        jnp.where(add & started, src, sd.side_cond_src[side, k]))))
     res = RS.where(restart, r_restart, RS.where(add & started, RS.R(RS.BOOL, 1), RS.R(RS.BOOL, 0)))
     return st, rng, res
 

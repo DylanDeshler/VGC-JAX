@@ -96,6 +96,10 @@ def set_terrain(st, dex, rng, c, on, source=-1, source_effect=-1):
     f = st.field
     st = st.replace(field=f.replace(terrain=jnp.where(go & ~started, prev_t, f.terrain),
                                     terrain_state=jnp.where(go & ~started, prev_s, f.terrain_state)))
+    f = st.field                                            # obs-only: the extension over the base duration
+    st = st.replace(field=f.replace(dur_ext=jnp.where(go & started, f.dur_ext.at[1].set(
+        (dur - dex.cond_duration[c].astype(I32)).astype(f.dur_ext.dtype)), f.dur_ext),
+        dur_src=jnp.where(go & started, f.dur_src.at[1].set(jnp.asarray(source).astype(f.dur_src.dtype)), f.dur_src)))
     from vgcjax.effects import items as IT                  # eachEvent('TerrainChange', sourceEffect): the seeds
     st, rng = IT.terrain_change(st, dex, rng, go & started)
     return st, rng, RS.where(go & started, RS.R(RS.BOOL, 1), RS.R(RS.BOOL, 0))
