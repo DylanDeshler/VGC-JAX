@@ -288,7 +288,8 @@ def promote(spec: str, ladder: str | None = None, store: str | None = None, game
             out: str = anchors.RESULTS, work: str | None = None, force: bool = False, dry_run: bool = False,
             verbose: bool = True, play=None) -> dict:
     """Freeze ``spec`` (run:<dir>@<u>) into the store, play its frozen copy against the ``k_refs`` references nearest
-    its estimated rating (``games`` each, both seats, the fixed pool), fit it with every ladder rating held fixed and,
+    its estimated rating (``games`` each, both seats, the fixed pool; games the frozen copy already played against a
+    reference count towards them, so a rerun with other thresholds plays nothing new), fit it with every ladder rating held fixed and,
     if it passes ``promotion_check`` (or ``force``), add it to the ladder as a new rung.
 
     The estimate is ``estimate``, else the fit of the original spec's games in ``out``, else of the frozen copy's,
@@ -315,11 +316,14 @@ def promote(spec: str, ladder: str | None = None, store: str | None = None, game
     refs = lad.nearest(estimate, k_refs)
     if verbose:
         print(f"promote {spec} -> {player} (ladder {ver}): estimate {estimate:.0f}, references {refs}", flush=True)
-    session = []
     if not dry_run:
+        # only the shortfall: the frozen copy's earlier games against a reference count (a rerun resumes)
+        have = per_opponent(player, player_games(player, rows, r))
         for ref in refs:
-            session += play(lad.spec(ref), prov["spec"], games, pool=pool, port=port, seed=seed, out=out, work=work,
-                            verbose=verbose, extra=dict(ladder=ver))
+            n = games - have.get(ref, {}).get("games", 0)
+            if n > 0:
+                play(lad.spec(ref), prov["spec"], n + n % 2, pool=pool, port=port, seed=seed, out=out, work=work,
+                     verbose=verbose, extra=dict(ladder=ver))
     rows = results.load(out)
     g = player_games(player, rows, r)
     if not g:

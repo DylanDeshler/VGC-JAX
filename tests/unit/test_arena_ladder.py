@@ -169,6 +169,11 @@ def test_promote_refuses_out_of_band(lad_path, tmp_path):
     res = L.promote(f"run:{run}@150", lad_path, games=20, out=str(tmp_path / "r.jsonl"), verbose=False, play=sim)
     assert not res["promoted"] and res["check"]["reasons"]
     assert L.Ladder.load(lad_path).version == lad.version
+    n = len(sim.calls)
+    res2 = L.promote(f"run:{run}@150", lad_path, games=20, out=str(tmp_path / "r.jsonl"), verbose=False, play=sim,
+                     force=True)
+    assert len(sim.calls) == n and res2["promoted"]                  # a rerun plays only the shortfall (none)
+    assert L.Ladder.load(lad_path).players[res2["player"]]["forced"]
 
 
 def test_rate_adaptive_stops_and_reports(lad_path, tmp_path):
