@@ -27,20 +27,22 @@ RATINGS = os.path.join(ARENA, "anchor_ratings.json")
 DEFAULT_FIXED = "pikapro-random"
 
 
-def run_round_robin(names, games_per_pair, pool, port, seed, out, schedule=None, play=None):
+def run_round_robin(names, games_per_pair, pool, port, seed, out, schedule=None, play=None, include=None, work=None):
     """Every anchor pair, ``games_per_pair`` games per ordered pair (seat). With ``schedule`` (arena/pairings.py
     Schedule, ``--paired``) each anchor pair plays the schedule's next ``games_per_pair`` unplayed team pairs (both
     seats each), as checkpoints are rated; else seeded random pairs per match."""
     play = play or anchors.play_match
     for a, b in itertools.combinations(names, 2):
+        if include and a not in include and b not in include:
+            continue       # --include: only the pairs with a new anchor (adding one to an existing calibration)
         if schedule is None:
             # play_match splits its games over both seats: 2 * games_per_pair gives games_per_pair per ordered pair
-            play(a, b, 2 * games_per_pair, pool=pool, port=port, seed=seed, out=out)
+            play(a, b, 2 * games_per_pair, pool=pool, port=port, seed=seed, out=out, **({"work": work} if work else {}))
             continue
         pa, pb = anchors.meta(a)["player"], anchors.meta(b)["player"]
         idx = schedule.next_pairs(pairings.played_counts(pa, pb, results.load(out), schedule.id), games_per_pair)
         play(a, b, 2 * games_per_pair, pool=schedule.pool, port=port, seed=seed, out=out,
-             extra=dict(pairing=schedule.id), pairs=schedule.rows(idx))
+             extra=dict(pairing=schedule.id), pairs=schedule.rows(idx), **({"work": work} if work else {}))
 
 
 def fit_anchors(rows, fixed_player: str, fixed_elo: float) -> dict:
@@ -107,6 +109,9 @@ def main(argv=None):
                     "only scheduled games; use a fresh --results and --out, then python -m arena ladder init --force "
                     "--ratings <out> (a new ladder revision)")
     ap.add_argument("--ladder", default=None, help="--paired: the ladder whose schedule to play")
+    ap.add_argument("--work", default=None, help="directory for team files, runner stderr and battle logs")
+    ap.add_argument("--include", nargs="+", default=None, choices=sorted(anchors.ANCHORS),
+                    help="play only the anchor pairs that include one of these (a new anchor against the others)")
     a = ap.parse_args(argv)
     sched = None
     if a.paired:
@@ -117,7 +122,8 @@ def main(argv=None):
         if a.out == RATINGS or a.results == anchors.RESULTS:
             ap.error("--paired: give a fresh --results and --out (the committed calibration stays as it is)")
     if not a.fit_only:
-        run_round_robin(a.anchors, a.games_per_pair, a.pool, a.port, a.seed, a.results, schedule=sched)
+        run_round_robin(a.anchors, a.games_per_pair, a.pool, a.port, a.seed, a.results, schedule=sched,
+                        include=a.include, work=a.work)
     rows = results.load(a.results)
     if sched is not None:
         rows = [r for r in rows if r.get("pairing") == sched.id]

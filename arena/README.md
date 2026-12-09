@@ -13,6 +13,9 @@ every client is pointed at it explicitly.
 | `anchors.py` | anchor registry, match runner (`play_match`): two anchors, N sequential games, seats swapped per team pair |
 | `runners/` | per-library runner scripts executed inside the anchors' own venvs (contract in `runners/common.py`) |
 | `results.py` | `results.jsonl` schema 1 (one row per game), merge of both sides' reports, BT game extraction |
+| `anchor_fit.py` | the ladder's anchor block as one joint fit of committed games: `ladder anchors [--check / --write]` |
+| `runners/vgcbench_runner.py`, `setup_vgcbench.sh`, `requirements-vgcbench.txt` | the VGC-Bench BC anchor (own venv with torch; see "VGC-Bench BC anchor") |
+| `ladder_v3/` | the VGC-Bench anchor's games (smoke so far) |
 | `elo.py` | Bradley-Terry fit with fixed players: `fit(games, fixed)`, `fit_with_fixed(games, anchors)` |
 | `calibrate.py` | anchor round robin + fit with pikapro-random fixed at 1000 -> `anchor_ratings.json` |
 | `build_teams.py`, `teams/` | the fixed team pools (packed teams only, no personal data) |
@@ -73,6 +76,7 @@ itself is never written to. Log: `../ps-server/logs/arena-<port>.log`.
 | `pokeenv-random` | poke-env 0.17.0 | RandomPlayer | random over all orders (Megas included) |
 | `pokeenv-mbp` | poke-env 0.17.0 | MaxBasePowerPlayer | plain gen9 data, never Mega Evolves |
 | `pokeenv-sh` | poke-env 0.17.0 | SimpleHeuristicsPlayer | plain gen9 data, never Mega Evolves |
+| `vgcbench-bc` | vgc-bench d79f953 + BC checkpoint (torch, SB3 2.8.0, poke-env fork) | samples the masked policy | registered; not yet on the ladder (see "VGC-Bench BC anchor") |
 
 Both libraries are MIT. A player identity is `name@<library version>`: a library bump makes a new player that must
 be recalibrated. pikapro's SessionHandler rebuilds the battle from the room's protocol; its `unknown_lines`, and
@@ -454,7 +458,8 @@ games ok, 0 unavailable / fallbacks / mask mismatches / unknown lines; one pokee
   probably a choice for the commanding Tatsugiri, not confirmed): 1 of the 640 paired-record games (370 invalid) and 3 of the 1920 paired calibration games (20,
   35, 622 invalid; schedule pairs 14, 22, 44). The games still finish and count. The old random-pair calibration never
   drew it for pokeenv-mbp. Fix in the pokeenv runner (drop the commanding slot's choice) or exclude the team.
-- **Phase 3: VGC-Bench BC checkpoint** as a stronger anchor (its own venv with torch, port of its player).
+- **VGC-Bench BC anchor on the ladder**: runner, venv and smoke done; the rating batch and ladder r3 wait for a
+  decision on where to run it (see "VGC-Bench BC anchor").
 - **Running on a training box** (GPU or CPU): Node >= 22; the `ps-server` copy (built `oracle/ps` rsynced, or
   `python -m arena.server start` copies it from a built `oracle/ps`); the three venvs (pikapro, pokeenv, policy; Setup
   above; `ARENA_VENVS`); `python -m arena.server start` once; the ladder file and, if it has rungs, the store
@@ -470,3 +475,88 @@ The anchors were re-calibrated on the fixed pairing schedule and adopted as `r2-
 (0 invalid choices; 2 `[Unavailable choice]`s). Run the consistency check against these games:
 `python -m arena ladder --check --results arena/ladder_v2/results_calibrate_paired.jsonl` (the default results file
 holds the old random-pair calibration, which the r2 ratings are not fitted to).
+
+## VGC-Bench BC anchor (`vgcbench-bc`)
+
+The behaviour-cloning policy of VGC-Bench (github.com/cameronangliss/vgc-bench, MIT; Angliss et al., arXiv
+2506.10326), trained on open-team-sheet Reg M-A / M-B Showdown replays, played as an anchor on the local server.
+Identity `vgcbench-bc@d79f953-bc100-57f5edca` (source commit + checkpoint + sha256 prefix: a new commit or checkpoint
+is a new player).
+
+**Setup** (outside the project env; torch / SB3 exist only in this venv, the engine and trainer never import them):
+
+```sh
+MEM_CAP_GB=6 bash scripts/memguard.sh bash arena/setup_vgcbench.sh
+```
+
+clones vgc-bench at `d79f9532947ac114dce1dda2456a590afcd375b2` (2026-07-25, last commit) into
+`<workspace>/third_party/vgc-bench`, downloads `results/saves_bc/seed1/100.zip` of HF `cameronangliss/vgc-bench-models`
+(MIT) at revision `204c76741829ca0681629e41382043c385850d5c` into `<workspace>/third_party/vgcbench-models/` (sha256
+`57f5edcab415cf6ccc1b6231923c8b66d3b1b7249b6b2562b97531471e4ca60b`, checked by the script and by the runner before every
+load), and installs `arena-venvs/vgcbench` (Python 3.12) from `requirements-vgcbench.txt`: torch 2.12.0 (CPU),
+stable-baselines3 2.8.0, gymnasium 1.2.3, numpy 2.5.5, poke-env fork `cameronangliss/poke-env@379a04628e42` (branch
+vgc-bench); 622 MB. vgc-bench itself is not pip-installed (its pyproject pulls imitation, open-spiel, transformers,
+accelerate, tensorboard, none needed to play): the runner imports `vgc_bench.src.*` from the clone. The checkpoint was
+saved with the same torch / SB3 versions (Python 3.12.3). `VGCBENCH_THIRD_PARTY`, `VGCBENCH_DIR`, `VGCBENCH_MODEL`
+override the paths.
+
+**Runner** (`runners/vgcbench_runner.py`, the common runner contract): VGC-Bench's own `PolicyPlayer` (observation
+embedding with `fake_rating=2000` as in play.py, the fork's action mask and action -> order, policy-chosen team
+preview), with these adaptations, all in the runner:
+
+- policy `sample` (the anchor): samples from the masked distribution, as VGC-Bench's `play.py` does (PolicyPlayer's
+  default `deterministic=False`); seeded per process. `argmax` exists for comparison only.
+- loading: the policy class is built with the checkpoint's kwargs (d_model 256, choose_on_teampreview) and `policy.pth`
+  loaded with `torch.load(weights_only=True)`, strict. SB3's `PPO.load` (which unpickles the zip's cloudpickled
+  entries) is never called. 2,941,335 parameters, 11.2 MB fp32 (zip 11.9 MB).
+- vocabulary: VGC-Bench indexes abilities / items / moves with `list.index` over `data/*.json` (scraped 2026-06, Reg M-B
+  era; 322 / 586 / 955 entries) and raises on an unknown id. The lists are replaced by lists whose `index` maps an
+  unknown id to the entry VGC-Bench itself uses for an unrevealed / missing value (`null` for abilities,
+  `unknown_item` for items, `no move` for moves) and counts it (row key `vocab_unknown`). **Audit** against the M-D
+  legal pool of the pinned PS (`tools/datagen/legal_pool.js --format gen9championsvgc2026regmd --mod champions`: 228
+  abilities, 178 items, 520 moves, 319 + 97 species / formes): missing are only the abilities **Aura Guard** (Mega
+  Lucario-Z) and **Special Order** (the three Mega Tatsugiri formes), both mapped to `null`; every legal item and move
+  is in the vocabulary, and the fork's gen9 pokedex / movedex hold every legal species and forme (base stats and types
+  equal PS's champions mod; its own ability list for Lucario-Mega-Z says Adaptability, the request / protocol say Aura
+  Guard). Moves are embedded from the fork's plain gen9 move data, not Champions' changed moves (as in training).
+- Champions stat points: the policy reads own stats from the request (SPs included) and opponents' as -1, so SPs need
+  nothing; Mega Evolution is in the fork's action space (`can_mega_evolve` from the request) and the model Mega Evolves.
+- Commander: orders pass through the poke-env runner's `_drop_commanding` (the fork's mask leaves a commanding slot
+  only `pass`, which PS rejects in slot a).
+- open team sheets: play.py accepts them, but in a Bo1 the fork then waits for a `|showteam|` that never comes when
+  the opponent declines (every other anchor does; sheets need both players), so the runner declines. The model was
+  trained on OTS replays, so it plays here with less opponent information than in training.
+- fallbacks: an exception in the policy code sends a random legal order (`fallbacks`), as in the poke-env runner.
+
+**Smoke** (`ladder_v3/results_smoke_vgcbench.jsonl`: `calibrate --paired --anchors vgcbench-bc pikapro-sh pokeenv-sh
+--include vgcbench-bc --games-per-pair 10 --seed 0`, schedule pairs 0-9, both seats): 40 / 40 games ok, 0 invalid,
+0 `[Unavailable choice]`, 0 fallbacks, 0 vocabulary misses, both sides; score 0.30 vs pikapro-sh, 0.25 vs pokeenv-sh
+(about 1390 +- 73 against the r2 ladder, for orientation only). A further 12 games on the Commander-team pairs 14, 22,
+44 (not committed): 0 invalid / unavailable / fallbacks; 2 vocabulary misses (an opponent's Special Order, mapped);
+the model never led Tatsugiri + Dondozo itself in those games, so its own Commander path is not yet exercised live.
+
+**Speed** (Mac CPU, one torch thread, batch 1): load 1.1-2.3 s (5.8 s cold); a decision (embedding + mask + forward +
+order) 2.4-2.6 ms median, 3.4-4.7 ms p90, first decision of a process 3.4-37 ms; the bare forward pass 0.9 ms. Games
+take ~0.1-0.2 s inside a block plus ~2-3 s per block (process start, torch import); the 40-game smoke took 12.8 s end
+to end. Peak RSS of the whole match (both runners) 0.56 GB.
+
+**Adding it to the ladder (planned r3, not run yet).** The ladder's anchor ratings become recomputable: one joint
+Bradley-Terry fit over all committed anchor-vs-anchor games on the schedule, only the origin pinned
+(`arena/anchor_fit.py`; the r2 block is reproduced exactly by that procedure on `ladder_v2/results_calibrate_paired.jsonl`,
+`python -m arena ladder anchors --results arena/ladder_v2/results_calibrate_paired.jsonl`). The r3 steps:
+
+```sh
+for s in 0 1 2 3; do   # the r2 calibration's 4 rounds: 64 pairs x both seats per anchor pair and round
+  python -m arena.calibrate --paired --include vgcbench-bc --games-per-pair 64 --seed $s \
+      --results arena/ladder_v3/results_vgcbench.jsonl --out arena/ladder_v3/fit_vgcbench_round.json
+done
+python -m arena ladder anchors --write --results arena/ladder_v2/results_calibrate_paired.jsonl \
+    arena/ladder_v3/results_vgcbench.jsonl          # joint refit, every anchor's shift printed, rev 3
+python -m arena ladder anchors --check              # rebuild from the files ladder.json lists: exact match
+python -m arena ladder --check --results arena/ladder_v2/results_calibrate_paired.jsonl arena/ladder_v3/results_vgcbench.jsonl
+```
+
+3,072 games (6 anchors x 4 rounds x 64 pairs x 2 seats), estimated ~10 min on one worker on the Mac (analytic SE
+~7-8 Elo at ~1400; one round, 768 games / ~3 min, already gives ~15). The runner needs no GPU. `rate` skips
+references whose venv is missing (`Ladder.playable`), so a machine without `arena-venvs/vgcbench` can still rate
+checkpoints on r3.

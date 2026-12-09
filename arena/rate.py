@@ -43,6 +43,11 @@ def rate(spec: str, ladder: str | None = None, games: int = 100, batch: int = 10
     lad = L.Ladder.load(ladder, store)
     ver, ratings = lad.version, lad.ratings()
     pool = pool or lad.doc.get("pool", "md_v1")
+    # references this machine can play: an anchor whose venv is missing (e.g. vgcbench-bc without
+    # arena/setup_vgcbench.sh) is skipped by the adaptive choice, so the trainer hook keeps working without it
+    choosable = ratings if play is not None else {p: r for p, r in ratings.items() if lad.playable(p)}
+    if verbose and len(choosable) < len(ratings):
+        print(f"[rate] skipping references without a venv: {sorted(set(ratings) - set(choosable))}", flush=True)
     play = play or anchors.play_match
     player = anchors.meta(spec)["player"]
     batch = max(2, batch + batch % 2)          # even: both seats equally
@@ -78,7 +83,7 @@ def rate(spec: str, ladder: str | None = None, games: int = 100, batch: int = 10
                 stop = f"game budget {games}"
                 break
             counts = {p: v["games"] for p, v in L.per_opponent(player, g).items()}
-            ref, inb = L.select_opponent(est, ratings, counts, band, batch)
+            ref, inb = L.select_opponent(est, choosable, counts, band, batch)
             if not inb and counts.get(ref, 0) >= 2 * batch:
                 stop = f"no reference in the band {list(band)}; {ref} already has {counts[ref]} games"
                 break
