@@ -1,6 +1,6 @@
 {
  "schema": 1,
- "rev": 2,
+ "rev": 3,
  "origin": {
   "pikapro-random@0.3.0": 1000.0
  },
@@ -13,41 +13,56 @@
    "kind": "anchor",
    "anchor": "pikapro-sh",
    "version": "pikapro==0.3.0",
-   "elo": 1594.7,
-   "se": 15.1,
-   "games": 2560,
-   "added": "2026-12-09T05:46:28Z",
-   "source": "anchor_ratings.json 2026-12-09T05:46:28Z"
+   "elo": 1603.9,
+   "se": 13.7,
+   "se_boot": 13.5,
+   "games": 3072,
+   "score": 0.81,
+   "source": "anchor_fit"
   },
   "pokeenv-sh@0.17.0": {
    "kind": "anchor",
    "anchor": "pokeenv-sh",
    "version": "poke-env==0.17.0",
-   "elo": 1523.7,
-   "se": 14.6,
-   "games": 2560,
-   "added": "2026-12-09T05:46:28Z",
-   "source": "anchor_ratings.json 2026-12-09T05:46:28Z"
+   "elo": 1527.2,
+   "se": 13.2,
+   "se_boot": 13.7,
+   "games": 3072,
+   "score": 0.726,
+   "source": "anchor_fit"
   },
   "pikapro-mbp@0.3.0": {
    "kind": "anchor",
    "anchor": "pikapro-mbp",
    "version": "pikapro==0.3.0",
-   "elo": 1404.8,
-   "se": 13.8,
-   "games": 2560,
-   "added": "2026-12-09T05:46:28Z",
-   "source": "anchor_ratings.json 2026-12-09T05:46:28Z"
+   "elo": 1414.6,
+   "se": 12.7,
+   "se_boot": 12.4,
+   "games": 3072,
+   "score": 0.588,
+   "source": "anchor_fit"
+  },
+  "vgcbench-bc@d79f953-bc100-57f5edca": {
+   "kind": "anchor",
+   "anchor": "vgcbench-bc",
+   "version": "vgc-bench==d79f953-bc100-57f5edca",
+   "elo": 1412.5,
+   "se": 12.7,
+   "se_boot": 12.5,
+   "games": 3072,
+   "score": 0.585,
+   "source": "anchor_fit"
   },
   "pokeenv-mbp@0.17.0": {
    "kind": "anchor",
    "anchor": "pokeenv-mbp",
    "version": "poke-env==0.17.0",
-   "elo": 1338.7,
-   "se": 13.5,
-   "games": 2560,
-   "added": "2026-12-09T05:46:28Z",
-   "source": "anchor_ratings.json 2026-12-09T05:46:28Z"
+   "elo": 1350.5,
+   "se": 12.4,
+   "se_boot": 11.3,
+   "games": 3072,
+   "score": 0.508,
+   "source": "anchor_fit"
   },
   "pikapro-random@0.3.0": {
    "kind": "anchor",
@@ -55,24 +70,46 @@
    "version": "pikapro==0.3.0",
    "elo": 1000.0,
    "se": 0.0,
-   "games": 2560,
-   "added": "2026-12-09T05:46:28Z",
-   "source": "anchor_ratings.json 2026-12-09T05:46:28Z"
+   "se_boot": 0.0,
+   "games": 3072,
+   "score": 0.147,
+   "source": "anchor_fit"
   },
   "pokeenv-random@0.17.0": {
    "kind": "anchor",
    "anchor": "pokeenv-random",
    "version": "poke-env==0.17.0",
-   "elo": 980.9,
-   "se": 12.5,
-   "games": 2560,
-   "added": "2026-12-09T05:46:28Z",
-   "source": "anchor_ratings.json 2026-12-09T05:46:28Z"
+   "elo": 985.3,
+   "se": 12.0,
+   "se_boot": 12.3,
+   "games": 3072,
+   "score": 0.136,
+   "source": "anchor_fit"
   }
  },
  "pairings": {
   "file": "pairings/md_v1-n64-s0.json",
   "sha256": "1d8e3b98d57c5e0e5bd320625653dcc3558731040c3cfee9dcc0a0e035695ea5",
   "id": "md_v1-n64-s0-1d8e3b98"
+ },
+ "anchor_fit": {
+  "results": [
+   {
+    "file": "ladder_v2/results_calibrate_paired.jsonl",
+    "sha256": "4477b967055da42e47e6e14eb19f75d1de552475f91f215bbc03eff50c5c2f49"
+   },
+   {
+    "file": "ladder_v3/results_vgcbench.jsonl",
+    "sha256": "d320e203b202cea8423bb6c4015b2c0e05532b184e662749524d3027319fb6e0"
+   }
+  ],
+  "pairing": "md_v1-n64-s0-1d8e3b98",
+  "origin": {
+   "pikapro-random@0.3.0": 1000.0
+  },
+  "method": "joint Bradley-Terry MLE over all listed anchor-vs-anchor games on the ladder schedule, origin pinned, prior sigma 1000 Elo; se analytic (inverse penalised Hessian); se_boot team-pair cluster bootstrap (clusters: unordered anchor pair x pair index), 200 resamples, seed 0 (arena/anchor_fit.py)",
+  "n_boot": 200,
+  "boot_seed": 0,
+  "prior_sigma": 1000.0
  }
 }

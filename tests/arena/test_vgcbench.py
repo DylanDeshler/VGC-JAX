@@ -117,9 +117,14 @@ def test_write_then_check_round_trip_and_shift(tmp_path):
     lad_path = tmp_path / "ladder.json"
     shutil.copy(L.DEFAULT_LADDER, lad_path)
     lad = L.Ladder.load(str(lad_path))
+    new = "vgcbench-bc@d79f953-bc100-57f5edca"
+    # start from the anchors without vgcbench-bc, refitted from the r2 games alone
+    lad.doc["players"].pop(new, None)
+    lad.doc.pop("anchor_fit", None)
+    block, _ = anchor_fit.rebuild(lad, [R2_RESULTS])
+    lad.doc["players"] = block
     sched = lad.doc["pairings"]["id"]
     r = lad.ratings()
-    new = "vgcbench-bc@d79f953-bc100-57f5edca"
     truth = dict(r, **{new: 1450.0})
     rng = random.Random(3)
     rows = []

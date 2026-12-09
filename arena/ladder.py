@@ -436,7 +436,11 @@ def promote(spec: str, ladder: str | None = None, store: str | None = None, game
                 break
     if estimate is None:
         estimate = sorted(r.values())[len(r) // 2]
-    refs = lad.nearest(estimate, k_refs)
+    # only references this machine can play (an anchor needs its venv; tests pass ``play`` and play everything)
+    among = None if play is not anchors.play_match else [p for p in r if lad.playable(p)]
+    if verbose and among is not None and len(among) < len(r):
+        print(f"promote: skipping references without a venv: {sorted(set(r) - set(among))}", flush=True)
+    refs = lad.nearest(estimate, k_refs, among=among)
     if verbose:
         print(f"promote {spec} -> {player} (ladder {ver}): estimate {estimate:.0f}, references {refs}", flush=True)
     if not dry_run:

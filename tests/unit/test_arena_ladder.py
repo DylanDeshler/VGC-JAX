@@ -94,9 +94,11 @@ def test_ladder_version_stable_and_bumped(lad_path, tmp_path):
 
 def test_committed_ladder_is_the_anchor_calibration():
     lad = L.Ladder.load(L.DEFAULT_LADDER)
-    from arena import calibrate
-    # r2: the fixed-schedule paired calibration (arena/README.md, "Ladder revision 2")
-    assert lad.ratings() == calibrate.load_anchor_ratings("arena/ladder_v2/anchor_ratings_paired.json")
+    from arena import anchor_fit
+    # r3+: the anchor block is the joint refit of the committed games the ladder lists (``ladder anchors --check``)
+    assert "anchor_fit" in lad.doc
+    block, _ = anchor_fit.rebuild(lad)
+    assert anchor_fit.compare(lad.players, block) == []
     assert all(v["kind"] == "anchor" for v in lad.players.values())
 
 

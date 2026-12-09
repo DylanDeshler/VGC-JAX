@@ -15,7 +15,7 @@ every client is pointed at it explicitly.
 | `results.py` | `results.jsonl` schema 1 (one row per game), merge of both sides' reports, BT game extraction |
 | `anchor_fit.py` | the ladder's anchor block as one joint fit of committed games: `ladder anchors [--check / --write]` |
 | `runners/vgcbench_runner.py`, `setup_vgcbench.sh`, `requirements-vgcbench.txt` | the VGC-Bench BC anchor (own venv with torch; see "VGC-Bench BC anchor") |
-| `ladder_v3/` | the VGC-Bench anchor's games (smoke so far) |
+| `ladder_v3/` | the VGC-Bench anchor's games: the r3 batch (`results_vgcbench.jsonl`) and the smoke |
 | `elo.py` | Bradley-Terry fit with fixed players: `fit(games, fixed)`, `fit_with_fixed(games, anchors)` |
 | `calibrate.py` | anchor round robin + fit with pikapro-random fixed at 1000 -> `anchor_ratings.json` |
 | `build_teams.py`, `teams/` | the fixed team pools (packed teams only, no personal data) |
@@ -76,7 +76,7 @@ itself is never written to. Log: `../ps-server/logs/arena-<port>.log`.
 | `pokeenv-random` | poke-env 0.17.0 | RandomPlayer | random over all orders (Megas included) |
 | `pokeenv-mbp` | poke-env 0.17.0 | MaxBasePowerPlayer | plain gen9 data, never Mega Evolves |
 | `pokeenv-sh` | poke-env 0.17.0 | SimpleHeuristicsPlayer | plain gen9 data, never Mega Evolves |
-| `vgcbench-bc` | vgc-bench d79f953 + BC checkpoint (torch, SB3 2.8.0, poke-env fork) | samples the masked policy | registered; not yet on the ladder (see "VGC-Bench BC anchor") |
+| `vgcbench-bc` | vgc-bench d79f953 + BC checkpoint (torch, SB3 2.8.0, poke-env fork) | samples the masked policy | on the ladder since r3 (see "VGC-Bench BC anchor") |
 
 Both libraries are MIT. A player identity is `name@<library version>`: a library bump makes a new player that must
 be recalibrated. pikapro's SessionHandler rebuilds the battle from the room's protocol; its `unknown_lines`, and
@@ -458,8 +458,6 @@ games ok, 0 unavailable / fallbacks / mask mismatches / unknown lines; one pokee
   probably a choice for the commanding Tatsugiri, not confirmed): 1 of the 640 paired-record games (370 invalid) and 3 of the 1920 paired calibration games (20,
   35, 622 invalid; schedule pairs 14, 22, 44). The games still finish and count. The old random-pair calibration never
   drew it for pokeenv-mbp. Fix in the pokeenv runner (drop the commanding slot's choice) or exclude the team.
-- **VGC-Bench BC anchor on the ladder**: runner, venv and smoke done; the rating batch and ladder r3 wait for a
-  decision on where to run it (see "VGC-Bench BC anchor").
 - **Running on a training box** (GPU or CPU): Node >= 22; the `ps-server` copy (built `oracle/ps` rsynced, or
   `python -m arena.server start` copies it from a built `oracle/ps`); the three venvs (pikapro, pokeenv, policy; Setup
   above; `ARENA_VENVS`); `python -m arena.server start` once; the ladder file and, if it has rungs, the store
@@ -469,6 +467,7 @@ games ok, 0 unavailable / fallbacks / mask mismatches / unknown lines; one pokee
   against 4 references: about 12 min), never the GPU.
 
 ### Ladder revision 2 (2026-12-09)
+Superseded by r3 (see "VGC-Bench BC anchor"), whose anchor block is the joint refit of these games plus vgcbench-bc's.
 The anchors were re-calibrated on the fixed pairing schedule and adopted as `r2-5350b4fe`: 7,680 games
 (4 seeded rounds × 64 pairs × both seats × 15 anchor pairs, `arena/ladder_v2/results_calibrate_paired.jsonl`, fit in
 `arena/ladder_v2/anchor_ratings_paired.json`), played after the poke-env runner fix for a commanding Tatsugiri
@@ -540,15 +539,15 @@ order) 2.4-2.6 ms median, 3.4-4.7 ms p90, first decision of a process 3.4-37 ms;
 take ~0.1-0.2 s inside a block plus ~2-3 s per block (process start, torch import); the 40-game smoke took 12.8 s end
 to end. Peak RSS of the whole match (both runners) 0.56 GB.
 
-**Adding it to the ladder (planned r3, not run yet).** The ladder's anchor ratings become recomputable: one joint
+**Ladder revision 3 (2026-12-09).** The ladder's anchor ratings are now recomputable: one joint
 Bradley-Terry fit over all committed anchor-vs-anchor games on the schedule, only the origin pinned
 (`arena/anchor_fit.py`; the r2 block is reproduced exactly by that procedure on `ladder_v2/results_calibrate_paired.jsonl`,
-`python -m arena ladder anchors --results arena/ladder_v2/results_calibrate_paired.jsonl`). The r3 steps:
+`python -m arena ladder anchors --results arena/ladder_v2/results_calibrate_paired.jsonl`). r3 was built with:
 
 ```sh
 for s in 0 1 2 3; do   # the r2 calibration's 4 rounds: 64 pairs x both seats per anchor pair and round
   python -m arena.calibrate --paired --include vgcbench-bc --games-per-pair 64 --seed $s \
-      --results arena/ladder_v3/results_vgcbench.jsonl --out arena/ladder_v3/fit_vgcbench_round.json
+      --results arena/ladder_v3/results_vgcbench.jsonl --out /tmp/fit_round$s.json --work /tmp/r3_round$s
 done
 python -m arena ladder anchors --write --results arena/ladder_v2/results_calibrate_paired.jsonl \
     arena/ladder_v3/results_vgcbench.jsonl          # joint refit, every anchor's shift printed, rev 3
@@ -556,7 +555,28 @@ python -m arena ladder anchors --check              # rebuild from the files lad
 python -m arena ladder --check --results arena/ladder_v2/results_calibrate_paired.jsonl arena/ladder_v3/results_vgcbench.jsonl
 ```
 
-3,072 games (6 anchors x 4 rounds x 64 pairs x 2 seats), estimated ~10 min on one worker on the Mac (analytic SE
-~7-8 Elo at ~1400; one round, 768 games / ~3 min, already gives ~15). The runner needs no GPU. `rate` skips
-references whose venv is missing (`Ladder.playable`), so a machine without `arena-venvs/vgcbench` can still rate
-checkpoints on r3.
+3,072 games (6 anchors x 4 rounds x 64 pairs x 2 seats, runner seeds 0-3; the r2 calibration's seeds were not
+recorded, 0-3 assumed), one worker, 4 min 39 s (about 0.09 s per game; peak RSS 0.58 GB). All 3,072 ok; 0 invalid,
+0 `[Unavailable choice]`, 0 fallbacks, 0 unknown lines on both sides; 222 vocabulary misses, all `specialorder` (an
+opponent's or its own Mega Tatsugiri, mapped to `null`); in 4 games the model commanded with its own Tatsugiri
+(0 invalid). Scores of vgcbench-bc: pikapro-random .936, pokeenv-random .922, pokeenv-mbp .562, pikapro-mbp .484,
+pokeenv-sh .365, pikapro-sh .242 (512 games each).
+
+Joint refit of the 10,752 games (`r3-f2bf9d3d`; `anchor_fit` in ladder.json lists both files with their sha256):
+
+| anchor | r2 | r3 | shift | se | se_boot |
+|---|---|---|---|---|---|
+| pikapro-sh@0.3.0 | 1594.7 | 1603.9 | +9.2 | 13.7 | 13.5 |
+| pokeenv-sh@0.17.0 | 1523.7 | 1527.2 | +3.5 | 13.2 | 13.7 |
+| pikapro-mbp@0.3.0 | 1404.8 | 1414.6 | +9.8 | 12.7 | 12.4 |
+| **vgcbench-bc@d79f953-bc100-57f5edca** | - | **1412.5** | new | 12.7 | 12.5 |
+| pokeenv-mbp@0.17.0 | 1338.7 | 1350.5 | +11.8 | 12.4 | 11.3 |
+| pikapro-random@0.3.0 | 1000.0 | 1000.0 | origin | 0 | 0 |
+| pokeenv-random@0.17.0 | 980.9 | 985.3 | +4.4 | 12.0 | 12.3 |
+
+Every shift is below one SE. `ladder anchors --check` reproduces the block exactly; `ladder --check` on both files:
+every drift 0.0 (the fixed ratings are the free fit). vgcbench-bc lands level with pikapro-mbp, below both
+simple-heuristics anchors. Here it plays without open team sheets, on M-D teams
+and with Champions-era abilities partly unknown to it, so it is a mid-ladder anchor, not a top one. The runner needs
+no GPU. `rate` and `promote` skip references whose venv is missing (`Ladder.playable`), so a machine without
+`arena-venvs/vgcbench` can still rate and promote checkpoints on r3.
