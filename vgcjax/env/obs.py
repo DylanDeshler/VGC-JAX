@@ -141,13 +141,18 @@ def observe(st: S.State, player, cfg, masks) -> Obs:
     # Illusion (opponent side): a disguised mon (Events.alias >= 0) is shown as its disguise A everywhere: its row
     # takes A's identity (sheet index, species, item, ability, can_mega) and keeps its own battle state (HP%, status,
     # boosts, position ...); A's own row is hidden meanwhile and the disguised mon has no row of its own.
-    alias_o = st.events.alias.astype(I32).reshape(2, 4)[o]                    # [4] refs (-1 = itself)
+    # PS keeps pokemon.illusion on a Zoroark after it returns to the bench (Events.alias mirrors it): the disguise
+    # counts only while the disguised mon is active; a benched disguised mon has no row (showing it would reveal the
+    # Zoroark, and the disguise's real owner may be on the field meanwhile).
+    alias_all = st.events.alias.astype(I32).reshape(2, 4)[o]                  # [4] refs (-1 = itself)
+    act_o = m.is_active[o]
+    alias_o = jnp.where(act_o, alias_all, -1)
     ident_b, vis_o = [], []
     for b in range(4):
         a = alias_o[b]
         ident_b.append(jnp.where(a >= 0, a % 4, b))
-        shown_as = (alias_o == o * 4 + b) & revealed[o]                        # some disguised mon shows as b
-        vis_o.append(revealed[o, b] & ~jnp.any(shown_as))
+        shown_as = (alias_o == o * 4 + b) & revealed[o]                        # an active disguised mon shows as b
+        vis_o.append(revealed[o, b] & ~jnp.any(shown_as) & ~((alias_all[b] >= 0) & ~act_o[b]))
     ident_b = jnp.stack(ident_b)                                               # [4] brought idx whose identity shows
     vis_o = jnp.stack(vis_o)                                                   # [4] opponent rows shown
     sheet_app_o = sd.brought_sheet_idx[o].astype(I32)[ident_b]                 # [4] apparent sheet index
