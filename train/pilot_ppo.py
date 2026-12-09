@@ -44,6 +44,10 @@ play --eval_envs battles (seats alternating, learner samples) against the random
 highest-base-power heuristic bot and a spread of earlier snapshots (recent + log-spaced older); every game is kept in
 {out_dir}/elo/games.jsonl and all ratings are refit (Bradley-Terry ML) after each evaluation -> {out_dir}/elo.csv and
 {out_dir}/elo.png (Elo vs update), plus eval/elo in train_log.jsonl.
+Arena (--arena_every > 0, train/arena_hook.py): every --arena_every evals, the eval snapshot is also rated on the arena's
+reference ladder (external anchor bots + frozen checkpoints on a local Showdown server, arena/README.md) by a background
+CPU subprocess (one at a time, never blocking training); its result lands in train_log.jsonl and diag_<u>.json as
+eval/anchored_elo, eval/anchored_elo_se, eval/anchored_ladder, eval/anchored_vs/<player>/score, ...
 Recipes (--recipe; any setting can still be overridden; settings left at their sentinel take the recipe's value):
   ppo         2048 envs x 32 steps, minibatches of 8192, <= 4 epochs (target KL 0.02), Muon lr 3e-4, entropy 0.01,
               d_model 256, depth 6, 8 heads, 32 opponent groups, hall of fame 64 (a snapshot every 25 updates)
@@ -150,6 +154,10 @@ eval_steps = 0 # 0 = 4 x max_turns (real) / 80 (mock)
 elo_recent = 4 # earlier snapshots played per eval: the most recent ...
 elo_old = 4 # ... plus this many log-spaced older ones
 eval_ckpts = '' # comma-separated params_*.msgpack files to evaluate against
+arena_every = 0 # rate the eval snapshot on the arena ladder every this many evals (background CPU job; 0 = off)
+arena_games = 60 # game budget per arena rating (adaptive opponents; stops earlier at SE 40)
+arena_ladder = '' # ladder file ('' = arena/ladder.json)
+arena_port = 8791 # local PS server of the arena
 log_interval = -1
 save_every = -1
 keep_ckpt_every = -1
@@ -184,7 +192,8 @@ config = {k: globals()[k] for k in config_keys}
 assert env in ('real', 'mock') and optimizer in ('muon', 'adamw') and init_from in ('scratch', 'resume')
 if not out_dir:
     _skip = ('runs_root', 'out_dir', 'init_from', 'recipe', 'total_updates', 'eval_every', 'eval_envs', 'eval_steps', 'elo_recent', 'elo_old',
-             'eval_ckpts', 'log_interval', 'save_every', 'keep_ckpt_every', 'seed')
+             'eval_ckpts', 'log_interval', 'save_every', 'keep_ckpt_every', 'seed', 'arena_every', 'arena_games',
+             'arena_ladder', 'arena_port')
     changed = [f"{k}{v}" for k, v in config.items() if k not in _skip and v != dict(_defaults, **RECIPES[recipe])[k]]
     out_dir = os.path.join(runs_root, 'pilot', '_'.join([recipe] + changed)[:200])
 os.makedirs(os.path.join(out_dir, 'diagnostics'), exist_ok=True)
@@ -252,6 +261,10 @@ if init_from == 'resume':
     ts = ts.replace(hp=hp) # the current flags' coefficients (e.g. a lowered lr) take effect on resume
     print(f"resumed from {ckpt_path} at update {int(ts.update)}")
 book = ELO.EloBook(out_dir)
+arena = None
+if arena_every:
+    from train.arena_hook import ArenaHook
+    arena = ArenaHook(out_dir, arena_every, arena_games, lambda d: log_line(d), ladder=arena_ladder, port=arena_port)
 
 
 def _git_hash():
@@ -378,6 +391,8 @@ while not total_updates or u < total_updates:
     u += 1
     last = bool(total_updates) and u == total_updates
     heartbeat(u, 'train')
+    if arena is not None:
+        arena.poll(u) # non-blocking: logs a finished background rating
     if u == start + 1:
         jax.block_until_ready(metrics)
         r0 = host_rss_gb()
@@ -425,9 +440,13 @@ while not total_updates or u < total_updates:
                            'hof_games': np.asarray(ts.hof_games).tolist(), 'opp_cur': np.asarray(carry.opp_cur).tolist()}}
         with open(os.path.join(out_dir, 'diagnostics', f'diag_{u}.json'), 'w') as f:
             json.dump(diag, f, indent=1)
+        if arena is not None:
+            arena.on_eval(u) # background: python -m arena rate run:{out_dir}@{u}
         t_last += time.time() - t_e # eval time is not training time
     if u % save_every == 0 or last:
         heartbeat(u, 'ckpt')
         save_checkpoint()
 heartbeat(u, 'done')
+if arena is not None:
+    arena.close(u) # training is over: wait for a running rating so its line lands in train_log.jsonl
 print(f"done at update {u}: {train_seconds / 3600:.2f} train hours")
