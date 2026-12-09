@@ -1,63 +1,53 @@
 {
  "schema": 1,
- "rev": 1,
+ "rev": 2,
  "origin": {
   "pikapro-random@0.3.0": 1000.0
  },
  "format": "gen9championsvgc2026regmd",
  "ps": "dd7a835",
  "pool": "md_v1",
- "created": "2026-12-09T02:44:39Z",
+ "created": "2026-12-09T05:46:40Z",
  "players": {
   "pikapro-sh@0.3.0": {
    "kind": "anchor",
    "anchor": "pikapro-sh",
    "version": "pikapro==0.3.0",
-   "elo": 1681.0,
-   "se": 37.3,
-   "games": 500,
-   "added": "2026-12-09T01:35:03Z",
-   "source": "anchor_ratings.json 2026-12-09T01:35:03Z"
+   "elo": 1594.7,
+   "se": 15.1,
+   "games": 2560,
+   "added": "2026-12-09T05:46:28Z",
+   "source": "anchor_ratings.json 2026-12-09T05:46:28Z"
   },
   "pokeenv-sh@0.17.0": {
    "kind": "anchor",
    "anchor": "pokeenv-sh",
    "version": "poke-env==0.17.0",
-   "elo": 1598.8,
-   "se": 35.8,
-   "games": 500,
-   "added": "2026-12-09T01:35:03Z",
-   "source": "anchor_ratings.json 2026-12-09T01:35:03Z"
+   "elo": 1523.7,
+   "se": 14.6,
+   "games": 2560,
+   "added": "2026-12-09T05:46:28Z",
+   "source": "anchor_ratings.json 2026-12-09T05:46:28Z"
   },
   "pikapro-mbp@0.3.0": {
    "kind": "anchor",
    "anchor": "pikapro-mbp",
    "version": "pikapro==0.3.0",
-   "elo": 1476.5,
-   "se": 34.0,
-   "games": 500,
-   "added": "2026-12-09T01:35:03Z",
-   "source": "anchor_ratings.json 2026-12-09T01:35:03Z"
+   "elo": 1404.8,
+   "se": 13.8,
+   "games": 2560,
+   "added": "2026-12-09T05:46:28Z",
+   "source": "anchor_ratings.json 2026-12-09T05:46:28Z"
   },
   "pokeenv-mbp@0.17.0": {
    "kind": "anchor",
    "anchor": "pokeenv-mbp",
    "version": "poke-env==0.17.0",
-   "elo": 1362.8,
-   "se": 32.4,
-   "games": 500,
-   "added": "2026-12-09T01:35:03Z",
-   "source": "anchor_ratings.json 2026-12-09T01:35:03Z"
-  },
-  "pokeenv-random@0.17.0": {
-   "kind": "anchor",
-   "anchor": "pokeenv-random",
-   "version": "poke-env==0.17.0",
-   "elo": 1040.0,
-   "se": 29.0,
-   "games": 500,
-   "added": "2026-12-09T01:35:03Z",
-   "source": "anchor_ratings.json 2026-12-09T01:35:03Z"
+   "elo": 1338.7,
+   "se": 13.5,
+   "games": 2560,
+   "added": "2026-12-09T05:46:28Z",
+   "source": "anchor_ratings.json 2026-12-09T05:46:28Z"
   },
   "pikapro-random@0.3.0": {
    "kind": "anchor",
@@ -65,9 +55,19 @@
    "version": "pikapro==0.3.0",
    "elo": 1000.0,
    "se": 0.0,
-   "games": 500,
-   "added": "2026-12-09T01:35:03Z",
-   "source": "anchor_ratings.json 2026-12-09T01:35:03Z"
+   "games": 2560,
+   "added": "2026-12-09T05:46:28Z",
+   "source": "anchor_ratings.json 2026-12-09T05:46:28Z"
+  },
+  "pokeenv-random@0.17.0": {
+   "kind": "anchor",
+   "anchor": "pokeenv-random",
+   "version": "poke-env==0.17.0",
+   "elo": 980.9,
+   "se": 12.5,
+   "games": 2560,
+   "added": "2026-12-09T05:46:28Z",
+   "source": "anchor_ratings.json 2026-12-09T05:46:28Z"
   }
  },
  "pairings": {

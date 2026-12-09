@@ -95,7 +95,8 @@ def test_ladder_version_stable_and_bumped(lad_path, tmp_path):
 def test_committed_ladder_is_the_anchor_calibration():
     lad = L.Ladder.load(L.DEFAULT_LADDER)
     from arena import calibrate
-    assert lad.ratings() == calibrate.load_anchor_ratings()
+    # r2: the fixed-schedule paired calibration (arena/README.md, "Ladder revision 2")
+    assert lad.ratings() == calibrate.load_anchor_ratings("arena/ladder_v2/anchor_ratings_paired.json")
     assert all(v["kind"] == "anchor" for v in lad.players.values())
 
 

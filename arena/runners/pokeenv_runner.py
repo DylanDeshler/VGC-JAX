@@ -22,7 +22,7 @@ import common  # noqa: E402
 
 from poke_env import AccountConfiguration, ServerConfiguration  # noqa: E402
 from poke_env.player import MaxBasePowerPlayer, RandomPlayer, SimpleHeuristicsPlayer  # noqa: E402
-from poke_env.player.battle_order import DefaultBattleOrder  # noqa: E402
+from poke_env.player.battle_order import BattleOrder, DefaultBattleOrder, DoubleBattleOrder  # noqa: E402
 from poke_env.teambuilder import Teambuilder  # noqa: E402
 
 POLICIES = {"random": RandomPlayer, "max_base_power": MaxBasePowerPlayer, "simple_heuristics": SimpleHeuristicsPlayer}
@@ -38,6 +38,39 @@ class Schedule(Teambuilder):
         row = self.rows[min(len(self.asked), len(self.rows) - 1)]
         self.asked.append(row)
         return row["packed"]
+
+
+class _RawOrder(BattleOrder):
+    """A choice string sent verbatim (poke-env has no order type for a single remaining slot in doubles)."""
+
+    def __init__(self, msg):
+        self._msg = msg
+
+    @property
+    def message(self) -> str:
+        return self._msg
+
+
+def _commanding_slots(battle):
+    """Active slots whose request entry says commanding (Commander's Tatsugiri inside Dondozo)."""
+    side = (battle.last_request or {}).get("side", {}).get("pokemon", [])
+    return [i for i, m in enumerate(side[:2]) if m.get("commanding")]
+
+
+def _drop_commanding(battle, order):
+    """PS auto-passes a commanding mon before reading the player's choices (sim/side.ts:1322-1328), so a choice for
+    that slot overflows ("You sent more choices than unfainted Pokemon"). poke-env still emits one (its move list for
+    the slot is empty -> 'default', which is not a pass and so also overflows). Slot a commanding: send only slot b's
+    choice; slot b commanding: an explicit trailing 'pass' (choosePass accepts a commanding mon)."""
+    cmd = _commanding_slots(battle)
+    if not cmd or not isinstance(order, DoubleBattleOrder):
+        return order
+    strip = lambda o: o.message[len("/choose "):]  # noqa: E731
+    if 0 in cmd and 1 in cmd:
+        return _RawOrder("/choose pass")
+    if 0 in cmd:
+        return _RawOrder("/choose " + strip(order.second_order))
+    return _RawOrder("/choose " + strip(order.first_order) + ", pass")
 
 
 def make_player(base, a, schedule):
@@ -62,7 +95,7 @@ def make_player(base, a, schedule):
 
         def choose_move(self, battle):
             try:
-                return super().choose_move(battle)
+                return _drop_commanding(battle, super().choose_move(battle))
             except Exception as e:  # the library's own code failed: keep the battle going, count it
                 self.errors[battle.battle_tag]["fallbacks"] += 1
                 logging.getLogger("arena").warning("choose_move failed (%s: %s); random order", type(e).__name__, e)

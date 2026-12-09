@@ -462,3 +462,11 @@ games ok, 0 unavailable / fallbacks / mask mismatches / unknown lines; one pokee
   unless `ARENA_MEMGUARD=1` (it peaks at about 5 GB with a Bo1 belief checkpoint). Each rating uses a CPU core per
   side plus the server, about 0.5-1 s per game plus about 35 s per block to compile a Bo1 client (a 160-game rating
   against 4 references: about 12 min), never the GPU.
+
+### Ladder revision 2 (2026-12-09)
+The anchors were re-calibrated on the fixed pairing schedule and adopted as `r2-5350b4fe`: 7,680 games
+(4 seeded rounds × 64 pairs × both seats × 15 anchor pairs, `arena/ladder_v2/results_calibrate_paired.jsonl`, fit in
+`arena/ladder_v2/anchor_ratings_paired.json`), played after the poke-env runner fix for a commanding Tatsugiri
+(0 invalid choices; 2 `[Unavailable choice]`s). Run the consistency check against these games:
+`python -m arena ladder --check --results arena/ladder_v2/results_calibrate_paired.jsonl` (the default results file
+holds the old random-pair calibration, which the r2 ratings are not fitted to).
