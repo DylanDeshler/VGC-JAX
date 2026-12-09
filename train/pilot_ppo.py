@@ -51,6 +51,10 @@ Recipes (--recipe; any setting can still be overridden; settings left at their s
   smoke       a short real-engine run for a GPU: 256 envs, hall of fame 16, evals every 50 updates
   cpu_smoke   real engine with a tiny batch / model for a big-memory CPU box (compile + end-to-end correctness)
   mock        laptop smoke test on the mock env
+Replays (--replay_n, default 10): each evaluation captures that many of its battles, drawn at random among all of
+them (every opponent's num_envs), with both seats' observations, the step's public events and the learner's (and a
+snapshot opponent's) policy introspection, into {out_dir}/replays/ (train/replays.py; viewer: train/dash). Kept: the
+best snapshot by Elo (latest fit) and the 3 most recent evaluations. Split mode (the default) only.
 Writes {out_dir}/config.json, train_log.jsonl (every --log_interval updates and every eval), diagnostics/diag_<u>.json
 (all metrics, evals, league table, Elo ratings), ckpt.msgpack (full train state; --init_from=resume continues it, envs
 are re-reset) and params_<u>.msgpack every --keep_ckpt_every updates.
@@ -150,6 +154,7 @@ eval_steps = 0 # 0 = 4 x max_turns (real) / 80 (mock)
 elo_recent = 4 # earlier snapshots played per eval: the most recent ...
 elo_old = 4 # ... plus this many log-spaced older ones
 eval_ckpts = '' # comma-separated params_*.msgpack files to evaluate against
+replay_n = 10 # battles captured per evaluation for the dashboard's replay viewer, drawn among all of the evaluation's battles (0 = off; split mode only)
 log_interval = -1
 save_every = -1
 keep_ckpt_every = -1
@@ -184,7 +189,7 @@ config = {k: globals()[k] for k in config_keys}
 assert env in ('real', 'mock') and optimizer in ('muon', 'adamw') and init_from in ('scratch', 'resume')
 if not out_dir:
     _skip = ('runs_root', 'out_dir', 'init_from', 'recipe', 'total_updates', 'eval_every', 'eval_envs', 'eval_steps', 'elo_recent', 'elo_old',
-             'eval_ckpts', 'log_interval', 'save_every', 'keep_ckpt_every', 'seed')
+             'eval_ckpts', 'log_interval', 'save_every', 'keep_ckpt_every', 'seed', 'replay_n')
     changed = [f"{k}{v}" for k, v in config.items() if k not in _skip and v != dict(_defaults, **RECIPES[recipe])[k]]
     out_dir = os.path.join(runs_root, 'pilot', '_'.join([recipe] + changed)[:200])
 os.makedirs(os.path.join(out_dir, 'diagnostics'), exist_ok=True)
@@ -195,7 +200,7 @@ import jax
 import jax.numpy as jnp
 import optax
 
-from train import ckpt as CK, elo as ELO, envs as E, policy as P, ppo as PPO, teams as TM
+from train import ckpt as CK, elo as ELO, envs as E, policy as P, ppo as PPO, replays as RP, teams as TM
 
 tmap = jax.tree_util.tree_map
 
@@ -344,9 +349,21 @@ def evaluate(update):
     for path in [x for x in eval_ckpts.split(',') if x]:
         opps.append((os.path.basename(path), 2, tmap(jnp.asarray, CK.load(path, ts.params))))
     res = {}
+    # replay capture: replay_n battles drawn among all of this evaluation's battles (opponents x num_envs)
+    cap_pick = RP.pick(np.random.default_rng([seed, update]), len(opps), trainer.B, replay_n) \
+        if replay_n > 0 and trainer.split else {}
+    n_rep = 0
     for i, (name, kind, p_opp) in enumerate(opps):
-        r = jax.device_get(trainer.evaluate(ts.params, p_opp, jax.random.fold_in(k, i), jnp.asarray(kind, jnp.int32),
-                                            eval_envs, eval_steps))
+        args = (ts.params, p_opp, jax.random.fold_in(k, i), jnp.asarray(kind, jnp.int32), eval_envs, eval_steps)
+        if i in cap_pick:
+            r, cap = trainer.evaluate_capture(*args, RP.pad_idx(cap_pick[i], replay_n))
+            r = jax.device_get(r)
+            try:
+                n_rep += len(RP.write_capture(out_dir, update, name, kind, cap, cap_pick[i]))
+            except Exception as e:  # noqa: BLE001 -- a replay is never worth a crashed run
+                print(f"replay capture vs {name} failed: {type(e).__name__}: {e}")
+        else:
+            r = jax.device_get(trainer.evaluate(*args))
         n = float(r['finished']) * (trainer.B if trainer.split else eval_envs)   # split: num_envs battles
         res[f'eval/{name}/n'] = n
         if n > 0:
@@ -355,6 +372,10 @@ def evaluate(update):
             res[f'eval/{name}/{kk}'] = float(v)
     ratings = book.fit()
     book.write(ratings)
+    if cap_pick:
+        kept = RP.retain(out_dir, ratings)
+        res['replays/captured'] = n_rep
+        res['replays/kept_updates'] = len(kept['kept'])
     res['eval/elo'] = ratings.get(me, float('nan'))
     res['eval/elo_heuristic'] = ratings.get('heuristic', float('nan'))
     return res, ratings
