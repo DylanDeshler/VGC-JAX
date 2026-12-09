@@ -290,7 +290,7 @@ class Analyzer:
                     mean_p_chosen=round(float(np.mean([r["chosen"]["p"] for r in moves])), 4) if moves else None,
                     key_moments=[dict(key=r["key"], turn=r["turn"], value=r["value"], delta=r["delta"],
                                       chosen=(r.get("chosen") or {}).get("label"), rank=(r.get("chosen") or {}).get("rank"),
-                                      best=(r.get("top") or [{}])[0].get("label")) for r in drops if r["delta"] < 0],
+                                      best=(r.get("top") or [{}])[0].get("label")) for r in drops if r["delta"] < -0.01],
                     win_start=rows[0]["win"] if rows else None, win_end=rows[-1]["win"] if rows else None)
 
     _team = []
