@@ -68,6 +68,25 @@ def _apparent_table():
 APPARENT_SPECIES = _apparent_table()
 
 
+def _stat_tables():
+    from vgcjax.core.dex import load_tables_np
+    t = load_tables_np()
+    return t["species_base_stats"], t["nature_plus"], t["nature_minus"]
+
+
+def own_stats(m, p, b):
+    """The stats a player's request shows for its own mon (PS: sim/pokemon.ts:1180-1186 getSwitchRequestData reads
+    baseStoredStats). setSpecies writes baseStoredStats only when not transforming (sim/pokemon.ts:1429), so it is the
+    current species' calculated stats, or the pre-Transform species' while transformed; storedStats changes (Transform,
+    Power Split / Guard Split, Speed Swap, Power Trick) never show, which would otherwise leak the opponent's stats."""
+    from vgcjax.core import stats as ST
+    base_t, plus_t, minus_t = (jnp.asarray(x) for x in _stat_tables())
+    sp = jnp.where(m.transformed[p, b], m.base_species[p, b], m.species[p, b]).astype(I32)
+    nat = m.nature[p, b].astype(I32)
+    _, stats = ST.calc_stats(base_t[sp], m.sp[p, b].astype(I32), plus_t[nat], minus_t[nat])
+    return stats
+
+
 def apparent_species(sp):
     """The species a player sees in the protocol details (Greninja-Bond -> Greninja)."""
     return jnp.asarray(APPARENT_SPECIES)[jnp.asarray(sp, I32)]
@@ -186,7 +205,7 @@ def observe(st: S.State, player, cfg, masks) -> Obs:
         b = jnp.argmax(sd.brought_sheet_idx[p] == i)
         inb = jnp.any(sd.brought_sheet_idx[p] == i)
         pos = jnp.argmax(sd.ps_order[p] == b)
-        own_rows.append(jnp.where(inb, jnp.concatenate([m.stats[p, b].astype(I32), m.sp[p, b].astype(I32),
+        own_rows.append(jnp.where(inb, jnp.concatenate([own_stats(m, p, b).astype(I32), m.sp[p, b].astype(I32),
                                                         jnp.stack([m.hp[p, b], m.maxhp[p, b]]).astype(I32),
                                                         m.pp[p, b].astype(I32), pos[None].astype(I32)]), 0))
     own_v = jnp.stack(own_rows).astype(I16)

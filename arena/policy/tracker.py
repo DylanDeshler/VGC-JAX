@@ -965,6 +965,9 @@ class Tracker:
                 m.is_active[s, b] = mon.is_active
                 m.stats[s, b] = mon.stats
                 m.sp[s, b] = mon.sp
+                m.transformed[s, b] = mon.transformed
+                if s == self.p and mon.sheet >= 0:      # observe recomputes own stats from species / SP / nature
+                    m.nature[s, b] = self.team["nature"][s, mon.sheet]
                 m.pp[s, b] = mon.pp
                 m.move_ids[s, b] = self.team["moves"][s, mon.sheet]
                 m.previously_switched_in[s, b] = min(mon.switched_in, 127)
