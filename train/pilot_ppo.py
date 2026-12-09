@@ -67,6 +67,9 @@ import json
 import math
 import time
 
+SESSION = f"{int(time.time())}-{os.getpid()}"   # one per process start (resume = new session)
+T_START = time.time()
+
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.stdout.reconfigure(line_buffering=True) # logs redirected to a file show each line as it's printed
 
@@ -251,6 +254,22 @@ if init_from == 'resume':
 book = ELO.EloBook(out_dir)
 
 
+def _git_hash():
+    try:
+        import subprocess
+        return subprocess.run(['git', 'rev-parse', '--short', 'HEAD'], capture_output=True, text=True,
+                              cwd=os.path.dirname(os.path.abspath(__file__))).stdout.strip()
+    except OSError:
+        return ''
+
+
+# one line per process start: config.json is overwritten on resume, this keeps every session's flags (dashboard)
+with open(os.path.join(out_dir, 'sessions.jsonl'), 'a') as f:
+    f.write(json.dumps({'session': SESSION, 'ts': time.time(), 'argv': sys.argv, 'config': config,
+                        'resumed_from_update': int(ts.update) if init_from == 'resume' else None,
+                        'devices': [str(d) for d in jax.devices()], 'git': _git_hash()}) + '\n')
+
+
 def save_checkpoint():
     CK.save(ckpt_path, {'ts': ts, 'train_seconds': train_seconds})
     u = int(ts.update)
@@ -259,6 +278,7 @@ def save_checkpoint():
 
 
 def log_line(d):
+    d = {'ts': time.time(), 'session': SESSION, 'wall_hours': (time.time() - T_START) / 3600, **d}
     with open(os.path.join(out_dir, 'train_log.jsonl'), 'a') as f:
         f.write(json.dumps(d) + '\n')
 
@@ -269,6 +289,30 @@ def host_rss_gb():
             return {k: int(v.split()[0]) / 2 ** 20 for k, v in (l.split(':', 1) for l in f) if k in ('VmRSS', 'VmHWM')}
     except OSError:
         return {}
+
+
+def host_mem_log():
+    """host/{rss_gb, hwm_gb, mem_available_gb, mem_total_gb} for the training log (Linux; {} elsewhere)."""
+    out = {}
+    r = host_rss_gb()
+    if r:
+        out = {'host/rss_gb': r.get('VmRSS', float('nan')), 'host/hwm_gb': r.get('VmHWM', float('nan'))}
+    try:
+        with open('/proc/meminfo') as f:
+            mi = {k: int(v.split()[0]) / 2 ** 20 for k, v in (l.split(':', 1) for l in f)}
+        out.update({'host/mem_available_gb': mi.get('MemAvailable', float('nan')),
+                    'host/mem_total_gb': mi.get('MemTotal', float('nan'))})
+    except OSError:
+        pass
+    return out
+
+
+def heartbeat(update, phase):
+    """{out_dir}/heartbeat.json: the dashboard's live / compiling / evaluating / stalled signal (rewritten each update)."""
+    tmp = os.path.join(out_dir, 'heartbeat.json.tmp')
+    with open(tmp, 'w') as f:
+        json.dump({'update': int(update), 'ts': time.time(), 'phase': phase, 'session': SESSION}, f)
+    os.replace(tmp, os.path.join(out_dir, 'heartbeat.json'))
 
 
 def trim_host_memory():
@@ -304,6 +348,7 @@ def evaluate(update):
         r = jax.device_get(trainer.evaluate(ts.params, p_opp, jax.random.fold_in(k, i), jnp.asarray(kind, jnp.int32),
                                             eval_envs, eval_steps))
         n = float(r['finished']) * (trainer.B if trainer.split else eval_envs)   # split: num_envs battles
+        res[f'eval/{name}/n'] = n
         if n > 0:
             book.record(me, name, float(r['win']) * n, float(r['draw']) * n, n)
         for kk, v in r.items():
@@ -325,12 +370,14 @@ start = int(ts.update)
 t_last = time.time()
 last_metrics = None
 print(f"compiling train_step (first update) ...")
+heartbeat(start, 'compiling')
 t_c = time.time()
 u = start
 while not total_updates or u < total_updates:
     ts, carry, metrics = trainer.train_step(ts, carry)
     u += 1
     last = bool(total_updates) and u == total_updates
+    heartbeat(u, 'train')
     if u == start + 1:
         jax.block_until_ready(metrics)
         r0 = host_rss_gb()
@@ -357,16 +404,21 @@ while not total_updates or u < total_updates:
               f"{m['trunc_rate']:.2f} | {dt * 1000:.0f}ms/upd {sps:.0f} env-steps/s"
               + (f" | gpu peak {mem['peak_bytes_in_use']:.1f}G" if 'peak_bytes_in_use' in mem else ""))
         log_line({'update': u, 'env_steps': u * num_envs * num_steps, 'env_steps_per_sec': sps,
-                  'train_hours': train_seconds / 3600, **{f'gpu/{k}': v for k, v in mem.items()}, **m})
+                  'sec_per_update': dt, 'battles_per_sec': m['episodes'] / dt,
+                  'decisions_per_sec': m['decision_frac'] * num_envs * num_steps * 2 / dt,
+                  'train_hours': train_seconds / 3600, **{f'gpu/{k}': v for k, v in mem.items()}, **host_mem_log(),
+                  **m})
         last_metrics = m
     if u % eval_every == 0 or last:
         t_e = time.time()
+        heartbeat(u, 'eval')
         ev, ratings = evaluate(u)
+        ev['eval_seconds'] = time.time() - t_e
         print(f"eval {u}: Elo {ev['eval/elo']:.0f} (heuristic {ev['eval/elo_heuristic']:.0f}) | "
               + ', '.join(f"{k[5:-4]} {v:.2f}" for k, v in ev.items() if k.endswith('/win'))
               + f" ({time.time() - t_e:.1f}s)")
-        log_line({'update': u, **ev})
         trim_host_memory()
+        log_line({'update': u, **ev, **host_mem_log()})
         print(f"host memory after eval: {host_rss_gb()}")
         diag = {'update': u, 'metrics': last_metrics, 'eval': ev, 'elo': ratings,
                 'league': {'hof_update': np.asarray(ts.hof_update).tolist(), 'hof_wins': np.asarray(ts.hof_wins).tolist(),
@@ -375,5 +427,7 @@ while not total_updates or u < total_updates:
             json.dump(diag, f, indent=1)
         t_last += time.time() - t_e # eval time is not training time
     if u % save_every == 0 or last:
+        heartbeat(u, 'ckpt')
         save_checkpoint()
+heartbeat(u, 'done')
 print(f"done at update {u}: {train_seconds / 3600:.2f} train hours")

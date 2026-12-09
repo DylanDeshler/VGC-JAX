@@ -83,6 +83,11 @@ class EloBook:
             r -= r[idx[ANCHOR]]
             if np.max(np.abs(step)) < 1e-6:
                 break
+        # standard errors (Elo): the inverse of the penalised Hessian's diagonal (marginal, ignoring covariance; the
+        # anchor is fixed at 0)
+        p = 1.0 / (1.0 + np.exp(-(r[:, None] - r[None, :])))
+        hdiag = (Ng * p * (1 - p)).sum(1) + prior
+        self.se = {q: (0.0 if q == ANCHOR else float(SCALE / math.sqrt(hdiag[idx[q]]))) for q in players}
         return {p: float(r[idx[p]] * SCALE) for p in players}
 
     def curve(self, ratings):
@@ -97,6 +102,9 @@ class EloBook:
                 f.write(f"{u},{e:.1f}\n")
         with open(os.path.join(self.dir, "ratings.json"), "w") as f:
             json.dump(ratings, f, indent=1)
+        if getattr(self, "se", None):
+            with open(os.path.join(self.dir, "ratings_se.json"), "w") as f:
+                json.dump(self.se, f, indent=1)
         try:
             import matplotlib
             matplotlib.use("Agg")
