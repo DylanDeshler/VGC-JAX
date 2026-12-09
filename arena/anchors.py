@@ -76,9 +76,22 @@ def ckpt_player(spec: str) -> str:
     return f"ckpt:{os.path.basename(os.path.normpath(run))}/{upd}"
 
 
+def record_path(path: str) -> str:
+    """A path as recorded in results / the ladder: relative to the repo when it lies in the workspace (no home
+    directories in committed records), else as given."""
+    a = os.path.abspath(path)
+    if os.path.isabs(path) and a.startswith(server.WORKSPACE + os.sep):
+        return os.path.relpath(a, server.REPO)
+    return path
+
+
 def meta(name: str) -> dict:
     if is_ckpt(name):
-        return {"player": ckpt_player(name), "anchor": None, "version": "vgcjax-client", "spec": name}
+        spec = name
+        if name.startswith("run:"):
+            run, at, upd = name[4:].partition("@")
+            spec = f"run:{record_path(run)}{at}{upd}"
+        return {"player": ckpt_player(name), "anchor": None, "version": "vgcjax-client", "spec": spec}
     lib, _ = ANCHORS[name]
     v = lib_version(lib)
     return {"player": f"{name}@{v.split('==')[1]}", "anchor": name, "version": v}
@@ -202,10 +215,17 @@ def play_block(chal: str, acc: str, chal_teams: list[dict], acc_teams: list[dict
             return [], a.games(), f"acceptor {acc} not ready (see {work}/{au}.err)"
         c = _Proc(_cmd(chal, "challenge", cu, au, port, files["c"], n, seed + 1, logs), os.path.join(work, f"{cu}.err"))
         deadline = time.time() + 60 + per_game_timeout * n
+        one_gone = None   # a side that died (e.g. killed by memguard) leaves the other waiting: 30 s grace, then stop
         while time.time() < deadline and (c.p.poll() is None or a.p.poll() is None):
+            if one_gone is None and (c.p.poll() is not None or a.p.poll() is not None):
+                one_gone = time.time()
+            if one_gone is not None and time.time() - one_gone > 30:
+                break
             time.sleep(0.2)
         if c.p.poll() is None or a.p.poll() is None:
-            err = f"block timed out after {len(c.games())}/{n} games"
+            gone = [w for w, p in (("challenger", c), ("acceptor", a)) if p.p.poll() not in (None, 0)]
+            err = (f"block stopped after {len(c.games())}/{n} games: {' and '.join(gone)} exited early"
+                   if gone else f"block timed out after {len(c.games())}/{n} games")
     finally:
         for p in (c, a):
             if p is not None:
@@ -223,10 +243,10 @@ def play_match(a: str, b: str, games: int, pool: str = "md_v1", port: int = serv
     rows_pool = load_pool(pool)
     n1 = (games + 1) // 2
     pairs = team_pairs(rows_pool, n1, f"{a}|{b}|{pool}|{seed}")
-    match_id = f"{a}-vs-{b}-{results.now()}-{secrets.token_hex(2)}"
+    ma, mb = meta(a), meta(b)
+    match_id = f"{ma.get('spec', a)}-vs-{mb.get('spec', b)}-{results.now()}-{secrets.token_hex(2)}"
     work = work or tempfile.mkdtemp(prefix="arena-")
     os.makedirs(work, exist_ok=True)
-    ma, mb = meta(a), meta(b)
     common = dict(format=server.FORMAT, ps=PS_COMMIT, pool=pool, match=match_id, **(extra or {}))
     rows = []
     blocks = [(a, b, [p[0] for p in pairs], [p[1] for p in pairs], ma, mb),

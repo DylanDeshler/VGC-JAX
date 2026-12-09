@@ -19,7 +19,7 @@ File (arena/ladder.json, schema 1; ``--ladder`` / env ARENA_LADDER select anothe
        "pikapro-sh@0.3.0": {"kind": "anchor", "anchor": "pikapro-sh", "version": "pikapro==0.3.0", "elo": 1681.0,
                             "se": 37.3, "games": 500, "added": ts, "source": "anchor_ratings.json <ts>"},
        "ckpt:mock_run-u150-1a2b3c4d/150": {"kind": "ckpt", "store_dir": "mock_run-u150-1a2b3c4d", "update": 150,
-                            "run_id": "mock_run", "run_dir": "/abs/runs/mock_run", "config_sha256": ...,
+                            "run_id": "mock_run", "run_dir": "runs/mock_run", "config_sha256": ...,
                             "params_sha256": ..., "elo": 1420.3, "se": 31.0, "games": 160, "vs": {...},
                             "added": ts, "ladder_version": "r0-...", "results": "arena/results.jsonl"}}}
 
@@ -190,8 +190,9 @@ def freeze(spec: str, store: str | None = None) -> dict:
     store_dir = f"{run_id}-u{u}-{psha[:8]}"
     root = store_root(store)
     d = os.path.join(root, store_dir)
-    prov = dict(store_dir=store_dir, update=u, run_id=run_id, run_dir=os.path.abspath(run), config_sha256=csha,
-                params_sha256=psha, source_params=os.path.abspath(params))
+    prov = dict(store_dir=store_dir, update=u, run_id=run_id, run_dir=anchors.record_path(os.path.abspath(run)),
+                config_sha256=csha, params_sha256=psha,
+                source_params=anchors.record_path(os.path.abspath(params)))
     if not os.path.exists(os.path.join(d, "provenance.json")):
         os.makedirs(d, exist_ok=True)
         shutil.copyfile(cfg, os.path.join(d, "config.json"))

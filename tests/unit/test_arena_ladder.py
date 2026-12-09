@@ -221,3 +221,12 @@ def test_consistency_alarm(lad_path, tmp_path):
     lad.doc["players"]["pikapro-sh@0.3.0"]["elo"] -= 150.0         # a fixed rating far from what the games say
     c = L.consistency(lad, results.load(out))
     assert c["alarm"] and c["players"]["pikapro-sh@0.3.0"]["z"] > 2
+
+
+def test_records_carry_no_workspace_absolute_paths():
+    from arena import server
+    store_spec = f"run:{os.path.join(server.WORKSPACE, 'arena-ladder-store', 'x-u5-12345678')}@5"
+    m = anchors.meta(store_spec)
+    assert m["spec"] == "run:../arena-ladder-store/x-u5-12345678@5" and m["player"] == "ckpt:x-u5-12345678/5"
+    assert anchors.meta("run:runs/a@3")["spec"] == "run:runs/a@3"
+    assert anchors.record_path("/elsewhere/run") == "/elsewhere/run"
