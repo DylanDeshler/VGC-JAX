@@ -78,18 +78,10 @@ def reference_state(eng, b, d, trk: Tracker):
     st = jax.tree_util.tree_map(np.array, from_ps_snapshot(d["snap"], b["team_sets"]))
     # from_ps_snapshot leaves Sides.mega_used False (PS keeps no side flag: Champions clears canMegaEvo instead); the
     # engine sets it at the Mega (effects/mega.py). Reference: a side whose mon is in a Mega forme has used it.
-    from vgcjax.data import ids
     for s, side in enumerate(d["snap"]["state"]["sides"]):
         st.sides.mega_used[s] = any(re.search(r"mega[xyz]?$", P.to_id(str(pk.get("species", "")).split(":")[-1]))
                                   for pk in side["pokemon"])
-    # from_ps_snapshot does not read side conditions either: the reference takes them from the snapshot JSON
-    for s, side in enumerate(d["snap"]["state"]["sides"]):
-        for c, es in (side.get("sideConditions") or {}).items():
-            ci = ids.CONDITIONS.index(c) if c in ids.CONDITIONS else -1
-            if ids.SIDE_BASE <= ci < ids.SIDE_END:
-                k = ci - ids.SIDE_BASE
-                st.sides.side_cond_bits[s] |= np.uint32(1 << k)
-                st.sides.side_cond_state[s, k, 0] = (es or {}).get("duration", 0) or 0
+    # side conditions (and their extensions) come from from_ps_snapshot itself (vgcjax/battle/snapshot.py)
     true_b = [{int(sh): bb for bb, sh in enumerate(st.sides.brought_sheet_idx[s])} for s in range(2)]
 
     def remap(r, is_side):
@@ -168,6 +160,8 @@ def run(path, closed=True, max_battles=0, verbose=False):
     import jax
     eng = Engine(closed)
     counts = collections.Counter()
+    counts_ill = collections.Counter()                 # the same, in battles with an Illusion holder
+    n_dec_ill = n_exact_ill = 0
     samples = collections.defaultdict(list)
     n_dec = n_ev = ev_bad = n_mask = mask_bad = n_exact = 0
     unknown = collections.Counter()
@@ -175,6 +169,7 @@ def run(path, closed=True, max_battles=0, verbose=False):
         if max_battles and bi >= max_battles:
             break
         b = json.loads(line)
+        ill = "|Illusion|" in "".join(b["teams"])
         for p, side in enumerate(("p1", "p2")):
             trk = Tracker(side, b["teams"][p], closed_sheets=closed)
             ident = None
@@ -211,6 +206,8 @@ def run(path, closed=True, max_battles=0, verbose=False):
                 exact = all(np.array_equal(np.asarray(getattr(o_t, f)), np.asarray(getattr(o_r, f)))
                             for f in o_r.__dataclass_fields__)
                 n_exact += exact
+                n_dec_ill += ill
+                n_exact_ill += exact and ill
                 for field in o_r.__dataclass_fields__:
                     a, r = np.asarray(getattr(o_t, field)), np.asarray(getattr(o_r, field))
                     if a.shape != r.shape:
@@ -224,6 +221,7 @@ def run(path, closed=True, max_battles=0, verbose=False):
                     for c in cols:
                         key = (field, names[c] if names and c < len(names) else c)
                         counts[key] += 1
+                        counts_ill[key] += ill
                         if len(samples[key]) < 3:
                             sel = diff[diff[:, -1] == c] if c is not None else diff
                             samples[key].append(dict(battle=bi, k=d["k"], turn=d["turn"], side=side,
@@ -245,6 +243,8 @@ def run(path, closed=True, max_battles=0, verbose=False):
         if verbose:
             print(f"battle {bi}: decisions so far {n_dec}, mismatching fields {sum(counts.values())}", flush=True)
     return dict(decisions=n_dec, decisions_exact=n_exact, mismatches={f"{k[0]}.{k[1]}": v for k, v in counts.most_common()},
+                illusion_battles=dict(decisions=n_dec_ill, decisions_exact=n_exact_ill,
+                                      mismatches={f"{k[0]}.{k[1]}": v for k, v in counts_ill.most_common() if v}),
                 reducer=dict(chunks_bad=ev_bad, records=n_ev), masks=dict(decisions=n_mask, bad=mask_bad),
                 unknown_lines=dict(unknown.most_common(20)),
                 samples={(k if isinstance(k, str) else f"{k[0]}.{k[1]}"): v for k, v in samples.items()})
