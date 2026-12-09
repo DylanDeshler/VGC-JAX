@@ -160,11 +160,15 @@ def infer_choices(t: dict) -> dict:
     names = {}             # protocol name -> sheet index (user side)
     team = t["team"]
 
-    def sheet_of(details):
+    def sheet_of(details, ident=""):
+        nm = ident.split(": ", 1)[1] if ": " in ident else ""
         sp = DX.to_id(details.split(",")[0])
-        for i, st in enumerate(team):
-            if st["species"] == sp or sp.startswith(st["species"]) or st["species"].startswith(sp):
-                return i
+        for test in (lambda st: nm and st.get("name") == nm,
+                     lambda st: st["species"] == sp or sp.startswith(st["species"]) or st["species"].startswith(sp),
+                     lambda st: DX.base_species(st["species"]) == DX.base_species(sp)):
+            for i, st in enumerate(team):
+                if test(st):
+                    return i
         return -1
 
     out = {}
@@ -176,7 +180,7 @@ def infer_choices(t: dict) -> dict:
         for ln in lines[pos:d["cut"]]:
             p = ln.split("|")[1:] if ln.startswith("|") else [""]
             if p[0] in ("switch", "drag") and p[1].startswith(side):
-                names[p[1].split(": ", 1)[1]] = sheet_of(p[2])
+                names[p[1].split(": ", 1)[1]] = sheet_of(p[2], p[1])
                 active[_slot(p[1])] = p[1].split(": ", 1)[1]
         pos = d["cut"]
         span = _turn_span(lines, d, decs)
@@ -185,7 +189,7 @@ def infer_choices(t: dict) -> dict:
             for ln in lines[d["cut"]:]:
                 p = ln.split("|")[1:] if ln.startswith("|") else [""]
                 if p[0] in ("switch", "drag") and p[1].startswith(side):
-                    s = sheet_of(p[2])
+                    s = sheet_of(p[2], p[1])
                     if s >= 0 and s not in leads + rest:
                         (leads if len(leads) < 2 and _slot(p[1]) == len(leads) else rest).append(s)
             order = list(t.get("brought") or [])
@@ -205,7 +209,7 @@ def infer_choices(t: dict) -> dict:
                 for ln in span:
                     p = ln.split("|")[1:] if ln.startswith("|") else [""]
                     if p[0] == "switch" and p[1].startswith(side) and _slot(p[1]) == k:
-                        c = {"kind": "switch", "sheet": sheet_of(p[2])}
+                        c = {"kind": "switch", "sheet": sheet_of(p[2], p[1])}
                         break
                 sl.append(c)
                 seen += 1
@@ -226,13 +230,15 @@ def infer_choices(t: dict) -> dict:
             if p[0] == "-mega":
                 mega[k] = True
             elif p[0] == "switch" and sl[k] is None:
-                sl[k] = {"kind": "switch", "sheet": sheet_of(p[2])}
+                sl[k] = {"kind": "switch", "sheet": sheet_of(p[2], p[1])}
             elif p[0] == "move" and sl[k] is None and nm == active[k] and not any(x.startswith("[from]") for x in p[3:]):
                 tgt = p[3] if len(p) > 3 and re.match(r"^p[12][ab]", p[3] or "") else None
                 mv = DX.move(p[2])
                 if mv.get("target") not in ("normal", "any", "adjacentFoe", "adjacentAlly", "adjacentAllyOrSelf"):
                     tgt = None
                 sl[k] = {"kind": "move", "move": DX.to_id(p[2]), "target": tgt[:3] if tgt else None, "mega": False}
+            elif p[0] == "-start" and sl[k] is None and nm == active[k] and DX.to_id(p[2].split(":")[-1]) == "encore":
+                sl[k] = {"kind": "unknown", "why": "encored before moving"}
             elif p[0] == "cant" and sl[k] is None and nm == active[k]:
                 sl[k] = {"kind": "unknown", "why": DX.to_id(p[2].split(":")[-1])}
         for k in range(2):
