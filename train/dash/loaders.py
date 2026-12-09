@@ -291,6 +291,27 @@ def wilson(k, n, z=1.96):
     return max(0.0, mid - half), min(1.0, mid + half)
 
 
+def eval_table(evals):
+    """Eval lines -> one row per (update, opponent): n (battles that finished; older runs without eval/<opp>/n get
+    None), win / draw / score / finished / turns, and Wilson 95% CIs of win and score (None without n)."""
+    out = []
+    for r in evals:
+        opp = {}
+        for k, v in r.items():
+            parts = k.split("/")
+            if len(parts) == 3 and parts[0] == "eval":
+                opp.setdefault(parts[1], {})[parts[2]] = v
+        for name, d in opp.items():
+            n = d.get("n") if finite(d.get("n")) else None
+            row = dict(update=r.get("update"), opp=name, n=n, **{k: d.get(k) for k in
+                                                                   ("win", "draw", "score", "finished", "turns")})
+            for k in ("win", "score"):
+                lo, hi = wilson(d[k] * n, n) if n and finite(d.get(k)) else (None, None)
+                row[f"{k}_lo"], row[f"{k}_hi"] = lo, hi
+            out.append(row)
+    return out
+
+
 def elo_expected(ra, rb):
     """Bradley-Terry expected score of a against b (Elo units: 400 log10 odds)."""
     return 1.0 / (1.0 + 10.0 ** ((rb - ra) / 400.0))

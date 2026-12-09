@@ -67,7 +67,7 @@ def test_api(server):
     meta = _get(base, "/api/run?run=grp/r1")
     assert meta["config"]["target_kl"] == 0.02 and "thresholds" in meta
     assert _get(base, "/api/alerts?run=grp/r1")["status"]["status"] == "live"
-    assert _get(base, "/api/diags?run=grp/r1") == {"diags": []}
+    assert _get(base, "/api/diags?run=grp/r1") == {"diags": [], "evals": []}
     (run / "diagnostics").mkdir()
     (run / "diagnostics" / "diag_4.json").write_text(json.dumps(dict(
         update=4, elo={"u4": 70.0}, league=dict(hof_update=[0, -1], hof_wins=[1.0, 0.0], hof_games=[2.0, 0.0]))))

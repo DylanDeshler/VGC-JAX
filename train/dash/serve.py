@@ -14,7 +14,8 @@ incrementally by byte offset and serves a JSON API plus the static frontend in t
   GET /api/alerts?run=<id>               core alert rules (train/dash/alerts.py)
   GET /api/diag?run=<id>&update=<u>      diagnostics/diag_<u>.json (full: usage species / lead pairs)
   GET /api/diags?run=<id>                every evaluation's compact summary (loaders.summarize_diag: Elo fit at that
-                                         eval, eval results, league + PFSP weights / entropy, top species usage)
+                                         eval, eval results, league + PFSP weights / entropy, top species usage) and
+                                         `evals`: per (update, opponent) results with Wilson 95% CIs
 
 Run ids are run directories relative to --runs ('/'-separated). Non-finite floats are sent as null.
 
@@ -235,7 +236,7 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(dict(status=st["status"], alerts=[a.to_json() for a in st["alerts"]]))
         if name == "diags":
             st = run_state(s, rid)
-            return self._json(dict(diags=st["diags"]))
+            return self._json(dict(diags=st["diags"], evals=L.eval_table(st["evals"])))
         if name == "diag":
             try:
                 upd = int(q.get("update", ""))

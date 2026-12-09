@@ -178,3 +178,13 @@ def test_diag_cache(tmp_path):
     s = c.summaries(str(tmp_path))
     assert [x["update"] for x in s] == [10] and s[0]["elo"] == {"u10": 1.0}
     assert c.summaries(str(tmp_path))[0] is s[0]                         # cached
+
+
+def test_eval_table():
+    ev = [{"update": 10, "eval/elo": 5.0, "eval/random/win": 0.5, "eval/random/score": 0.5, "eval/random/n": 100.0,
+           "eval/random/finished": 1.0},
+          {"update": 20, "eval/u10/win": 0.25, "eval/u10/score": 0.3}]          # pre-P0 line: no n
+    t = L.eval_table(ev)
+    assert [(r["update"], r["opp"]) for r in t] == [(10, "random"), (20, "u10")]
+    assert abs(t[0]["win_lo"] - 0.4038) < 1e-3 and t[0]["finished"] == 1.0
+    assert t[1]["n"] is None and t[1]["win_lo"] is None and t[1]["score"] == 0.3
