@@ -100,4 +100,5 @@ add a loader in `loaders.py` and an endpoint in `serve.py` (`Handler._api`). New
 
 ## Tests
 
-`uv run pytest tests/unit/test_dash_loaders.py tests/unit/test_dash_alerts.py` (synthetic fixtures, no JAX).
+`uv run pytest tests/unit/test_dash_loaders.py tests/unit/test_dash_alerts.py tests/unit/test_dash_serve.py` (synthetic
+fixtures, no JAX).
