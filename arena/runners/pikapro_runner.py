@@ -28,7 +28,7 @@ async def run(a) -> int:
 
     handler = SessionHandler(a.policy, seed=a.seed)
     client = ShowdownClient(a.username, None, server=f"127.0.0.1:{a.port}", handler=handler, max_concurrent=1,
-                            log_dir=a.log_dir, reconnect=False)
+                            log_dir=os.path.join(a.log_dir, a.username) if a.log_dir else None, reconnect=False)
     emitted = 0
 
     def flush():
