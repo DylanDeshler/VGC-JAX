@@ -1,0 +1,182 @@
+{
+ "player": "ckpt:mock_a-u150-060a4d72/150",
+ "elo": 1466.7098544325725,
+ "se": 29.427171258773942,
+ "se_boot": 28.062879282788696,
+ "se_used": 29.427171258773942,
+ "clusters": 80,
+ "n_boot": 200,
+ "boot_seconds": 0.023988008499145508,
+ "games": 160,
+ "vs": {
+  "pikapro-sh@0.3.0": {
+   "games": 40,
+   "score": 0.25
+  },
+  "pokeenv-sh@0.17.0": {
+   "games": 40,
+   "score": 0.3
+  },
+  "pikapro-mbp@0.3.0": {
+   "games": 40,
+   "score": 0.525
+  },
+  "pokeenv-mbp@0.17.0": {
+   "games": 40,
+   "score": 0.6
+  }
+ },
+ "problems": {
+  "invalid": 0,
+  "unavailable": 0,
+  "fallbacks": 0,
+  "mask_mismatch": 0,
+  "unknown_lines": 0,
+  "decisions": 1229,
+  "not_ok": 0
+ },
+ "refs": {
+  "pikapro-sh@0.3.0": 1681.0,
+  "pokeenv-sh@0.17.0": 1598.8,
+  "pikapro-mbp@0.3.0": 1476.5,
+  "pokeenv-mbp@0.17.0": 1362.8
+ },
+ "ladder": "r1-1591e93b",
+ "ladder_path": "arena/ladder.json",
+ "pairing": "md_v1-n64-s0-1d8e3b98",
+ "top": "pikapro-sh@0.3.0",
+ "top_elo": 1681.0,
+ "extrapolated": false,
+ "promotion": {
+  "nearest": [
+   "pikapro-mbp@0.3.0",
+   "pokeenv-mbp@0.17.0"
+  ],
+  "score_vs_nearest": 0.5625,
+  "games_vs_nearest": 80,
+  "gap": 9.790145567427544,
+  "top": "pikapro-sh@0.3.0",
+  "top_elo": 1681.0,
+  "band": [
+   0.4,
+   0.9
+  ],
+  "max_se": 60.0,
+  "min_gap": 25.0,
+  "reasons": [
+   "within 10 Elo of a reference (min gap 25)"
+  ],
+  "eligible": false,
+  "offer": false
+ },
+ "stop": "fixed opponents",
+ "rounds": [
+  {
+   "opponent": "pikapro-sh@0.3.0",
+   "games": 40,
+   "pairs": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9,
+    10,
+    11,
+    12,
+    13,
+    14,
+    15,
+    16,
+    17,
+    18,
+    19
+   ]
+  },
+  {
+   "opponent": "pokeenv-sh@0.17.0",
+   "games": 40,
+   "pairs": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9,
+    10,
+    11,
+    12,
+    13,
+    14,
+    15,
+    16,
+    17,
+    18,
+    19
+   ]
+  },
+  {
+   "opponent": "pikapro-mbp@0.3.0",
+   "games": 40,
+   "pairs": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9,
+    10,
+    11,
+    12,
+    13,
+    14,
+    15,
+    16,
+    17,
+    18,
+    19
+   ]
+  },
+  {
+   "opponent": "pokeenv-mbp@0.17.0",
+   "games": 40,
+   "pairs": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9,
+    10,
+    11,
+    12,
+    13,
+    14,
+    15,
+    16,
+    17,
+    18,
+    19
+   ]
+  }
+ ],
+ "session_games": 160,
+ "seconds": 348.6247389316559,
+ "spec": "run:../arena-ladder-store/mock_a-u150-060a4d72@150"
+}

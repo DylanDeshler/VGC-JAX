@@ -20,7 +20,9 @@ every client is pointed at it explicitly.
 | `policy/` | phase 2, our policy's client: `protocol.py` (port of `oracle/lib/protocol.js`), `masks.py` (request -> masks, port of `player.js` legalOptions), `tracker.py` (public info -> the State fields `observe` reads), `agent.py` (checkpoint / random policy, Bo1 belief) |
 | `runners/policy_runner.py` | the checkpoint runner (venv `arena-venvs/policy`: project deps + pikapro), same contract as the anchors' |
 | `rate.py` | `python -m arena rate <spec>`: a checkpoint vs adaptively chosen ladder references, BT fit with the ladder fixed |
-| `ladder.py`, `ladder.json` | the reference ladder (anchors + frozen checkpoint rungs, fixed ratings, versioned), `promote`, `ladder [--check]` |
+| `ladder.py`, `ladder.json` | the reference ladder (anchors + frozen checkpoint rungs, fixed ratings, versioned), `promote`, `ladder [--check]`, the team-pair bootstrap SE |
+| `pairings.py`, `pairings/` | fixed team-pair schedules (`md_v1-n64-s0.json`: the ladder's), part of the ladder version |
+| `paired_smoke/` | the paired-schedule validation record (repeat ratings of one checkpoint on the same boards) |
 | `ladder_smoke.json`, `results_ladder_smoke.jsonl` | the ladder smoke record (a mock checkpoint promoted as a rung) |
 | `../train/arena_hook.py` | the trainer's background rating (`pilot_ppo.py --arena_every`) |
 | `tools/` | `gen_views.js` (oracle battles: logs, requests, snapshots, legal pairs), `diff_obs.py` (observation differential validation), `belief_parity.py` (Bo1 belief parity), `probe_belief_compile.py` (belief step compile cost), `build_probe_pool.py` (`teams/probe_v1.jsonl`: Illusion / extender / Greninja-Bond sheets), `make_fixture.py` (unit-test fixture) |
@@ -251,7 +253,8 @@ version stay valid and adding a rung needs only its own match set.
 ```sh
 python -m arena ladder                                   # players, ratings, SE, games, provenance, version
 python -m arena ladder --check [--results a.jsonl ...]   # free refit of all ladder games; ALARM if a drift > 2 SE
-python -m arena ladder init [--force]                    # rebuild ladder.json from anchor_ratings.json (rev 0)
+python -m arena ladder init [--force] [--ratings f]      # rebuild ladder.json from anchor_ratings.json
+python -m arena ladder pairings [--n 64] [--seed 0]      # write a team-pair schedule, attach it (rev + 1)
 python -m arena rate run:runs/x@4000                     # adaptive rating against the ladder
 python -m arena promote run:runs/x@4000                  # freeze it, play the nearest references, add it as a rung
 ```
@@ -261,20 +264,57 @@ python -m arena promote run:runs/x@4000                  # freeze it, play the n
 ```json
 {"schema": 1, "rev": 1, "origin": {"pikapro-random@0.3.0": 1000.0}, "format": "gen9championsvgc2026regmd",
  "ps": "dd7a835", "pool": "md_v1", "created": "...",
+ "pairings": {"file": "pairings/md_v1-n64-s0.json", "sha256": "...", "id": "md_v1-n64-s0-1d8e3b98"},
  "players": {
   "pikapro-sh@0.3.0": {"kind": "anchor", "anchor": "pikapro-sh", "version": "pikapro==0.3.0", "elo": 1681.0,
                        "se": 37.3, "games": 500, "added": "...", "source": "anchor_ratings.json <ts>"},
   "ckpt:mock_a-u150-060a4d72/150": {"kind": "ckpt", "store_dir": "mock_a-u150-060a4d72", "update": 150,
                        "run_id": "mock_a", "run_dir": "/abs/path/runs/ladder_smoke/mock_a",
-                       "config_sha256": "...", "params_sha256": "...", "elo": 1377.8, "se": 31.1, "games": 160,
+                       "config_sha256": "...", "params_sha256": "...", "elo": 1377.8, "se": 31.1,
+                       "se_boot": 33.9, "games": 160,
                        "vs": {"pikapro-mbp@0.3.0": {"games": 40, "score": 0.425}, "...": {}},
                        "added": "...", "ladder_version": "r0-d7a056c9", "results": "arena/results_ladder_smoke.jsonl",
                        "forced": false}}}
 ```
 
-The **ladder version** is `r<rev>-<first 8 hex of sha256 of the canonical JSON>`. Every results row played against
-the ladder carries it (row key `ladder`), and `rate` / `promote` / the trainer report ratings with it. The committed
-`ladder.json` is the anchors only (rev 0, `r0-d7a056c9`); `ladder_smoke.json` is the smoke ladder below.
+The **ladder version** is `r<rev>-<first 8 hex of sha256 of the canonical JSON>` (the JSON holds the schedule's
+sha256, so the schedule is part of the version). Every results row played against the ladder carries it (row key
+`ladder`), and `rate` / `promote` / the trainer report ratings with it. The committed `ladder.json` is the anchors
+plus the schedule `md_v1-n64-s0` (rev 1, `r1-1591e93b`; rev 0, `r0-d7a056c9`, was the anchors alone, random pairs);
+`ladder_smoke.json` is the smoke ladder below (no schedule: it keeps the old random pairs).
+
+**Team-pair schedule** (`pairings.py`). A rating that draws its own random team pairs mixes the player's strength
+with how kind its pairs were: the same parameters rated 1491 +- 41 and 1378 +- 31 on two draws (smoke record
+below). The ladder therefore names one fixed schedule: 64 ordered pairs (team_a, team_b) of distinct md_v1 teams, no
+unordered pair twice, drawn with seed 0 (`ladder pairings --n --seed` writes another; a file never changes, its
+sha256 is checked on load). Each pair is played in both seats: game 1 the reference is p1 with team_a and the player
+p2 with team_b, game 2 the player is p1 with team_a and the reference p2 with team_b (the same board, players
+swapped; this also cancels a board that favours one side: in the first test game team_b won both seats). Against a
+given reference every rating (`rate` adaptive or `--anchors`, `promote`, the trainer hook, re-rates) plays the
+schedule's next pairs that this player has not yet played against it in `--out`, in schedule order: a round of
+`--batch` 10 games is 5 pairs x 2 seats, and two ratings with the same number of games against a reference saw
+exactly the same boards. After all 64 the order repeats. Rows record `pairing` (the schedule id) and `pair` (its
+index). `calibrate --paired --results <new> --out <new>` plays the anchor round robin on the schedule (fit on
+scheduled games only); applying it is `ladder init --force --ratings <new>` (a new revision). **The calibrated anchor
+ratings are unchanged**: they come from the anchor-vs-anchor games of `results.jsonl`, played on the old random pairs
+(500 games per anchor, so their pair-mix noise is smaller than a checkpoint rating's); the paired recalibration has
+not been run (15 anchor pairs x 128 games, ~2000 games).
+
+**Uncertainty: team-pair cluster bootstrap** (`ladder.fit_rating`, `ladder.bootstrap`). The analytic `se` (inverse
+Hessian of the BT fit) treats games as independent; the two seat-games of a pair share a board and a policy's results
+depend strongly on the board, so it understates the spread. `se_boot`: the player's games are grouped into clusters,
+one per (reference, pair) (rows without a pair id, i.e. random-pair matches: the unordered pair of team ids; else the
+game); the clusters are resampled with replacement (all references pooled, `--n-boot` 200, `--boot-seed` 0), each
+resample refit with the whole ladder fixed (`elo.fit_one`, one Newton solve vectorised over the resamples, the same
+penalised fit as `fit_with_fixed`), and `se_boot` is the std of the 200 ratings times sqrt(M / (M - 1)) (M clusters).
+It costs about 1-5 ms per fit (80-160 games). `se_used = max(se_boot, se)` is what the stopping rule, the promotion
+SE check and `eval/anchored_elo_se` use: the bootstrap, floored by the analytic SE because a player with no variation
+in its outcomes (e.g. 10/10 wins against one reference) has `se_boot` = 0 while its rating is prior-dominated.
+Simulated (`tests/unit/test_arena_ladder.py`, a planted N(0, 2) log-odds board effect shared by both seats, 3
+references x 12 pairs): `se_boot` / empirical spread 1.0 +- 0.2, `se_boot` ~1.28 x `se`, 95 % coverage ~0.95 for the
+bootstrap against ~0.88 for the analytic SE; with no board effect the two agree. On the old smoke games (random pairs,
+clusters by team pair): mock_a@150 1491, se 41.3, se_boot 44.3; its frozen copy 1378, se 31.1, se_boot 33.9; mock_b@250
+se 36.0 -> 40.9; random init se 51.4 -> 62.4.
 
 **Store.** A rung's checkpoint is copied into an arena-managed store (env `ARENA_LADDER_STORE`, default
 `<workspace>/arena-ladder-store`, next to `arena-venvs` and `ps-server`), one directory `<run>-u<update>-<sha8>` with
@@ -283,13 +323,13 @@ cannot change under the ladder (a training run that overwrites its `params_<u>` 
 as `run:<store>/<dir>@<u>`; its player identity is `ckpt:<dir>/<u>`. A machine that uses a ladder with rungs needs
 the store directories too (they are outside git: `*.msgpack` is ignored).
 
-**Adaptive rating** (`rate`, default): rounds of `--batch` games (10; half per seat, fixed pool team pairs) against
+**Adaptive rating** (`rate`, default): rounds of `--batch` games (10: the next 5 schedule pairs, both seats) against
 one reference at a time. The opponent is chosen from the current estimate (`ladder.select_opponent`): among the
 references whose expected score lies in `--band` (0.1-0.9), the one with the most information per game, p(1-p)
 divided by (1 + games already played against it / batch), so the rating spreads over the two or three nearest
 references. With no reference in the band, the nearest one. The first round starts at `--estimate` (the trainer
 passes the previous anchored rating) or the ladder median. After each round the player is refit with the whole ladder
-fixed over all its games in `--out`. Stops at SE <= `--se-target` (40), at `--games` session games (100), or when no
+fixed over all its games in `--out`. Stops at `se_used` <= `--se-target` (40), at `--games` session games (100), or when no
 reference is in the band and the nearest already has two rounds. The report lists rating +- SE, the stop reason,
 score and games per opponent, client problem counts, a warning when the rating is above the top rung ("rating
 extrapolated; promote a new reference") and, if the player qualifies, the `arena promote` command.
@@ -298,13 +338,13 @@ extrapolated; promote a new reference") and, if the player qualifies, the `arena
 
 - pooled score against the `--k` (2) references nearest its rating is within `--band` (0.40-0.90): the rating is
   anchored by references it neither crushes nor loses to;
-- SE <= `--max-se` (60) and at least `--min-gap` (25) Elo from every existing reference (no redundant rungs);
+- `se_used` <= `--max-se` (60) and at least `--min-gap` (25) Elo from every existing reference (no redundant rungs);
 - `rate` *offers* promotion only when, in addition, the rating is within 150 Elo of the top rung or above it (rungs are
   wanted where the ladder runs out).
 
 `promote <spec>` freezes the checkpoint into the store, plays its frozen copy against the `--refs` (4) references
 nearest its estimate (the original spec's fit from `--out`, else `--estimate`, else the ladder median), `--games` (40)
-each, both seats; games the frozen copy already has against a reference count, so a rerun with other thresholds plays
+each (the schedule's next unplayed pairs, both seats); games the frozen copy already has against a reference count, so a rerun with other thresholds plays
 nothing new. It fits the rung with all ladder ratings fixed and, if the check passes (or with `--force`, recorded as
 `forced`), adds it (rev + 1). `--dry-run` checks without games or changes.
 
@@ -327,7 +367,9 @@ dashboard):
 | field | meaning |
 |---|---|
 | `update` | the rated snapshot's update (the line arrives after later training lines: key by update) |
-| `eval/anchored_elo`, `eval/anchored_elo_se` | rating and SE on the ladder scale |
+| `eval/anchored_elo`, `eval/anchored_elo_se` | rating and SE on the ladder scale (SE = `se_used`: team-pair bootstrap, floored by the analytic SE) |
+| `eval/anchored_elo_se_analytic`, `eval/anchored_elo_se_boot` | the analytic (independent games) SE and the raw bootstrap SE |
+| `eval/anchored_pairs`, `eval/anchored_pairing` | team-pair clusters behind the fit; the schedule id |
 | `eval/anchored_ladder` | ladder version (`r<rev>-<hash>`) the rating refers to |
 | `eval/anchored_games` | games behind the fit (all of this player's games in the run's arena results) |
 | `eval/anchored_extrapolated` | 1 if above the top rung (promote a new reference) |
@@ -369,12 +411,46 @@ seed 0; `mock_b` = 300 updates, seed 1.
   13.6 GB (other jobs on the machine; the runner itself peaked at 0.4 GB). The other side then waited out the block
   timeout. `play_block` now stops 30 s after one side exits.
 
+**Paired-schedule record** (`paired_smoke/`, ladder `r1-1591e93b`, schedule `md_v1-n64-s0-1d8e3b98`, local server).
+The same parameters, mock_a@150, rated four times: twice as the run's checkpoint (`ckpt:mock_a/150`) and twice as
+its frozen store copy (`ckpt:mock_a-u150-060a4d72/150`), each into its own results file with `--anchors pikapro-sh
+pokeenv-sh pikapro-mbp pokeenv-mbp --games 40` (pairs 0-19 against each reference, both seats: 160 games and 80
+team-pair clusters per rating, every rating on exactly the same 160 boards; runner seeds differ per repeat). All 640
+games ok, 0 unavailable / fallbacks / mask mismatches / unknown lines; one pokeenv-mbp game (rep1_orig, pair 14) had
+370 invalid choices from the anchor ("You sent more choices than unfainted Pokemon", poke-env after a faint).
+
+| rating | Elo | se (analytic) | se_boot | vs pikapro-sh / pokeenv-sh / pikapro-mbp / pokeenv-mbp |
+|---|---|---|---|---|
+| rep1 checkpoint | 1471.7 | 29.4 | 30.6 | .40 / .28 / .42 / .60 |
+| rep1 frozen copy | 1486.5 | 29.2 | 30.6 | .35 / .42 / .42 / .57 |
+| rep2 checkpoint | 1431.3 | 29.9 | 28.8 | .17 / .30 / .42 / .60 |
+| rep2 frozen copy | 1466.7 | 29.4 | 28.1 | .25 / .30 / .53 / .60 |
+
+- The four ratings span 1431-1487 (std 23); every pairwise difference is within 1.31 combined se_boot (largest
+  55 Elo, rep1 frozen vs rep2 checkpoint; z of the six pairs 0.12-1.31). Before (random pairs per rating) the same
+  parameters gave 1491 +- 41 and 1378 +- 31 (113 apart). Pooling all 640 games: 1464, se 14.7, se_boot 17.0 (the
+  bootstrap merges the four plays of a board into one cluster).
+- se_boot / se is 0.94-1.04 here: with each board played in both seats the board effect largely cancels inside the
+  cluster (on the same board and seat two repeats agree on 53-67 % of outcomes), so the analytic SE is roughly right
+  for scheduled ratings. On the old random-pair games the bootstrap is 7-21 % larger than the analytic SE (above).
+- **Trainer hook end to end** (`pilot_ppo.py --recipe=mock --bo1=False --total_updates=20 --eval_every=10
+  --arena_every=1 --arena_games=20`, local server, trainer under memguard at 8 GB, peak 3.4 GB): the eval at update 10
+  launched the rating; the eval at 20 was skipped (still running); the result landed at update 20 in
+  `train_log.jsonl` and `diagnostics/diag_10.json`: anchored Elo 1055, `eval/anchored_elo_se` 97.6 (= se_boot),
+  `_analytic` 96.0, `eval/anchored_pairs` 10, `eval/anchored_pairing` md_v1-n64-s0-1d8e3b98, 20 games (pikapro-mbp
+  .10, pokeenv-random .50, pairs 0-4 each), 0 problems, 39 s.
+
 ## What remains
 
+- **Paired anchor recalibration** (`calibrate --paired`, then `ladder init --force --ratings`): optional; the
+  anchors' ratings still come from random-pair games (see "Team-pair schedule").
+- **pokeenv-mbp invalid-choice storms**: one game in 640 above sent 370 invalid choices after a faint; the game still
+  finished and counts. Watch `invalid` in the anchors' rows.
 - **Phase 3: VGC-Bench BC checkpoint** as a stronger anchor (its own venv with torch, port of its player).
 - **Running on a training box** (GPU or CPU): Node >= 22; the `ps-server` copy (built `oracle/ps` rsynced, or
   `python -m arena.server start` copies it from a built `oracle/ps`); the three venvs (pikapro, pokeenv, policy; Setup
   above; `ARENA_VENVS`); `python -m arena.server start` once; the ladder file and, if it has rungs, the store
   directories (`ARENA_LADDER_STORE`). `scripts/memguard.sh` is macOS-only: on Linux the policy runner runs unguarded
-  unless `ARENA_MEMGUARD=1` (it peaks at about 5 GB with a Bo1 belief checkpoint). Each rating uses a CPU core per side plus the server, about
-  0.5-1 s per game (60 games about a minute), never the GPU.
+  unless `ARENA_MEMGUARD=1` (it peaks at about 5 GB with a Bo1 belief checkpoint). Each rating uses a CPU core per
+  side plus the server, about 0.5-1 s per game plus about 35 s per block to compile a Bo1 client (a 160-game rating
+  against 4 references: about 12 min), never the GPU.

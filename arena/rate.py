@@ -121,7 +121,8 @@ def fit_player(player: str, rows: list[dict], session_rows: list[dict] | None = 
     sch = lad.schedule
     return dict(player=player, elo=fit["elo"], se=fit["se"], se_boot=fit["se_boot"], se_used=fit["se_used"],
                 clusters=fit["clusters"], n_boot=fit["n_boot"], boot_seconds=boot_seconds, games=len(games), vs=per,
-                problems=probs, refs={p: ratings[p] for p in per}, ladder=lad.version, ladder_path=lad.path,
+                problems=probs, refs={p: ratings[p] for p in per}, ladder=lad.version,
+                ladder_path=anchors.record_path(lad.path) if lad.path else None,
                 pairing=sch.id if sch else None, top=top_p, top_elo=top_r, extrapolated=extrap, promotion=promo)
 
 
