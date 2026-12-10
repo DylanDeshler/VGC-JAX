@@ -102,7 +102,7 @@ priors = 'data/priors/set_priors_bo1.npz'
 belief_taken = 4 # per-decision capacity of damage-taken observations (a doubles turn has at most 4 opponent hits on us)
 belief_dealt = 4 # damage-dealt observations
 belief_speed = 4 # speed-order pairs
-belief_pool = '1.0,1.0,1.0' # taken,dealt,speed pool sizes per belief (x num_envs x 2): grids computed per env step
+belief_pool = '0.6,0.5,0.6' # taken,dealt,speed pool sizes per belief (x num_envs x 2): grids computed per env step (~2x the measured mean need 0.28 / 0.22 / 0.29)
 # teams
 meta_teams = 'data/teams/real_sheets_md_v1.jsonl' # Reg M-D open team sheets (real_sheets_mc_v1: the frozen M-C corpus)
 gen_teams = 'data/teams/bank_core.npz'
