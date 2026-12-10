@@ -17,7 +17,8 @@ def save(path, tree):
 
 def load(path, template, fill_missing=False):
     """Restore into the structure / shapes / dtypes of `template`. fill_missing: dict keys the file lacks (a newer
-    template, e.g. new hyperparameters) keep the template's values instead of failing."""
+    template, e.g. new hyperparameters) and arrays whose shape changed (a resized head, e.g. the scalar value head
+    -> HL-Gauss bins, with its optimizer moments) keep the template's values instead of failing."""
     with open(path, "rb") as f:
         data = f.read()
     if not fill_missing:
@@ -29,6 +30,8 @@ def load(path, template, fill_missing=False):
 def _fill(tmpl, state):
     if isinstance(tmpl, dict) and isinstance(state, dict):
         return {k: (_fill(v, state[k]) if k in state else v) for k, v in tmpl.items()}
+    if hasattr(tmpl, "shape") and hasattr(state, "shape") and tuple(tmpl.shape) != tuple(state.shape):
+        return tmpl
     return state
 
 

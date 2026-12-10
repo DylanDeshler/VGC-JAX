@@ -102,7 +102,7 @@ priors = 'data/priors/set_priors_bo1.npz'
 belief_taken = 4 # per-decision capacity of damage-taken observations (a doubles turn has at most 4 opponent hits on us)
 belief_dealt = 4 # damage-dealt observations
 belief_speed = 4 # speed-order pairs
-belief_pool = '0.6,0.5,0.6' # taken,dealt,speed pool sizes per belief (x num_envs x 2): grids computed per env step (~2x the measured mean need 0.28 / 0.22 / 0.29)
+belief_pool = '1.2,0.8,1.2' # taken,dealt,speed pool sizes per belief (x num_envs x 2): grids computed per env step (>= the measured max need 1.07 / 0.77 / 1.20; mean 0.28 / 0.22 / 0.29)
 # teams
 meta_teams = 'data/teams/real_sheets_md_v1.jsonl' # Reg M-D open team sheets (real_sheets_mc_v1: the frozen M-C corpus)
 gen_teams = 'data/teams/bank_core.npz'
@@ -157,6 +157,7 @@ depth = -1
 n_heads = -1
 mlp_ratio = 4.0
 vocab_headroom = 1.5
+value_bins = 51 # HL-Gauss categorical value head bins over [-1.2, 1.2] (train/policy.py); 0 = scalar MSE head
 dtype = 'bfloat16' # encoder compute dtype ('float32' for exact CPU debugging); params and optimizer state stay float32
 profile_updates = 0 # >0: time this many updates per executable (act / env step / record / PPO update), print, exit; no
                     # checkpoints or logs are written. Same shapes as the run, so a warm compile cache is reused.
@@ -244,7 +245,7 @@ if not eval_steps:
     eval_steps = 4 * max_turns if env == 'real' else 80
 
 model = P.Policy(d_model=d_model, depth=depth, n_heads=n_heads, mlp_ratio=mlp_ratio, use_belief=bo1,
-                 vocab_headroom=vocab_headroom, dtype=dtype)
+                 vocab_headroom=vocab_headroom, dtype=dtype, value_bins=value_bins)
 pcfg = PPO.PPOConfig(num_envs=num_envs, num_steps=num_steps, max_epochs=max_epochs, minibatch_size=minibatch_size,
                      gamma=gamma, vf_clip=vf_clip, shaping_coef=shaping_coef, bootstrap_truncation=bootstrap_truncation,
                      num_opp_groups=num_opp_groups, latest_frac=latest_frac, hof_size=hof_size, hof_every=hof_every,

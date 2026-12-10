@@ -194,3 +194,38 @@ def test_entropy_floor_controller_and_old_ckpt(tmp_path):
             assert "ent_coef_preview" not in CK.saved_keys(tmp_path / "old.msgpack", ("ts", "hp"))
     assert res[0.0] == pytest.approx((0.01, 0.01))
     assert 0.01 < res[1.5][1] <= 0.05 + 1e-6 and 0.01 < res[1.5][0] <= 0.05 + 1e-6
+
+
+def test_hl_gauss_value_head_and_scalar_ckpt_resume(tmp_path):
+    """HL-Gauss targets are distributions whose mean is the target; a value_bins trainer runs finite updates on the
+    mock env; a scalar-value-head checkpoint restores into a value_bins template (fill_missing: the resized head and
+    its optimizer moments keep the template's fresh init, everything else is restored)."""
+    import jax
+    from train import ckpt as CK, envs as E, policy as P, teams as TM
+    g = jnp.asarray([-1.0, -0.37, 0.0, 0.5, 1.0])
+    t = P.hl_gauss_target(g, 51)
+    np.testing.assert_allclose(np.asarray(t.sum(-1)), 1.0, atol=1e-5)
+    np.testing.assert_allclose(np.asarray((t * P.value_centers(51)).sum(-1)), np.asarray(g), atol=2e-3)
+    mix = TM.build_mix("impl", "data/teams/real_sheets_mc_v1.jsonl", "data/teams/bank_core.npz", max_meta=50,
+                       max_gen=50, verbose=False)
+    env = E.MockEnv(mix)
+    cfg = PPO.PPOConfig(num_envs=8, num_steps=8, max_epochs=1, minibatch_size=64, num_opp_groups=2, hof_size=4,
+                        hof_every=1, swap_every=1)
+    _, shp = jax.eval_shape(env.reset, jax.random.PRNGKey(0))
+    obs = jax.tree_util.tree_map(lambda s: jnp.zeros(s.shape[1:], s.dtype), shp.obs)
+    states = {}
+    for nb in (0, 51):
+        model = P.Policy(d_model=32, depth=1, n_heads=2, use_belief=False, value_bins=nb)
+        tr = PPO.Trainer(cfg, env, model, split=True)
+        ts = tr.init_state(jax.random.PRNGKey(0), obs)
+        carry = tr.init_carry(jax.random.PRNGKey(1), ts)
+        for _ in range(2):
+            ts, carry, m = tr.train_step(ts, carry)
+        assert np.isfinite(float(m["v_loss"])) and float(m["nonfinite/params"]) == 0
+        states[nb] = jax.device_get(ts)
+    CK.save(tmp_path / "scalar.msgpack", {"ts": states[0], "train_seconds": 0.0})
+    back = CK.load(tmp_path / "scalar.msgpack", {"ts": states[51], "train_seconds": 0.0}, fill_missing=True)["ts"]
+    v2 = back.params["params"]["v2"]["kernel"]
+    assert v2.shape[-1] == 51
+    np.testing.assert_array_equal(np.asarray(back.params["params"]["v1"]["kernel"]),
+                                  np.asarray(states[0].params["params"]["v1"]["kernel"]))

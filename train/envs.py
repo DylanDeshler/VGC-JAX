@@ -108,7 +108,7 @@ class RealEnv(AutoResetEnv):
     pooled_update; reveals are always applied)."""
 
     def __init__(self, cfg, dex, mix: TM.MixBank, weights=(0.95, 0.05, 0.0), mut_ops=3, pri=None, n_taken=4,
-                 n_dealt=4, n_speed=4, pools=(0.6, 0.5, 0.6)):
+                 n_dealt=4, n_speed=4, pools=(1.2, 0.8, 1.2)):
         super().__init__(cfg, dex, mix.bank)
         self.mix, self.weights, self.mut_ops = mix, tuple(weights), int(mut_ops)
         self.move_bp = jnp.asarray(_tables()[0])

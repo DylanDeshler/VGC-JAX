@@ -84,7 +84,8 @@ class PolicyAgent:
         from train import policy as P
         return P.Policy(d_model=int(config["d_model"]), depth=int(config["depth"]), n_heads=int(config["n_heads"]),
                         mlp_ratio=float(config.get("mlp_ratio", 4.0)), use_belief=bool(config.get("bo1", True)),
-                        vocab_headroom=float(config.get("vocab_headroom", 1.5)), dtype="float32")
+                        vocab_headroom=float(config.get("vocab_headroom", 1.5)), dtype="float32",
+                        value_bins=int(config.get("value_bins", 0)))
 
     @staticmethod
     def sample_obs(config: dict):

@@ -103,6 +103,30 @@ class SafeEmbed(nn.Module):
         return jnp.take(table, jnp.clip(jnp.asarray(idx, jnp.int32), 0, self.num_embeddings - 1), axis=0)
 
 
+# HL-Gauss value head (Farebrother et al. 2024, "Stop Regressing"): the value is a categorical distribution over
+# value_bins equal bins on [VMIN, VMAX] (returns are in [-1, 1]: win / loss / draw, gamma 1, no shaping; the margin
+# keeps targets at +-1 from being truncated), trained with cross-entropy against a Gaussian of std
+# HL_SIGMA_FRAC x bin width centred on the target, integrated over the bins.
+VMIN, VMAX = -1.2, 1.2
+HL_SIGMA_FRAC = 0.75
+
+
+def value_centers(n):
+    w = (VMAX - VMIN) / n
+    return VMIN + w * (jnp.arange(n, dtype=jnp.float32) + 0.5)
+
+
+def hl_gauss_target(g, n):
+    """f32[..., n] HL-Gauss target distribution of scalar targets g [...]."""
+    w = (VMAX - VMIN) / n
+    sigma = HL_SIGMA_FRAC * w
+    edges = VMIN + w * jnp.arange(n + 1, dtype=jnp.float32)
+    g = jnp.clip(g, VMIN, VMAX)[..., None].astype(jnp.float32)
+    cdf = jax.scipy.special.ndtr((edges - g) / sigma)
+    p = cdf[..., 1:] - cdf[..., :-1]
+    return p / jnp.maximum(cdf[..., -1:] - cdf[..., :1], 1e-8)
+
+
 class Policy(nn.Module):
     d_model: int = 256
     depth: int = 6
@@ -111,6 +135,7 @@ class Policy(nn.Module):
     use_belief: bool = False
     vocab_headroom: float = 1.5
     dtype: str = "float32"
+    value_bins: int = 0          # > 0: HL-Gauss categorical value head over [VMIN, VMAX] (value = its mean); 0: scalar
 
     def setup(self):
         dt = jnp.dtype(self.dtype)
@@ -144,7 +169,7 @@ class Policy(nn.Module):
         self.norm = RMSNorm()
         # heads
         self.v1 = nn.Dense(d, dtype=dt)
-        self.v2 = nn.Dense(1, kernel_init=nn.initializers.zeros)
+        self.v2 = nn.Dense(max(self.value_bins, 1), kernel_init=nn.initializers.zeros)
         self.q1 = nn.Dense(d, dtype=dt)
         self.q2 = nn.Dense(d, dtype=dt)
         self.e_slot = SafeEmbed(2, d)
@@ -215,8 +240,15 @@ class Policy(nn.Module):
         return self.g_belief * mix + self.l_belief(num)
 
     # ---------------------------------------------------------------- heads
+    def value_logits(self, h):
+        """f32[value_bins] (or [1]: the scalar value)."""
+        return self.v2(nn.gelu(self.v1(h[0]))).astype(jnp.float32)
+
     def value(self, h):
-        return self.v2(nn.gelu(self.v1(h[0])))[0]
+        z = self.value_logits(h)
+        if self.value_bins:
+            return jnp.sum(jax.nn.softmax(z) * value_centers(self.value_bins))
+        return z[0]
 
     def preview_logits(self, h, obs):
         hs = h[5:11]                                                                                # own sheets [6,d]
@@ -329,7 +361,8 @@ def evaluate(model, params, obs, action, belief=None, with_stats=False):
     klu = jnp.where(is_prev, _kl_uniform(lpp, mp), _kl_uniform(lpa, ma) + _kl_uniform(lpb, mb))
     if with_stats:
         ln = lambda m: jnp.log(jnp.maximum(jnp.sum(m), 1).astype(jnp.float32))  # noqa: E731
-        return logp, ent, klu, v, is_prev, jnp.where(is_prev, ln(mp), ln(ma) + ln(mb))
+        vlog = model.apply(params, h, method=Policy.value_logits)
+        return logp, ent, klu, v, is_prev, jnp.where(is_prev, ln(mp), ln(ma) + ln(mb)), vlog
     return logp, ent, klu, v
 
 

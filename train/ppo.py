@@ -465,8 +465,8 @@ class Trainer:
 
     def _loss(self, params, mb, adv_mean, adv_std, hp):
         c = self.cfg
-        logp, ent, klu, v, is_prev, lognl = jax.vmap(lambda o, a: P.evaluate(self.model, params, o, a, with_stats=True))(
-            mb["obs"], mb["action"])
+        logp, ent, klu, v, is_prev, lognl, vlog = jax.vmap(
+            lambda o, a: P.evaluate(self.model, params, o, a, with_stats=True))(mb["obs"], mb["action"])
         m = mb["mask"].astype(F32)
         n = jnp.maximum(m.sum(), 1.0)
         mean = lambda x: jnp.sum(x * m) / n  # noqa: E731
@@ -474,11 +474,16 @@ class Trainer:
         ratio = jnp.exp(logp - mb["logp"])
         eps = hp["clip_eps"]
         pg = -mean(jnp.minimum(ratio * adv, jnp.clip(ratio, 1 - eps, 1 + eps) * adv))
-        vl = (v - mb["ret"]) ** 2
-        if c.vf_clip > 0:
-            vc = mb["value"] + jnp.clip(v - mb["value"], -c.vf_clip, c.vf_clip)
-            vl = jnp.maximum(vl, (vc - mb["ret"]) ** 2)
-        vloss = 0.5 * mean(vl)
+        nb = self.model.value_bins
+        if nb:                                                  # HL-Gauss cross-entropy (policy.py VMIN / VMAX)
+            tgt = P.hl_gauss_target(mb["ret"], nb)
+            vloss = mean(-jnp.sum(tgt * jax.nn.log_softmax(vlog, axis=-1), axis=-1))
+        else:
+            vl = (v - mb["ret"]) ** 2
+            if c.vf_clip > 0:
+                vc = mb["value"] + jnp.clip(v - mb["value"], -c.vf_clip, c.vf_clip)
+                vl = jnp.maximum(vl, (vc - mb["ret"]) ** 2)
+            vloss = 0.5 * mean(vl)
         e, k = mean(ent), mean(klu)
         e_p, e_b = mean(ent * is_prev), mean(ent * ~is_prev)               # e = e_p + e_b
         total = pg + hp["vf_coef"] * vloss - hp["ent_coef_preview"] * e_p - hp["ent_coef_battle"] * e_b + \
