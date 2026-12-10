@@ -270,3 +270,33 @@ table.data.sp td, table.data.sp th { padding: 1px 5px; text-align: right; border
 .rv-controls input[type=range] { flex: 1; min-width: 200px; }
 .legend.inline { margin: 0; }
 .rv-chart { height: 140px; }
+
+/* viewer narration: turn / phase header, current event caption with the last few greyed above it */
+.rv-narrbar { display: flex; gap: 12px; align-items: flex-end; margin-bottom: 6px; padding: 4px 6px; border-radius: 8px; background: var(--page); }
+.rv-turn { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; min-width: 92px; flex: none; }
+.rv-turn .tnum { font-size: 20px; font-weight: 700; line-height: 1.1; font-variant-numeric: tabular-nums; }
+.rv-turn .phase { font-size: 11px; color: var(--text-2); text-transform: uppercase; letter-spacing: .04em; }
+.rv-narr { flex: 1; min-width: 0; min-height: 5.6em; display: flex; flex-direction: column; justify-content: flex-end; gap: 1px; }
+.rv-narr .hist { font-size: 12px; color: var(--text-2); opacity: .75; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.rv-narr .hist b { font-weight: 600; }
+.rv-narr .now { font-size: 15px; line-height: 1.3; padding-left: 8px; box-shadow: inset 3px 0 0 var(--s1); }
+.rv-narr .now.decision { font-size: 13px; }
+/* acting mon (solid accent outline) and its targets (dashed outline); a role label says which in words too */
+.mon.hl-src { box-shadow: 0 0 0 2px var(--s1), 0 0 10px 0 color-mix(in srgb, var(--s1) 45%, transparent); }
+.mon.hl-tgt { outline: 2px dashed var(--s2); outline-offset: 1px; }
+.mon .role { font-size: 10px; font-weight: 700; text-transform: uppercase; letter-spacing: .04em; padding: 0 4px; border-radius: 3px; }
+.mon .role.src { color: var(--s1); border: 1px solid var(--s1); }
+.mon .role.tgt { color: var(--s2); border: 1px dashed var(--s2); }
+/* HP change since the previous frame: a short flash on the bar and a signed delta label */
+.hpdelta { font-weight: 700; margin-left: 4px; }
+.hpdelta.down { color: var(--critical-ink); } .hpdelta.up { color: var(--good-ink); }
+.hpbar.flash-down { animation: hpflash-down .9s ease-out; }
+.hpbar.flash-up { animation: hpflash-up .9s ease-out; }
+@keyframes hpflash-down { 0% { box-shadow: 0 0 0 3px var(--critical); } 100% { box-shadow: 0 0 0 0 transparent; } }
+@keyframes hpflash-up { 0% { box-shadow: 0 0 0 3px var(--good); } 100% { box-shadow: 0 0 0 0 transparent; } }
+@media (prefers-reduced-motion: reduce) { .hpbar.flash-down, .hpbar.flash-up { animation: none; } }
+
+/* raw vs EMA key (line panels draw each series twice): raw thin + faint like the raw line, EMA thick + solid */
+.legend .sw.raw { width: 20px; border-top-width: 1px; opacity: var(--raw-alpha); }
+.legend .sw.ema { width: 20px; border-top-width: 3px; }
+.legend .keysep { display: inline-flex; gap: 4px 14px; padding-left: 14px; border-left: 1px solid var(--grid); }

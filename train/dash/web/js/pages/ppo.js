@@ -21,7 +21,7 @@ export function render(ctx) {
   const color = runColor(run.id);
   main.innerHTML = `<h1><span class="run-swatch" style="background:${color}"></span>${esc(run.id)} ${statusPill(run.meta.status)}</h1>
     ${banner(run.meta.alerts || [])}
-    <p class="muted small">Faint: raw value per log line; bold: EMA (smoothing slider). Drag-zoom with the mouse wheel; the crosshair and zoom are shared by every panel.</p>
+    <p class="muted small">Each panel draws the raw value per log line (thin, faint) and its EMA (thick, solid; smoothing slider), keyed on the panel. Drag-zoom with the mouse wheel; the crosshair and zoom are shared by every panel.</p>
     <div class="grid" id="ppo"></div>`;
   const grid = main.querySelector('#ppo');
   for (const [key, name, ref] of PANELS) {

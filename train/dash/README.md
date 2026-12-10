@@ -15,7 +15,8 @@ train/dash/protocol_out.py  engine PublicEvents records -> Pokemon Showdown prot
 train/dash/dex.py           display names for engine ids (web/assets/dex.json, title-case fallback)
 train/dash/oracle_fixture.py  viewer battles from oracle traces (laptop testing without the engine)
 train/dash/web/             index.html, style.css, js/{app,api,charts,ui}.js, js/pages/{runs,overview,ppo,evaluation,
-                            league,behaviour,belief,system,replays,common}.js
+                            league,behaviour,belief,system,replays,common}.js, js/pages/replay_model.js (the viewer's
+                            DOM-free frame / board / readable-log / narration logic, node-tested)
 ```
 
 ## First run
@@ -141,12 +142,20 @@ best snapshot by Elo of the latest fit and the 3 most recent evaluations). `spli
   seek). Timeline: play / pause (space), ± event (← →), ± decision, ± turn (Shift+← →), speed, a position slider, the
   value of both seats and the HP-fraction sums as two stacked strips (shared step axis), turn ticks, faint and error
   markers; click the chart to seek. Between decision boards the board follows the events (HP, faints, switches,
-  status, boosts, field / side conditions).
+  status, boosts, field / side conditions). Following a battle on the board alone: a header with the turn (or team
+  preview / leads / end) and phase (moves, replacing fainted mons), a caption with the current event in words (the
+  same text as the Log tab, damage / heal as "94% → 89%"; at a decision step what each introspected seat chose) and
+  the last 3 events greyed above it; the acting mon gets a solid outline and an "acting" label, its targets a dashed
+  one and a "target" label; an HP bar that changed flashes red / green with a signed delta. Play holds each frame
+  about 1 to 1.5 s at 1x (moves and faints longer, empty steps short), speed 0.5x to 8x.
 - Sprites: `web/assets/` from `fetch_assets.py` (Showdown gen5 sprites; species without one get a text card with
   type colours). Never commit them.
 - Laptop testing without the engine: `train/dash/oracle_fixture.py` turns oracle traces (`oracle.js gen --events`)
   into a run dir of viewer battles (boards from PS's projections; the policy part is synthetic and labelled).
 
+Line panels draw each series twice, raw (thin, faint: `--raw-alpha`) and EMA (thick, solid; the smoothing slider);
+their legends key the two the same way (a raw / EMA key per panel, the overview's sparkline grid has one for the
+grid; tooltips use the same swatches); multi-series panels keep one colour per series.
 Every time-series chart draws faint dotted verticals at evaluations (thinned to 40) and solid ones at resumes. Fields a
 run never logged render as "not logged in this run"; PFSP weights of runs from before `league.pfsp_p` are derived from
 the logged EMA counts and the run's config (flagged "derived"). `?theme=light|dark` in the URL forces a theme.
@@ -193,4 +202,7 @@ add a loader in `loaders.py` and an endpoint in `serve.py` (`Handler._api`). New
 `uv run pytest tests/unit/test_dash_loaders.py tests/unit/test_dash_alerts.py tests/unit/test_dash_serve.py` (synthetic
 fixtures, no JAX); trainer diagnostics: `tests/unit/test_ppo_diag.py` (the split-vs-fused mock check is marked slow);
 replays: `tests/unit/test_protocol_out.py` (protocol round trip through `oracle/lib/protocol.js` on oracle-generated
-battles; needs node), `tests/unit/test_replays.py` (picking, retention, queries, a mock-env capture end to end).
+battles; needs node), `tests/unit/test_replays.py` (picking, retention, queries, a mock-env capture end to end),
+`tests/unit/test_dash_replay_view.py` (the viewer's frame logic under node: active mons always have a species on
+every frame and perspective, captions match the log; with `DASH_REPLAY_NPZ_DIR` (default `/tmp/rp_test/u20`) it also
+walks real captured battles when present).

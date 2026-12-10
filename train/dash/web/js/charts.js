@@ -112,7 +112,7 @@ function baseOption(t, x, opts = {}) {
         if (!ps.length) return '';
         const xv = ps[0].value[0];
         const head = x.type === 'time' ? new Date(xv).toLocaleString() : `${x.label} ${fmtNum(xv, 6)}`;
-        return `<div style="color:${t.text2}">${head}</div>` + ps.map((p) => `${p.marker}${p.seriesName} <b>${fmtNum(p.value[1], 4)}</b>`).join('<br>');
+        return `<div style="color:${t.text2}">${head}</div>` + ps.map((p) => `${opts.marker ? opts.marker(p) : p.marker}${p.seriesName} <b>${fmtNum(p.value[1], 4)}</b>`).join('<br>');
       },
     },
     axisPointer: { link: [{ xAxisIndex: 'all' }] },
@@ -128,6 +128,14 @@ function baseOption(t, x, opts = {}) {
     },
     dataZoom: [{ type: 'inside', xAxisIndex: 0, filterMode: 'none' }],
   };
+}
+
+// Tooltip line swatch as the line is drawn: kind 'raw' = thin and faint (--raw-alpha), 'ema' = thick and solid,
+// 'plain' = a raw line drawn alone (smoothing off: thin, solid).
+export function lineSwatch(color, kind, t = tokens()) {
+  const [w, a] = { raw: [1, t.rawAlpha], ema: [3, 1] }[kind] || [2, 1];
+  return `<span style="display:inline-block;width:16px;height:0;border-top:${w}px solid ${color};opacity:${a};` +
+    'vertical-align:middle;margin-right:5px"></span>';
 }
 
 // Evaluation markers: faint dotted verticals (thinned to at most `max` so dense eval schedules stay readable).
@@ -150,16 +158,19 @@ function markItems(t, resumeXs, refLines, evalXs = []) {
   ];
 }
 
-// A small-multiple panel. series: [{name, rows: [[x, y], ...], color}] (one series = run colour, raw faint + EMA);
+// A small-multiple panel. series: [{name, rows: [[x, y], ...], color}] (one series = run colour, raw faint + EMA;
+// legends: ui.js rawEmaKey / metricPanel draw the raw swatch thin + faint and the EMA swatch thick + solid);
 // refLines: [{y, label}] dashed horizontal references; resumeXs: x of each resume.
 export function linePanel(el, { series, smoothing, x, group, refLines = [], resumeXs = [], evalXs = [], yLog = false, xName = false, yMin, yMax }) {
   const t = tokens();
   const c = init(el, group);
-  const opt = baseOption(t, x, { yLog, xName });
+  const rawIdx = new Set();                 // tooltip swatches: raw thin + faint, EMA thick + solid (as drawn)
+  const opt = baseOption(t, x, { yLog, xName, marker: (p) => lineSwatch(p.color, smoothing > 0 ? (rawIdx.has(p.seriesIndex) ? 'raw' : 'ema') : 'plain', t) });
   if (yMin != null) opt.yAxis.min = yMin;
   if (yMax != null) opt.yAxis.max = yMax;
   opt.series = [];
   series.forEach((s, i) => {
+    rawIdx.add(opt.series.length);
     const ys = s.rows.map((p) => p[1]);
     const sm = ema(ys, smoothing);
     const multi = series.length > 1;
@@ -259,7 +270,9 @@ export function sparkPanel(el, { rows, color, smoothing, x, group }) {
   c.setOption({
     animation: false, grid: { left: 2, right: 2, top: 4, bottom: 4 },
     tooltip: { trigger: 'axis', confine: true, backgroundColor: t.surface, borderColor: t.axis, textStyle: { color: t.text, fontSize: 11 },
-      axisPointer: { type: 'line', lineStyle: { color: t.text2 } }, valueFormatter: (v) => fmtNum(v, 4) },
+      axisPointer: { type: 'line', lineStyle: { color: t.text2 } },
+      formatter: (ps) => (Array.isArray(ps) ? ps : [ps]).filter((p) => p.value?.[1] != null)
+        .map((p) => `${lineSwatch(color, smoothing > 0 ? (p.seriesIndex === 0 ? 'raw' : 'ema') : 'plain', t)}${p.seriesName} <b>${fmtNum(p.value[1], 4)}</b>`).join('<br>') },
     xAxis: { type: x.type, show: false, min: 'dataMin', max: 'dataMax' },
     yAxis: { type: 'value', show: false, scale: true },
     series: [

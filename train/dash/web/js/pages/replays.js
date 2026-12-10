@@ -3,16 +3,15 @@
 // Routes: #/run/<id>/replays (picker), #/run/<id>/replays/<battle id> (viewer).
 import { getJSON } from '../api.js';
 import { fmtNum, tokens } from '../charts.js';
-import { esc, simpleTable } from '../ui.js';
+import { simpleTable } from '../ui.js';
 import { pageHead } from './common.js';
+import { STATS, STATUS, buildFrames, esc, frameDelay, narrate, readableLog } from './replay_model.js';
 
 export const title = 'Replays';
 export const noAutoRefresh = true;     // a live run's new log lines must not reset the viewer
 
 const q = encodeURIComponent;
 const T = '︎';
-const STATS = { atk: 'Atk', def: 'Def', spa: 'SpA', spd: 'SpD', spe: 'Spe', accuracy: 'Acc', evasion: 'Eva' };
-const STATUS = { brn: 'BRN', par: 'PAR', psn: 'PSN', tox: 'TOX', slp: 'SLP', frz: 'FRZ', fnt: 'FNT' };
 // type colours for the sprite-less card (presentation only)
 const TYPE_COL = { Normal: '#9fa19f', Fire: '#e62829', Water: '#2980ef', Electric: '#fac000', Grass: '#3fa129', Ice: '#3dcef3',
   Fighting: '#ff8000', Poison: '#9141cb', Ground: '#915121', Flying: '#81b9ef', Psychic: '#ef4179', Bug: '#91a119', Rock: '#afa981',
@@ -48,7 +47,7 @@ function sprite(id, back = false, cls = '') {
 }
 
 // ---------------------------------------------------------------------------------------------------- page state
-const S = { battle: null, frames: [], cur: 0, persp: 'learner', tab: 'decision', seatTab: 'learner', playing: null, speed: 1,
+const S = { battle: null, frames: [], log: [], cur: 0, persp: 'learner', tab: 'decision', seatTab: 'learner', playing: null, speed: 1,
   chart: null, filters: {} };
 
 function route() {
@@ -148,95 +147,8 @@ async function renderPicker(ctx) {
 }
 
 // ---------------------------------------------------------------------------------------------------- frames + board state
-// Frames: per step a 'start' frame (the board the step began from) then one frame per event; a final 'end' frame.
-function buildFrames(b) {
-  const fr = [];
-  b.steps.forEach((st, t) => {
-    fr.push({ t, e: -1 });
-    st.events.forEach((_, e) => fr.push({ t, e }));
-  });
-  fr.push({ t: b.steps.length, e: -1, end: true });
-  return fr;
-}
-
-const clone = (x) => JSON.parse(JSON.stringify(x));
-function viewKey() {
-  const seat = S.battle.meta.learner_seat;
-  return S.persp === 'omniscient' ? 'truth' : `p${S.persp === 'learner' ? seat : 1 - seat}`;
-}
-
-function findMon(view, ref) {
-  const s = Math.floor(ref / 4), b = ref % 4;
-  return view.sides[s].mons.find((m) => m.b === b);
-}
-
-function identPos(line) {
-  const m = /\|p([12])([ab]): /.exec(line || '');
-  return m ? 'ab'.indexOf(m[2]) : null;
-}
-
-// Apply one event record to a view (HP, faints, switches, status, boosts, field / side) between decision boards.
-function applyEvent(view, ev, b, vkey) {
-  const a = ev.actor;
-  const mon = a >= 0 && a < 8 && !['SIDESTART', 'SIDEEND'].includes(ev.kind) ? findMon(view, a) : null;
-  switch (ev.kind) {
-    case 'DAMAGE': case 'HEAL': case 'SETHP':
-      if (mon) { mon.hp_pct = ev.v1; if (mon.maxhp) mon.hp = Math.round(ev.v1 * mon.maxhp / 100); if (ev.v1 <= 0) mon.fainted = true; }
-      break;
-    case 'FAINT': if (mon) { mon.fainted = true; mon.hp_pct = 0; if (mon.maxhp) mon.hp = 0; } break;
-    case 'SWITCH': {
-      const s = Math.floor(a / 4);
-      const pos = identPos(b.protocol[ev.line]);
-      let m = mon;
-      if (!m) {
-        const sheet = b.teams[s].brought[a % 4];
-        const sh = b.teams[s].sheets[sheet] || {};
-        const own = vkey === 'truth' || vkey === `p${s}`;
-        m = { b: a % 4, sheet, species: sh.species, slot: -1, hp_pct: ev.v1, status: '', fainted: false, boosts: {}, volatiles: [],
-          item: own ? sh.item : '', ability: own ? sh.ability : '', item_known: own, ability_known: own };
-        view.sides[s].mons.push(m);
-        if (view.sides[s].unseen) view.sides[s].unseen -= 1;
-      }
-      if (pos != null) for (const o of view.sides[s].mons) if (o !== m && o.slot === pos) { o.slot = -1; o.boosts = {}; o.volatiles = []; }
-      m.slot = pos ?? m.slot; m.hp_pct = ev.v1; m.boosts = {}; m.volatiles = [];
-      break;
-    }
-    case 'STATUS': if (mon) mon.status = ev.move; break;
-    case 'CURESTATUS': if (mon) mon.status = ''; break;
-    case 'BOOST': if (mon) { const k = ['atk', 'def', 'spa', 'spd', 'spe', 'accuracy', 'evasion'][ev.v1]; if (k) mon.boosts[k] = Math.max(-6, Math.min(6, (mon.boosts[k] || 0) + (ev.flags & 1 ? -ev.v2 : ev.v2))); } break;
-    case 'CLEARBOOST': case 'CLEARALLBOOST': if (mon) mon.boosts = {}; else if (ev.kind === 'CLEARALLBOOST') view.sides.forEach((sd) => sd.mons.forEach((m) => { m.boosts = {}; })); break;
-    case 'DETAILSCHANGE': case 'FORMECHANGE': if (mon && ev.v1) mon.species = ev.v1; break;
-    case 'START': if (mon && ev.move && !mon.volatiles.includes(ev.move)) mon.volatiles.push(ev.move); break;
-    case 'END': if (mon) mon.volatiles = mon.volatiles.filter((v) => v !== ev.move); break;
-    case 'WEATHER': if (!(ev.flags & 1)) { view.field.weather = ev.move; view.field.weather_turns = 0; } break;
-    case 'FIELDSTART': if (/terrain$/.test(ev.move)) { view.field.terrain = ev.move; view.field.terrain_turns = 0; } else view.field.pseudo.push({ id: ev.move, turns: 0 }); break;
-    case 'FIELDEND': if (view.field.terrain === ev.move) view.field.terrain = ''; view.field.pseudo = view.field.pseudo.filter((p) => p.id !== ev.move); break;
-    case 'SIDESTART': if (a >= 0) view.sides[a].conditions.push({ id: ev.move, turns: 0 }); break;
-    case 'SIDEEND': if (a >= 0) view.sides[a].conditions = view.sides[a].conditions.filter((c) => c.id !== ev.move); break;
-    case 'ITEM': if (mon) { mon.item = ev.move; mon.item_known = true; } break;
-    case 'ENDITEM': if (mon) { mon.item = ''; mon.item_known = true; } break;
-    case 'ABILITY': if (mon) { mon.ability = ev.move; mon.ability_known = true; } break;
-    default: break;
-  }
-}
-
-function stateAt(i) {
-  const b = S.battle;
-  const fr = S.frames[i];
-  const vkey = viewKey();
-  if (fr.end) {
-    const last = b.boards[b.boards.length - 1];
-    if (last.t === b.steps.length) return { board: last, view: last.views[vkey], step: null };
-  }
-  const t = Math.min(fr.t, b.steps.length - 1);
-  const st = b.steps[t];
-  const bd = b.boards[st.board];
-  const view = clone(bd.views[vkey]);
-  for (let u = bd.t; u < t; u++) for (const ev of b.steps[u].events) applyEvent(view, ev, b, vkey);
-  const upto = fr.end ? st.events.length - 1 : fr.e;
-  for (let e = 0; e <= upto; e++) applyEvent(view, st.events[e], b, vkey);
-  return { board: bd, view, step: st };
-}
+// buildFrames / applyEvent / stateAt / the readable log / narration / play pacing live in replay_model.js (DOM-free,
+// node-tested); renderBoard draws narrate()'s result.
 
 // ---------------------------------------------------------------------------------------------------- board render
 function hpClass(p) { return p > 50 ? 'hp-hi' : p > 20 ? 'hp-mid' : 'hp-lo'; }
@@ -250,28 +162,35 @@ function itemAbil(m, omni) {
   return `<div class="ia small"><span class="lbl">item</span> ${part('item', m.item, m.item_known)} · <span class="lbl">ability</span> ${part('ability', m.ability, m.ability_known)}</div>`;
 }
 
-function monCard(m, back, omni, player) {
+// hl: {src, tgt, delta} of the current frame (replay_model narrate): the acting mon and its targets are outlined, the
+// HP bar that changed flashes red / green with a delta label.
+function monCard(m, back, omni, player, s, hl) {
   if (!m) return '<div class="mon empty"><span class="muted small">empty</span></div>';
+  const ref = m.b != null ? s * 4 + m.b : null;
+  const isSrc = ref != null && hl.src.includes(ref), isTgt = ref != null && hl.tgt.includes(ref);
+  const d = ref != null ? hl.delta[ref] : undefined;
   const boosts = Object.entries(m.boosts || {}).filter(([, v]) => v).map(([k, v]) => `<span class="chip ${v > 0 ? 'up' : 'down'}">${v > 0 ? '+' : ''}${v} ${STATS[k] || k}</span>`).join('');
   const vols = (m.volatiles || []).map((v) => `<span class="chip vol">${esc(effName(v))}</span>`).join('');
   const st = m.fainted ? '<span class="chip st fnt">FNT</span>' : m.status ? `<span class="chip st st-${esc(m.status)}">${STATUS[m.status] || esc(m.status)}</span>` : '';
   const hp = m.hp != null && m.maxhp ? `${m.hp}/${m.maxhp}` : `${m.hp_pct}%`;
-  return `<div class="mon ${m.fainted ? 'fainted' : ''}">
+  const role = isSrc ? '<span class="role src">acting</span>' : isTgt ? '<span class="role tgt">target</span>' : '';
+  const dl = d ? `<span class="hpdelta ${d < 0 ? 'down' : 'up'}">${d > 0 ? '+' : '−'}${Math.abs(d)}%</span>` : '';
+  return `<div class="mon ${m.fainted ? 'fainted' : ''} ${isSrc ? 'hl-src' : ''} ${isTgt ? 'hl-tgt' : ''}">
     <div class="spr-wrap">${sprite(m.species, back)}</div>
     <div class="info">
-      <div class="name"><b>${esc(spName(m.species))}</b> <span class="muted small">${player}${'ab'[m.slot] || ''}</span> ${st}</div>
-      <div class="hpbar" role="meter" aria-valuenow="${m.hp_pct}" aria-valuemin="0" aria-valuemax="100" title="HP ${hp}">
+      <div class="name"><b>${esc(spName(m.species))}</b> <span class="muted small">${player}${'ab'[m.slot] || ''}</span> ${st} ${role}</div>
+      <div class="hpbar ${d ? (d < 0 ? 'flash-down' : 'flash-up') : ''}" role="meter" aria-valuenow="${m.hp_pct}" aria-valuemin="0" aria-valuemax="100" title="HP ${hp}">
         <span class="${hpClass(m.hp_pct)}" style="width:${Math.max(0, Math.min(100, m.hp_pct))}%"></span></div>
-      <div class="hptext small">${hp}${m.hp != null ? ` (${m.hp_pct}%)` : ''}</div>
+      <div class="hptext small">${hp}${m.hp != null ? ` (${m.hp_pct}%)` : ''} ${dl}</div>
       <div class="chips">${boosts}${vols}</div>
       ${itemAbil(m, omni)}
     </div></div>`;
 }
 
-function sideHTML(view, s, back, omni, b) {
+function sideHTML(view, s, back, omni, b, hl) {
   const sd = view.sides[s];
   const player = `p${s + 1}`;
-  const act = [0, 1].map((k) => sd.mons.find((m) => m.slot === k && !(m.fainted && false)));
+  const act = [0, 1].map((k) => sd.mons.find((m) => m.slot === k));
   const bench = sd.mons.filter((m) => m.slot < 0);
   const pips = bench.map((m) => `<span class="pip ${m.fainted ? 'fainted' : ''}" title="${esc(spName(m.species))} ${m.hp_pct}%${m.fainted ? ' (fainted)' : ''}">
       ${sprite(m.species, false, 'tiny')}<span class="pipbar"><span class="${hpClass(m.hp_pct)}" style="width:${m.hp_pct}%"></span></span></span>`).join('') +
@@ -281,7 +200,7 @@ function sideHTML(view, s, back, omni, b) {
   return `<div class="side side-${back ? 'near' : 'far'}">
     <div class="sidehead small"><b>${player}</b> <span class="muted">${esc(label)}</span> · ${sd.left} left${sd.mega_used ? ' · Mega used' : ''}
       <span class="conds">${conds}</span><span class="bench">${pips}</span></div>
-    <div class="actives">${act.map((m) => monCard(m, back, omni, player)).join('')}</div></div>`;
+    <div class="actives">${act.map((m) => monCard(m, back, omni, player, s, hl)).join('')}</div></div>`;
 }
 
 function fieldHTML(f) {
@@ -301,17 +220,19 @@ function previewHTML(b, view) {
 
 function renderBoard() {
   const b = S.battle;
-  const { board, view } = stateAt(S.cur);
+  const nr = narrate(b, S.frames, S.cur, S.persp, S.log);
+  const { view, step: st, turn, phase, preview } = nr.state;
   const seat = b.meta.learner_seat;
   const omni = S.persp === 'omniscient';
-  const el = document.getElementById('rv-board');
   const fr = S.frames[S.cur];
-  const st = b.steps[Math.min(fr.t, b.steps.length - 1)];
-  const isPreview = board.phase === 0 && fr.e < 0 && !fr.end;
-  el.innerHTML = isPreview ? previewHTML(b, view) : `${sideHTML(view, 1 - seat, false, omni, b)}${fieldHTML(view.field)}${sideHTML(view, seat, true, omni, b)}`;
-  const turn = fr.end ? b.meta.turns : (st?.turn ?? board.turn);
+  document.getElementById('rv-board').innerHTML = preview ? previewHTML(b, view)
+    : `${sideHTML(view, 1 - seat, false, omni, b, nr)}${fieldHTML(view.field)}${sideHTML(view, seat, true, omni, b, nr)}`;
+  document.getElementById('rv-turn').innerHTML = `<span class="tnum">${preview ? 'Team preview' : phase === 'leads' ? 'Leads' : fr.end ? 'End' : `Turn ${turn}`}</span>` +
+    `${!preview && phase && phase !== 'end' && phase !== 'leads' ? `<span class="phase">${esc(phase)}</span>` : ''}${fr.end ? `<span class="phase">${b.meta.turns} turns</span>` : ''}`;
+  document.getElementById('rv-narr').innerHTML = nr.hist.map((h) => `<div class="hist">${h}</div>`).join('') +
+    `<div class="now ${nr.caption.kind}">${nr.caption.html}</div>`;
   document.getElementById('rv-pos').textContent = `step ${Math.min(fr.t, b.steps.length)} / ${b.steps.length}` +
-    `${fr.e >= 0 ? ` · event ${fr.e + 1} / ${st.events.length}` : ''} · turn ${fr.end ? turn : board.turn}${fr.end ? ' · end' : ''}`;
+    `${fr.e >= 0 ? ` · event ${fr.e + 1} / ${st.events.length}` : ''}`;
 }
 
 // ---------------------------------------------------------------------------------------------------- tabs
@@ -390,31 +311,7 @@ function renderBelief(el) {
   el.querySelectorAll('.seg button').forEach((x) => x.addEventListener('click', () => { S.seatTab = x.dataset.seat; renderTab(); }));
 }
 
-// PS protocol -> readable log (a small template table).
-function nameOf(id) { const m = /^p([12])[ab]?: (.*)$/.exec(id || ''); return m ? `${m[2]} (p${m[1]})` : esc(id || ''); }
-const LOG = {
-  move: (p) => `${nameOf(p[1])} used <b>${esc(p[2])}</b>${p[3] ? ` → ${nameOf(p[3])}` : ''}${p.slice(4).filter((x) => x === '[miss]').length ? ' (missed)' : ''}`,
-  switch: (p) => `${nameOf(p[1])} was sent out (${esc(p[3])})`, drag: (p) => `${nameOf(p[1])} was dragged out`,
-  '-damage': (p) => `${nameOf(p[1])} → ${esc(p[2])}${fromTag(p)}`, '-heal': (p) => `${nameOf(p[1])} healed → ${esc(p[2])}${fromTag(p)}`,
-  '-sethp': (p) => `${nameOf(p[1])} HP set → ${esc(p[2])}${fromTag(p)}`,
-  faint: (p) => `<b>${nameOf(p[1])} fainted!</b>`, '-supereffective': () => "It's super effective!", '-resisted': () => "It's not very effective...",
-  '-crit': (p) => `A critical hit on ${nameOf(p[1])}!`, '-miss': (p) => `${nameOf(p[1])} missed`, '-immune': (p) => `It doesn't affect ${nameOf(p[1])}${fromTag(p)}`,
-  '-boost': (p) => `${nameOf(p[1])}: ${STATS[p[2]] || p[2]} +${p[3]}`, '-unboost': (p) => `${nameOf(p[1])}: ${STATS[p[2]] || p[2]} -${p[3]}`,
-  '-status': (p) => `${nameOf(p[1])} is ${STATUS[p[2]] || esc(p[2])}${fromTag(p)}`, '-curestatus': (p) => `${nameOf(p[1])} cured of ${STATUS[p[2]] || esc(p[2])}`,
-  cant: (p) => `${nameOf(p[1])} can't move (${esc(p[2])})`, '-fail': (p) => `${nameOf(p[1])}: it failed${p[2] ? ` (${esc(p[2])})` : ''}`,
-  '-weather': (p) => (p.includes('[upkeep]') ? `${esc(p[1])} continues` : `Weather: ${esc(p[1])}${fromTag(p)}`),
-  '-fieldstart': (p) => `${esc(p[1])} started`, '-fieldend': (p) => `${esc(p[1])} ended`,
-  '-sidestart': (p) => `${esc(p[1])}: ${esc(p[2])} started`, '-sideend': (p) => `${esc(p[1])}: ${esc(p[2])} ended`,
-  '-start': (p) => `${nameOf(p[1])}: ${esc(p[2])} started${fromTag(p)}`, '-end': (p) => `${nameOf(p[1])}: ${esc(p[2])} ended`,
-  '-singleturn': (p) => `${nameOf(p[1])}: ${esc(p[2])}`, '-activate': (p) => `${p[1] ? nameOf(p[1]) + ': ' : ''}${esc(p[2])} activated`,
-  '-ability': (p) => `[${nameOf(p[1])}'s ${esc(p[2])}]`, '-item': (p) => `${nameOf(p[1])} has ${esc(p[2])}${fromTag(p)}`,
-  '-enditem': (p) => `${nameOf(p[1])}'s ${esc(p[2])} was used up`, '-mega': (p) => `<b>${nameOf(p[1])} Mega Evolved (${esc(p[3])})!</b>`,
-  detailschange: (p) => `${nameOf(p[1])} became ${esc(p[2])}`, '-formechange': (p) => `${nameOf(p[1])} changed forme to ${esc(p[2])}`,
-  '-hitcount': (p) => `Hit ${esc(p[2])} time(s)`, '-prepare': (p) => `${nameOf(p[1])} is preparing ${esc(p[2])}`,
-  win: (p) => `<b>${esc(p[1])} won the battle!</b>`, tie: () => '<b>The battle ended in a tie.</b>',
-};
-function fromTag(p) { const f = p.find((x) => x.startsWith('[from]')); return f ? ` <span class="muted">(${esc(f.slice(7))})</span>` : ''; }
-
+// PS protocol -> readable log: replay_model.js readableLog() (S.log, shared with the board caption).
 function renderLog(el) {
   const b = S.battle;
   const fr = S.frames[S.cur];
@@ -429,14 +326,10 @@ function renderLog(el) {
     if (f.e >= 0) { const ln = b.steps[f.t].events[f.e].line; if (ln != null && !lineFrame.has(ln)) lineFrame.set(ln, i); }
   });
   const out = [];
-  b.protocol.forEach((ln, i) => {
-    const p = ln.split('|').slice(1);
-    const type = p[0];
-    if (type === 'turn') { out.push(`<div class="turnhead" data-line="${i}">Turn ${esc(p[1])}</div>`); return; }
-    if (type === 'start') { out.push(`<div class="turnhead" data-line="${i}">Battle start</div>`); return; }
-    const f = LOG[type];
-    if (!f) return;                                           // header lines (player, poke, gen ...) are not shown
-    out.push(`<div class="logline ${i === curLine ? 'cur' : ''} ${lineFrame.has(i) ? 'seekable' : ''}" data-line="${i}" title="${esc(ln)}">${f(p)}</div>`);
+  S.log.forEach((r, i) => {
+    if (r.heading) { out.push(`<div class="turnhead" data-line="${i}">${r.html}</div>`); return; }
+    if (r.html == null) return;                               // header lines (player, poke, gen ...) are not shown
+    out.push(`<div class="logline ${i === curLine ? 'cur' : ''} ${lineFrame.has(i) ? 'seekable' : ''}" data-line="${i}" title="${esc(b.protocol[i])}">${r.html}</div>`);
   });
   el.innerHTML = `<div class="log">${out.join('')}</div>`;
   el.querySelectorAll('.logline.seekable').forEach((x) => x.addEventListener('click', () => seek(lineFrame.get(+x.dataset.line))));
@@ -538,18 +431,22 @@ function jump(kind, dir) {
 }
 
 function stop() {
-  if (S.playing) { clearInterval(S.playing); S.playing = null; }
+  if (S.playing) { clearTimeout(S.playing); S.playing = null; }
   const btn = document.getElementById('rv-play');
   if (btn) btn.textContent = '▶︎ play';
 }
+// Play steps one frame at a time, each held for replay_model frameDelay (a readable pace at 1x) / speed.
 function play() {
   if (S.playing) return stop();
+  if (S.cur >= S.frames.length - 1) seek(0);
   const btn = document.getElementById('rv-play');
   btn.textContent = '❚❚ pause';
-  S.playing = setInterval(() => {
+  const tick = () => {
     if (!document.getElementById('rv-root') || S.cur >= S.frames.length - 1) return stop();
     seek(S.cur + 1);
-  }, 600 / S.speed);
+    S.playing = setTimeout(tick, frameDelay(S.battle, S.frames, S.cur) / S.speed);
+  };
+  S.playing = setTimeout(tick, frameDelay(S.battle, S.frames, S.cur) / S.speed);
 }
 
 function onKey(e) {
@@ -568,6 +465,7 @@ async function renderViewer(ctx, bid) {
   const b = await getJSON(`/api/replay?run=${q(run.id)}&id=${q(bid)}`);
   S.battle = b;
   S.frames = buildFrames(b);
+  S.log = readableLog(b.protocol);
   S.cur = 0;
   const m = b.meta;
   const errs = (m.errors || []).filter((x) => x !== 'ERR_TURN_CAP');
@@ -586,6 +484,7 @@ async function renderViewer(ctx, bid) {
       <div class="card rv-boardcard">
         <div class="rv-bar small"><div class="seg" id="rv-persp">${['learner', 'opponent', 'omniscient'].map((p) => `<button data-p="${p}" class="${S.persp === p ? 'on' : ''}">${p}</button>`).join('')}</div>
           <span class="muted" id="rv-pos"></span></div>
+        <div class="rv-narrbar"><div id="rv-turn" class="rv-turn"></div><div id="rv-narr" class="rv-narr" aria-live="polite"></div></div>
         <div id="rv-board" class="board"></div>
       </div>
       <div class="card rv-side">
@@ -602,7 +501,7 @@ async function renderViewer(ctx, bid) {
         <button id="rv-ev-next" title="next event (→)">event ▶︎</button>
         <button id="rv-dec-next" title="next decision">decision ▶︎</button>
         <button id="rv-turn-next" title="next turn (Shift+→)">turn ⏭︎</button>
-        <label>speed <select id="rv-speed">${[0.5, 1, 2, 4].map((s) => `<option value="${s}" ${s === S.speed ? 'selected' : ''}>${s}×</option>`).join('')}</select></label>
+        <label title="play pace: about 1 to 1.5 s per event at 1×">speed <select id="rv-speed">${[0.5, 1, 2, 4, 8].map((s) => `<option value="${s}" ${s === S.speed ? 'selected' : ''}>${s}×</option>`).join('')}</select></label>
         <input id="rv-range" type="range" min="0" max="${S.frames.length - 1}" value="0" aria-label="timeline position">
         <span class="legend inline"><span><span class="sw" style="border-color:${tokens().series[0]}"></span>learner</span><span><span class="sw" style="border-color:${tokens().series[1]}"></span>opponent</span><span>◆ faint</span><span class="lv-red">▲ error</span></span>
       </div>

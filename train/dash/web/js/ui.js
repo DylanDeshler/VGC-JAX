@@ -87,6 +87,13 @@ export function chartCard(parent, { title, latest = '', legend = null, table = n
   return { el, chartEl };
 }
 
+// Key for panels that draw each series twice (charts.js linePanel / sparkPanel): the raw swatch is thin and faint like
+// the raw line (--raw-alpha, per theme), the EMA swatch thick and solid like the smoothed line.
+export function rawEmaKey(color, raw = 'raw (faint)', ema = 'EMA (solid)') {
+  return `<span><span class="sw raw" style="border-color:${color}"></span>${esc(raw)}</span>` +
+    `<span><span class="sw ema" style="border-color:${color}"></span>${esc(ema)}</span>`;
+}
+
 export const has = (rows, key) => rows.some((r) => r[key] != null);
 
 // Panel of metric(s) from log rows: specs = [{key, name?, color}], plus optional reference lines.
@@ -102,10 +109,16 @@ export function metricPanel(parent, { title, specs, rows, x, ctx, refLines = [],
     else chartEl.innerHTML = '<p class="muted small" style="padding:8px">no data</p>';
     return;
   }
-  if (series.length > 1) {
+  // legend: each series by colour (its EMA swatch: thick, solid) and the raw / EMA key (raw: thin, faint)
+  const smooth = ctx.state.smoothing > 0;
+  const lgHTML = series.length > 1
+    ? series.map((s) => `<span><span class="sw ${smooth ? 'ema' : ''}" style="border-color:${s.color}"></span>${esc(s.name)}</span>`).join('') +
+      (smooth ? `<span class="keysep">${rawEmaKey('var(--text-2)')}</span>` : '')
+    : smooth ? rawEmaKey(series[0].color) : '';
+  if (lgHTML) {
     const lg = document.createElement('div');
     lg.className = 'legend';
-    lg.innerHTML = series.map((s) => `<span><span class="sw" style="border-color:${s.color}"></span>${esc(s.name)}</span>`).join('');
+    lg.innerHTML = lgHTML;
     el.insertBefore(lg, chartEl);
   }
   linePanel(chartEl, { series, smoothing: ctx.state.smoothing, x, group: ctx.group, refLines, resumeXs: ctx.resumeXs,

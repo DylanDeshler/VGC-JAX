@@ -35,7 +35,7 @@ from vgcjax.data import ids
 
 from train.dash import dex, protocol_out as PO
 
-FORMAT_VERSION = 5   # 5: switch positions from the next decision board; 4: continuation steps keep only their new records (the real env's span is the whole decision)
+FORMAT_VERSION = 6   # 6: team-preview boards name the brought mons (were blank placeholder rows: no sprites for the leads); 5: switch positions from the next decision board; 4: continuation steps keep only their new records (the real env's span is the whole decision)
 PREVIEW_ORDERS = np.array(list(itertools.permutations(range(6), 4)), np.int8)   # == vgcjax.env.actions.PREVIEW_ORDERS
 NA = 29
 BOOSTS = ("atk", "def", "spa", "spd", "spe", "accuracy", "evasion")
@@ -322,6 +322,8 @@ def materialise(path: str) -> dict:
         views = dict(truth=truth_view(o, brought), p0=seat_view(o[0], 0, brought), p1=seat_view(o[1], 1, brought))
         boards.append(dict(t=T, turn=int(o[0]["meta"][1]), phase=int(o[0]["meta"][0]), views=views))
 
+    _fill_preview(boards, teams, brought)
+
     # decisions
     intro = {who: z.group(who) for who in ("intro_l", "intro_o")}
     decisions = []
@@ -436,6 +438,30 @@ def materialise(path: str) -> dict:
 
 
 PO_NE = 64
+
+
+def _fill_preview(boards, teams, brought):
+    """Team-preview boards: a seat's own mon rows are placeholders (no species / sheet, 0 HP) until the preview choice
+    commits. The viewer replays the lead switch-ins on top of this board, so name each row from the brought order
+    (known from the first decision board) at full HP; the opponent's rows stay unseen."""
+    for bd in boards:
+        if bd["phase"] != 0:
+            continue
+        for vk, view in bd["views"].items():
+            for s, sd in enumerate(view["sides"]):
+                for m in sd["mons"]:
+                    if m["species"] or m["b"] is None or m["b"] >= len(brought[s]):
+                        continue
+                    sh = teams[s][brought[s][m["b"]]]
+                    m.update(sheet=sh["sheet"], species=sh["species"], hp_pct=100, fainted=False)
+                    if m["maxhp"] is not None:
+                        m.update(hp=sh["maxhp"], maxhp=sh["maxhp"])
+                    if not m["item"]:
+                        m["item"] = sh["item"]
+                    if not m["ability"]:
+                        m["ability"] = sh["ability"]
+                    if vk == "truth":                      # nothing is revealed to the other seat at preview
+                        m.update(item_known=not m["item"], ability_known=False)
 
 
 def _fold(r, vols, single):
