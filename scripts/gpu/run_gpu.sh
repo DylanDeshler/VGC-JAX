@@ -16,6 +16,9 @@ EVAL_EVERY=${EVAL_EVERY:-50}; EXTRA=${EXTRA:-}; AUTO_LONG=${AUTO_LONG:-1}; STAGE
 REPO=$ROOT/VGC-JAX; LOGS=$ROOT/logs; RUNS=$ROOT/runs
 mkdir -p "$LOGS" "$RUNS"
 export PATH=$HOME/.local/bin:$PATH
+# RunPod's container env sets LD_LIBRARY_PATH to the image's CUDA, which hides the pip CUDA wheels jax[cuda12] needs
+# ("Unable to load cuSPARSE" -> silent CPU fallback). The wheels locate their own libraries.
+unset LD_LIBRARY_PATH
 export JAX_COMPILATION_CACHE_DIR=$ROOT/jax_cache XLA_PYTHON_CLIENT_MEM_FRACTION=${XLA_PYTHON_CLIENT_MEM_FRACTION:-0.92}
 log() { echo "[$(date -u +%H:%M:%S)] $*" | tee -a "$LOGS/run_gpu.log"; }
 
@@ -31,6 +34,8 @@ setup() {
   fi
   cd "$REPO" && uv sync -q --extra gpu && log "setup ok: $(git log --oneline -1)"
   uv run python -c "import jax; print(jax.devices())" | tee -a "$LOGS/run_gpu.log"
+  uv run python -c "import jax, sys; sys.exit(jax.default_backend() != 'gpu')" \
+    || { log "setup: JAX has no GPU backend (see the device line above); refusing to train on CPU"; exit 1; }
 }
 
 gpu_sampler() {   # every 15 s: time, used MiB, total MiB, util %
@@ -81,7 +86,7 @@ dash() {
 
 case "$STAGE" in
   setup) setup ;; smoke) smoke ;; long) long ;; dash) dash ;;
-  all) setup; dash
+  all) setup || exit 1; dash
        if smoke; then [ "$AUTO_LONG" = 1 ] && long || log "gate passed; AUTO_LONG=0, not starting the long run"
        else log "GATE FAILED: not starting the long run (see $LOGS/gate.txt)"; exit 1; fi ;;
   *) echo "unknown STAGE $STAGE"; exit 2 ;;
