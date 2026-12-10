@@ -11,8 +11,9 @@ Sources (host-side, built once at start-up):
                            Mega Stone / itemUser holder or a requiredItem species)
                move edit   one move slot -> a move its species runs in the corpus (legal, stage-supported, not known)
 Teams whose species / item / ability / moves are not all supported by the engine stage are dropped (valid = False)
-so the engine never sees unimplemented content. The mix weights pick a source per seat; within a source teams are
-uniform. SP spreads are drawn from the bank's candidates exactly as vgcjax.env.teambank.sample_team_pair.
+so the engine never sees unimplemented content. The mix weights pick a source per seat; within a source a team is
+drawn with probability proportional to n_appearances ** usage_alpha (default 0.5: popular sheets more often, the long
+tail still most of the mass). SP spreads are drawn from the bank's candidates exactly as vgcjax.env.teambank.sample_team_pair.
 
 Not done yet (documented open items): no PS TeamValidator pass on mutated teams (the edits are legal by construction
 for species / items / learnsets, but SP / nature / ability edits are not attempted); no ability or nature or SP
@@ -52,6 +53,7 @@ class MixBank:
     learn: jax.Array           # bool[n_species, n_moves] legal and stage-supported moves per species
     item_swappable: jax.Array  # bool[n_items]
     species_fixed_item: jax.Array  # bool[n_species] species that need their item (requiredItem)
+    team_logit: jax.Array = None   # f32[N] within-source draw logits: usage_alpha * log(n_appearances) (meta), 0 else
     move_use: jax.Array = None     # f32[n_species, n_moves] move counts per species over the valid meta sheets
     item_use: jax.Array = None     # f32[n_species, n_items] held-item counts per species over the valid meta sheets
 
@@ -115,6 +117,15 @@ def load_rows_jsonl(path):
     return out
 
 
+def load_appearances(path):
+    """Per-row n_appearances of a .jsonl sheet corpus (1 when absent; all 1 for .npz banks)."""
+    path = pathlib.Path(path)
+    if path.suffix == ".npz":
+        return None
+    return np.array([max(1, int(json.loads(ln).get("n_appearances", 1)))
+                     for ln in path.read_text().splitlines() if ln], np.float32)
+
+
 def load_bank(path):
     path = pathlib.Path(path)
     if path.suffix == ".npz":
@@ -167,9 +178,11 @@ def legality_tables(sup):
     return learn, swap, fixed
 
 
-def build_mix(stage, meta_path, gen_path, max_meta=0, max_gen=0, verbose=True) -> MixBank:
+def build_mix(stage, meta_path, gen_path, max_meta=0, max_gen=0, verbose=True, usage_alpha=0.5) -> MixBank:
+    """usage_alpha: within a source a team is drawn with probability proportional to n_appearances ** usage_alpha
+    (its count in the replay corpus; 0 = uniform, 1 = proportional; teams without a count weigh 1)."""
     sup = stage_support(stage)
-    parts, srcs, stats = [], [], {}
+    parts, srcs, stats, logits = [], [], {}, []
     for src, path, cap in ((SRC_META, meta_path, max_meta), (SRC_GEN, gen_path, max_gen)):
         if not path:
             continue
@@ -179,6 +192,9 @@ def build_mix(stage, meta_path, gen_path, max_meta=0, max_gen=0, verbose=True) -
         v = np.asarray(b.valid) & supported_mask(b, sup)
         b = b.replace(valid=v)
         stats[src] = (len(v), int(v.sum()))
+        app = load_appearances(path)
+        app = np.ones(len(v), np.float32) if app is None or len(app) != len(v) else app[:len(v)]
+        logits.append(usage_alpha * np.log(app))
         parts.append(b)
         srcs.append(np.full(len(v), src, np.int32))
     assert parts, "no team source given"
@@ -190,7 +206,7 @@ def build_mix(stage, meta_path, gen_path, max_meta=0, max_gen=0, verbose=True) -
             print(f"teams: {['meta', 'generated'][src]}: {nv} / {n} supported by stage {stage}")
     return MixBank(bank=jax.tree_util.tree_map(jnp.asarray, bank), source=jnp.asarray(np.concatenate(srcs)),
                    learn=jnp.asarray(learn), item_swappable=jnp.asarray(swap), species_fixed_item=jnp.asarray(fixed),
-                   move_use=jnp.asarray(move_use), item_use=jnp.asarray(item_use))
+                   team_logit=jnp.asarray(np.concatenate(logits).astype(np.float32)), move_use=jnp.asarray(move_use), item_use=jnp.asarray(item_use))
 
 
 def usage_tables(bank, source, learn, swap):
@@ -266,7 +282,8 @@ def sample_pair(key, mix: MixBank, weights=(0.95, 0.05, 0.0), mut_ops=3):
         k_kind, k_team, k_sp, k_mut = jax.random.split(jax.random.fold_in(key, s), 4)
         kind = jax.random.categorical(k_kind, w)
         src = jnp.where(kind == 2, SRC_GEN, SRC_META)
-        a = jax.random.categorical(k_team, jnp.where(b.valid & (mix.source == src), 0.0, -jnp.inf))
+        tl = 0.0 if mix.team_logit is None else mix.team_logit
+        a = jax.random.categorical(k_team, jnp.where(b.valid & (mix.source == src), tl, -jnp.inf))
         spk = jax.random.categorical(k_sp, b.sp_logit[a], axis=-1)                    # [6]
         sp = jnp.take_along_axis(b.sp_cand[a], spk[:, None, None], axis=1)[:, 0]     # [6,6]
         t = dict(species=b.species[a], item=b.item[a], ability=b.ability[a], nature=b.nature[a],

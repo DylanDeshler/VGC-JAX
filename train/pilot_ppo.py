@@ -105,6 +105,7 @@ belief_speed = 1 # speed-order updates
 meta_teams = 'data/teams/real_sheets_md_v1.jsonl' # Reg M-D open team sheets (real_sheets_mc_v1: the frozen M-C corpus)
 gen_teams = 'data/teams/bank_core.npz'
 team_weights = '0.95,0.05,0' # meta, mutated, generated (generated bank: random sets without items -- off)
+team_usage_alpha = 0.5 # within the meta corpus a sheet is drawn ~ n_appearances ** alpha (0 = uniform, 1 = proportional)
 mut_ops = 3 # a mutated team gets 1..mut_ops (uniform) usage-weighted item / move edits (train/teams.py mutate_team)
 max_meta_teams = 0 # 0 = all
 # rollout / PPO (-1 = recipe)
@@ -218,7 +219,7 @@ tmap = jax.tree_util.tree_map
 
 # env + teams
 weights = tuple(float(x) for x in team_weights.split(','))
-mix = TM.build_mix(stage, meta_teams, gen_teams, max_meta=max_meta_teams)
+mix = TM.build_mix(stage, meta_teams, gen_teams, max_meta=max_meta_teams, usage_alpha=team_usage_alpha)
 pri = None
 if bo1:
     from vgcjax.agent import belief as BL

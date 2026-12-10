@@ -73,3 +73,21 @@ def test_one_to_three_edits(mix):
     c = np.bincount(counts, minlength=4)
     assert c[4:].sum() == 0 if len(c) > 4 else True
     assert c[1] > 0 and c[2] > 0 and c[3] > 0, c     # 1..3 edits (an edit can rarely undo / skip: 0 allowed)
+
+
+def test_usage_weighted_sheet_draws(mix):
+    """Within the meta source a sheet is drawn ~ n_appearances ** 0.5 (build_mix default)."""
+    app = TM.load_appearances("data/teams/real_sheets_md_v1.jsonl")
+    ok = np.asarray(mix.bank.valid) & (np.asarray(mix.source) == TM.SRC_META)
+    p = np.where(ok, np.sqrt(app), 0.0)
+    p = p / p.sum()
+    np.testing.assert_allclose(np.asarray(mix.team_logit)[ok], 0.5 * np.log(app[ok]), rtol=1e-6)
+    draw = jax.jit(jax.vmap(lambda k: TM.sample_pair(k, mix, (1.0, 0.0, 0.0), 0)[1]))
+    ids = np.concatenate([np.asarray(draw(jax.random.split(jax.random.PRNGKey(c), 250))).reshape(-1)
+                          for c in range(8)])                                  # 2,000 pairs in chunks (memory)
+    top = int(np.argmax(p))
+    exp = p[top] * len(ids)
+    assert abs((ids == top).sum() - exp) < 5 * np.sqrt(exp), ((ids == top).sum(), exp)
+    singles = ok & (app == 1)
+    share = np.isin(ids, np.flatnonzero(singles)).mean()
+    assert abs(share - p[singles].sum()) < 0.04, (share, p[singles].sum())
