@@ -694,6 +694,12 @@ class Trainer:
                         ("switch", lambda s: (s >= 24) & (s < 28)), ("pass", lambda s: s == 28),
                         ("ally_target", lambda s: (s < 24) & ((s % 6) // 2 == 2))):
             metrics[f"act/{name}"] = (f(slots) & free).sum() / nf             # fraction of chosen slot actions
+        # voluntary switching: slots in a move request (a move is legal) that could also switch out; replacements
+        # after a faint / U-turn (switch requests, no move legal) are excluded
+        can_sw = dms & ms[..., :24].any(-1) & ms[..., 24:28].any(-1)
+        n_sw = jnp.maximum(can_sw.sum(), 1)
+        metrics["act/switch_voluntary"] = (((slots >= 24) & (slots < 28)) & can_sw).sum() / n_sw
+        metrics["act/switch_available"] = can_sw.sum() / jnp.maximum((dms & ms[..., :24].any(-1)).sum(), 1)
         return ts, carry, metrics
 
     # ------------------------------------------------------------------ evaluation

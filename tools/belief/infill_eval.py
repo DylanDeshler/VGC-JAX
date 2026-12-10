@@ -27,6 +27,7 @@ import math
 import numpy as np
 
 EPS = 1e-3
+LAM = 0.1
 
 
 def parse(path):
@@ -51,17 +52,19 @@ def split(teams, frac):
 class Library:
     def __init__(self, train, alpha):
         self.by_sp = collections.defaultdict(list)
-        for t in train:
+        self.teams = train
+        for ti, t in enumerate(train):
             sps = [m["species"] for m in t["mons"]]
+            t["by_sp"] = {m["species"]: m for m in t["mons"]}
             for i, m in enumerate(t["mons"]):
                 mates = frozenset(sps[:i] + sps[i + 1:])
-                self.by_sp[m["species"]].append((m, mates, t["w"] ** alpha, t["w"]))
+                self.by_sp[m["species"]].append((m, mates, t["w"] ** alpha, t["w"], ti))
         self.skel = {}
 
     def skeletons(self, sp, k):
         if (sp, k) not in self.skel:
             c = collections.Counter()
-            for m, _, _, w in self.by_sp.get(sp, []):
+            for m, _, _, w, _ in self.by_sp.get(sp, []):
                 c[(m["item"], m["ability"], m["nature"], m["moves"])] += w
             self.skel[(sp, k)] = c.most_common(k)
         return self.skel[(sp, k)]
@@ -98,20 +101,42 @@ def method_skel(lib, mon, mates, rev, k):
     return dists_from_sets(keep or sk)
 
 
-def method_lookup(lib, mon, mates, rev, beta, team):
+def mate_consistency(lib, ti, mate_revs, gamma):
+    """Team-level evidence: how well library team ti's mons explain the opponent's teammates' reveals
+    (exp(-gamma x #contradicted reveals), exp(+0.5 gamma x #confirmed) per teammate of the same species)."""
+    t = lib.teams[ti]["by_sp"]
+    s = 0.0
+    for sp, rv in mate_revs:
+        m = t.get(sp)
+        if m is None or not rv:
+            continue
+        for f in ("item", "ability"):
+            if f in rv:
+                s += 0.5 if m[f] == rv[f] else -1.0
+        for x in rv.get("moves", ()):
+            s += 0.5 if x in m["moves"] else -1.0
+    return math.exp(gamma * s)
+
+
+def method_lookup(lib, mon, mates, rev, beta, team, mate_revs=(), gamma=0.0, clause=False):
     rows = lib.by_sp.get(mon["species"], [])
     if not rows:
         return None
+    taken = {rv["item"] for _, rv in mate_revs if rv.get("item")} if clause else set()
     sets, base = [], []
-    for m, mm, w, _ in rows:
+    for m, mm, w, _, ti in rows:
         wt = w * (math.exp(beta * len(mm & mates)) if team else 1.0)
+        if gamma:
+            wt *= mate_consistency(lib, ti, mate_revs, gamma)
+        if m["item"] in taken:                  # Item Clause: a teammate already holds it
+            wt *= EPS
         key = (m["item"], m["ability"], m["nature"], m["moves"])
         base.append((key, w))
         sets.append((key, wt * (1.0 if consistent(m, rev) else EPS)))
     d = dists_from_sets(sets)
     if team:                                   # back off to the species marginal (infill of unseen combinations)
-        b = dists_from_sets(base)
-        lam = 0.1
+        b = dists_from_sets([(k, w) for k, w in base if k[0] not in taken])
+        lam = LAM
         for f in d:
             for x in set(d[f]) | set(b[f]):
                 d[f][x] = (1 - lam) * d[f].get(x, 0.0) + lam * b[f].get(x, 0.0)
@@ -143,24 +168,29 @@ def main():
     ap.add_argument("--k", type=int, default=16)
     ap.add_argument("--alpha", type=float, default=0.5)
     ap.add_argument("--beta", type=float, default=0.7)
+    ap.add_argument("--gamma", type=float, default=1.0, help="team-level reveal evidence strength")
+    ap.add_argument("--lam", type=float, default=0.1, help="species-marginal backoff weight")
     ap.add_argument("--max_test", type=int, default=1500, help="held-out teams scored")
     ap.add_argument("--seed", type=int, default=0)
     a = ap.parse_args()
+    global LAM
+    LAM = a.lam
     train, test = split(parse(a.sheets), a.test_frac)
     lib = Library(train, a.alpha)
     rng = np.random.default_rng(a.seed)
     test = [test[i] for i in rng.permutation(len(test))[: a.max_test]]
     print(f"train teams {len(train)}, held-out teams scored {len(test)}")
-    methods = {"skel16": lambda m, mates, rev: method_skel(lib, m, mates, rev, a.k),
-               "species": lambda m, mates, rev: method_lookup(lib, m, mates, rev, a.beta, False),
-               "infill": lambda m, mates, rev: method_lookup(lib, m, mates, rev, a.beta, True)}
+    methods = {"skel16": lambda m, mates, rev, mr: method_skel(lib, m, mates, rev, a.k),
+               "infill": lambda m, mates, rev, mr: method_lookup(lib, m, mates, rev, a.beta, True),
+               "+clause": lambda m, mates, rev, mr: method_lookup(lib, m, mates, rev, a.beta, True, mr, 0.0, True),
+               "+team": lambda m, mates, rev, mr: method_lookup(lib, m, mates, rev, a.beta, True, mr, a.gamma, True)}
     exact_in_skel = []
     for name, nmv, it, ab in LEVELS:
         accs = {k: collections.defaultdict(list) for k in methods}
         for t in test:
             sps = [m["species"] for m in t["mons"]]
-            for i, mon in enumerate(t["mons"]):
-                mates = frozenset(sps[:i] + sps[i + 1:])
+            revs = []
+            for mon in t["mons"]:
                 mv = list(mon["moves"])
                 rng.shuffle(mv)
                 rev = {"moves": tuple(mv[:nmv])}
@@ -168,12 +198,17 @@ def main():
                     rev["item"] = mon["item"]
                 if ab:
                     rev["ability"] = mon["ability"]
+                revs.append(rev)
+            for i, mon in enumerate(t["mons"]):
+                mates = frozenset(sps[:i] + sps[i + 1:])
+                rev = revs[i]
+                mate_revs = [(sps[j], revs[j]) for j in range(len(sps)) if j != i]
                 if nmv == 0 and not it:
                     sk = lib.skeletons(mon["species"], a.k)
                     exact_in_skel.append(any(s == (mon["item"], mon["ability"], mon["nature"], mon["moves"])
                                              for s, _ in sk))
                 for k, fn in methods.items():
-                    d = fn(mon, mates, rev)
+                    d = fn(mon, mates, rev, mate_revs)
                     if d is not None:
                         score(d, mon, rev, accs[k])
         print(f"\n== {name}")

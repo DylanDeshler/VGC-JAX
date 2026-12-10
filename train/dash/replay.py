@@ -233,7 +233,11 @@ def decision_of(intro, d, o, seat, player, opp_player, action):
     is_prev = bool(intro["is_preview"][d])
     ln = float(intro["log_n"][d])
     ent = float(intro["entropy"][d])
-    out = dict(seat=seat, kind="preview" if is_prev else "move", value=_f(intro["value"][d]), entropy=_f(ent),
+    kind = "preview" if is_prev else "move"
+    ms = o.get("masks_slot") if hasattr(o, "get") else None
+    if not is_prev and ms is not None and not np.asarray(ms)[..., :24].any():
+        kind = "switch"                                # a switch request (faint / U-turn replacement): no move legal
+    out = dict(seat=seat, kind=kind, value=_f(intro["value"][d]), entropy=_f(ent),
                entropy_norm=_f(ent / ln) if ln > 1e-6 else None)
     if is_prev:
         out["preview"] = [dict(order=preview_label(o, i), p=_p(lp))
