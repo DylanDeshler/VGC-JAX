@@ -151,6 +151,9 @@ n_heads = -1
 mlp_ratio = 4.0
 vocab_headroom = 1.5
 dtype = 'float32' # 'bfloat16' for the encoder on GPU
+profile_updates = 0 # >0: time this many updates per executable (act / env step / record / PPO update), print, exit; no
+                    # checkpoints or logs are written. Same shapes as the run, so a warm compile cache is reused.
+profile_trace = '' # with profile_updates: also write a jax.profiler trace of the last timed update to this directory
 # evaluation / logging / checkpoints
 eval_every = -1
 eval_envs = -1
@@ -420,6 +423,44 @@ def fmt(x):
 
 key = jax.random.PRNGKey(seed + 1 + int(ts.update))
 carry = trainer.init_carry(key, ts)
+if profile_updates:
+    # Per-executable wall time of the split train step: each jitted call is wrapped to block on its result, so the
+    # times add up to the update (minus Python dispatch). Opt-in; the normal loop below never runs these wrappers.
+    import collections
+    assert getattr(trainer, 'split', False), "profile_updates needs the split trainer"
+    acc, cnt = collections.defaultdict(float), collections.Counter()
+
+    def _timed(name, fn):
+        def f(*a, **k):
+            t0 = time.perf_counter()
+            r = jax.block_until_ready(fn(*a, **k))
+            acc[name] += time.perf_counter() - t0
+            cnt[name] += 1
+            return r
+        return f
+    for nm in ('_keys', '_act', '_env_step', '_post', '_update'):
+        setattr(trainer, nm, _timed(nm, getattr(trainer, nm)))
+    print("profile: warm-up update (compile or cache load) ...", flush=True)
+    t0 = time.time()
+    ts, carry, metrics = trainer.train_step(ts, carry)
+    jax.block_until_ready(metrics)
+    print(f"profile: warm-up {time.time() - t0:.1f}s", flush=True)
+    acc.clear(); cnt.clear()
+    t0 = time.time()
+    for i in range(profile_updates):
+        if profile_trace and i == profile_updates - 1:
+            jax.profiler.start_trace(profile_trace)
+        ts, carry, metrics = trainer.train_step(ts, carry)
+        jax.block_until_ready(metrics)
+        if profile_trace and i == profile_updates - 1:
+            jax.profiler.stop_trace()
+    wall = (time.time() - t0) / profile_updates
+    print(f"profile: {profile_updates} updates, {wall:.2f} s/update, {num_envs} envs x {num_steps} steps")
+    for nm in sorted(acc, key=lambda n: -acc[n]):
+        per = acc[nm] / profile_updates
+        print(f"profile:   {nm:10s} {per:7.2f} s/update ({100 * per / wall:5.1f}%)  {cnt[nm] // profile_updates:3d} calls, "
+              f"{1e3 * acc[nm] / cnt[nm]:8.1f} ms/call")
+    sys.exit(0)
 start = int(ts.update)
 t_last = time.time()
 last_metrics = None
