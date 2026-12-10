@@ -172,6 +172,7 @@ eval_steps = 0 # 0 = 4 x max_turns (real) / 80 (mock)
 elo_recent = 4 # earlier snapshots played per eval: the most recent ...
 elo_old = 4 # ... plus this many log-spaced older ones
 eval_ckpts = '' # comma-separated params_*.msgpack files to evaluate against
+kn_referee_every = 0 # every N updates: knowledge features vs the engine's exact damage on 256 rollout states (train/kn_referee.py; kn/err_* metrics; 0 = off)
 arena_every = 0 # rate the eval snapshot on the arena ladder every this many evals (background CPU job; 0 = off)
 arena_games = 60 # game budget per arena rating (adaptive opponents; stops earlier at SE 40)
 arena_ladder = '' # ladder file ('' = arena/ladder.json)
@@ -531,6 +532,12 @@ while not total_updates or u < total_updates:
                   'train_hours': train_seconds / 3600, **{f'gpu/{k}': v for k, v in mem.items()}, **host_mem_log(),
                   **m})
         last_metrics = m
+    if kn_referee_every > 0 and env == 'real' and u % kn_referee_every == 0:
+        from train import kn_referee as KR
+        t_r = time.time()
+        kr = KR.from_carry(carry, the_env.cfg, the_env.dex)
+        if kr:
+            log_line({'update': u, **kr, 'kn/referee_seconds': time.time() - t_r})
     if u % eval_every == 0 or last:
         t_e = time.time()
         heartbeat(u, 'eval')
