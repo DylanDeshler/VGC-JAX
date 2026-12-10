@@ -187,3 +187,18 @@ def test_mock_protocol_round_trip(mock_capture):
     got = json.loads(out.stdout)
     norm = lambda rs: [{k: x[k] for k in ("kind", "actor", "target", "move", "v1", "v2", "flags")} for x in rs]  # noqa
     assert [norm(g) for g in got] == expect
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node not installed")
+def test_viewer_frames_on_mock_capture(mock_capture, tmp_path):
+    """The viewer's frame logic (replay_model.js under node) over the mock-env battles: every active mon on every frame
+    of every perspective has a species (the team-preview board used to reach the lead switch-ins blank)."""
+    from tests.unit.test_dash_replay_view import walk
+    paths = []
+    for r in mock_capture["rows"]:
+        p = tmp_path / (r["id"] + ".json")
+        p.write_text(json.dumps(RPL.cached(os.path.join(mock_capture["dir"], "replays", r["file"]))))
+        paths.append(str(p))
+    res = walk(paths)
+    assert res["problems"] == [], res["problems"]
+    assert res["stats"]["frames"] > 0

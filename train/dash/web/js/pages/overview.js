@@ -1,6 +1,6 @@
 // Overview: alert banner, KPI tiles, Elo-vs-update hero (latest fit, ±1.96 SE, bot references), sparkline grid.
 import { eloHero, fmtNum, runColor, seriesRows, sparkPanel, tokens } from '../charts.js';
-import { alertRow, esc, statusPill, tile } from '../ui.js';
+import { alertRow, esc, rawEmaKey, statusPill, tile } from '../ui.js';
 
 export const title = 'Overview';
 
@@ -54,6 +54,7 @@ export function render(ctx) {
       <div class="hero" id="elo-hero"></div>
     </div>
     <h2>Recent trends</h2>
+    <div class="legend">${state.smoothing > 0 ? `${rawEmaKey(color)}<span class="muted">eval panels: one point per evaluation, raw only</span>` : '<span class="muted">raw values (EMA smoothing is off)</span>'}</div>
     <div class="grid sparks" id="sparks"></div>`;
   const hero = main.querySelector('#elo-hero');
   if (curve.length) {
