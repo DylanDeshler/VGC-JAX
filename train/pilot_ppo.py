@@ -479,6 +479,9 @@ if profile_updates:
         per = acc[nm] / profile_updates
         print(f"profile:   {nm:10s} {per:7.2f} s/update ({100 * per / wall:5.1f}%)  {cnt[nm] // profile_updates:3d} calls, "
               f"{1e3 * acc[nm] / cnt[nm]:8.1f} ms/call")
+    ms = jax.local_devices()[0].memory_stats() or {}
+    print(f"profile: device memory peak {ms.get('peak_bytes_in_use', 0) / 2**30:.1f} GiB of "
+          f"{ms.get('bytes_limit', 0) / 2**30:.1f} GiB")
     sys.exit(0)
 start = int(ts.update)
 t_last = time.time()
