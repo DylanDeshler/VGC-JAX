@@ -504,20 +504,28 @@ class Trainer:
         def epoch(carry_, k):
             def mb_step(c2, idx):
                 p, o, stop, n_used = c2
-                mb = tmap(lambda x: x[idx], data)
-                (_, aux), g = jax.value_and_grad(self._loss, has_aux=True)(p, mb, adv_mean, adv_std, hp)
-                gn = optax.global_norm(g)
-                gfin = jnp.isfinite(gn)                            # a non-finite gradient: skip, don't apply
-                upd, o2 = self.opt.update(g, o, p)
-                p2 = optax.apply_updates(p, self.apply_lr(upd, lr, hp["aux_lr_mult"]))
-                keep = stop | ~gfin
-                p = tmap(lambda a, b: jnp.where(keep, a, b), p, p2)
-                o = tmap(lambda a, b: jnp.where(keep, a, b), o, o2)
-                aux["grad_norm"] = jnp.where(gfin, gn, 0.0)
-                aux["skipped_nonfinite_grad"] = (~stop & ~gfin).astype(F32)
-                mgn = self.opt_kw["max_grad_norm"]
-                aux["_clipped"] = (~stop & gfin & (gn > mgn) if mgn > 0 else jnp.zeros((), bool)).astype(F32)
-                aux["_used"] = (~stop).astype(F32)
+
+                def compute(p, o):
+                    mb = tmap(lambda x: x[idx], data)
+                    (_, aux), g = jax.value_and_grad(self._loss, has_aux=True)(p, mb, adv_mean, adv_std, hp)
+                    gn = optax.global_norm(g)
+                    gfin = jnp.isfinite(gn)                        # a non-finite gradient: skip, don't apply
+                    upd, o2 = self.opt.update(g, o, p)
+                    p2 = optax.apply_updates(p, self.apply_lr(upd, lr, hp["aux_lr_mult"]))
+                    p2 = tmap(lambda a, b: jnp.where(gfin, b, a), p, p2)
+                    o2 = tmap(lambda a, b: jnp.where(gfin, b, a), o, o2)
+                    aux["grad_norm"] = jnp.where(gfin, gn, 0.0)
+                    aux["skipped_nonfinite_grad"] = (~gfin).astype(F32)
+                    mgn = self.opt_kw["max_grad_norm"]
+                    aux["_clipped"] = (gfin & (gn > mgn) if mgn > 0 else jnp.zeros((), bool)).astype(F32)
+                    aux["_used"] = jnp.ones((), F32)
+                    return p2, o2, aux
+
+                # target-KL early stop really skips the minibatch (a lax.cond outside any vmap runs one branch):
+                # computing the gradient and discarding it cost ~half of the update at 1.6-2.2 of 4 epochs used
+                shape = jax.eval_shape(compute, p, o)[2]
+                skip = lambda p, o: (p, o, tmap(lambda s: jnp.zeros(s.shape, s.dtype), shape))  # noqa: E731
+                p, o, aux = jax.lax.cond(stop, skip, compute, p, o)
                 n_used = n_used + (~stop).astype(F32)
                 stop = stop | ((hp["target_kl"] > 0) & (aux["approx_kl"] > hp["target_kl"]))
                 return (p, o, stop, n_used), aux
@@ -526,7 +534,8 @@ class Trainer:
         init = (ts.params, ts.opt_state, jnp.zeros((), bool), jnp.zeros((), F32))
         (params, opt_state, _, n_used), aux = jax.lax.scan(epoch, init, jax.random.split(k_perm, c.max_epochs))
         priv = {k: aux.pop(k) for k in [k for k in aux if k.startswith("_")]}
-        metrics = tmap(jnp.mean, aux)
+        used = priv["_used"]                                       # [epochs, nmb]: skipped minibatches are zeros
+        metrics = tmap(lambda x: jnp.sum(x * used) / jnp.maximum(used.sum(), 1.0), aux)
         metrics["epochs_used"] = n_used / nmb
         metrics["grad_clip_frac"] = priv["_clipped"].sum() / jnp.maximum(priv["_used"].sum(), 1.0)
         # entropy split over the first epoch (every sample once; later epochs repeat them)

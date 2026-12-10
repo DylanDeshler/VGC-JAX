@@ -123,3 +123,37 @@ def test_split_and_fused_agree_on_mock():
     for k in u1:
         np.testing.assert_allclose(u1[k], u2[k], err_msg=k)
     assert u1["episodes"] > 0 and u1["brought"].sum() == 4 * u1["episodes"]
+
+
+def test_target_kl_stop_skips_minibatches():
+    """Once approx KL passes target_kl the remaining minibatches are skipped (lax.cond). With a tiny target: the first
+    minibatch has KL 0 (params = rollout params), the second passes it, the rest are skipped; the metrics average the
+    two used minibatches (no zero rows from the skipped ones) and params still move."""
+    import jax
+    from train import envs as E, policy as P, teams as TM
+    mix = TM.build_mix("impl", "data/teams/real_sheets_mc_v1.jsonl", "data/teams/bank_core.npz", max_meta=50,
+                       max_gen=50, verbose=False)
+    env = E.MockEnv(mix)
+    model = P.Policy(d_model=32, depth=1, n_heads=2, use_belief=False)
+    cfg = PPO.PPOConfig(num_envs=8, num_steps=8, max_epochs=2, minibatch_size=32, num_opp_groups=2, hof_size=4,
+                        hof_every=1, swap_every=1)
+    out = {}
+    for tk in (1e-12, 0.0):
+        tr = PPO.Trainer(cfg, env, model, split=True)
+        _, shp = jax.eval_shape(env.reset, jax.random.PRNGKey(0))
+        obs = jax.tree_util.tree_map(lambda s: jnp.zeros(s.shape[1:], s.dtype), shp.obs)
+        ts = tr.init_state(jax.random.PRNGKey(0), obs)
+        ts = ts.replace(hp=dict(ts.hp, target_kl=jnp.asarray(tk, jnp.float32)))
+        carry = tr.init_carry(jax.random.PRNGKey(1), ts)
+        p0 = jax.device_get(ts.params)                                  # train_step donates its inputs
+        ts, carry, m = tr.train_step(ts, carry)
+        moved = sum(float(jnp.abs(a - b).sum()) for a, b in zip(jax.tree_util.tree_leaves(ts.params),
+                                                                 jax.tree_util.tree_leaves(p0)))
+        out[tk] = (jax.device_get(m), moved, tr.n_mb)
+    m_stop, moved_stop, nmb = out[1e-12]
+    m_all, moved_all, _ = out[0.0]
+    assert nmb >= 3 and float(m_stop["epochs_used"]) == pytest.approx(2.0 / nmb)   # 2 of max_epochs * nmb
+    assert float(m_all["epochs_used"]) == pytest.approx(cfg.max_epochs)
+    assert moved_stop > 0 and moved_all > moved_stop
+    for k in ("approx_kl", "grad_norm"):
+        assert float(m_stop[k]) > 0, k                                    # not diluted by skipped zero rows
