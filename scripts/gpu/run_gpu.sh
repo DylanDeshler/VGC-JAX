@@ -80,6 +80,9 @@ long() {
 
 dash() {
   cd "$REPO"
+  # charts library (pinned + sha256-checked); the replay viewer's sprite data follows in the background
+  [ -f train/dash/web/vendor/echarts.min.js ] || uv run python train/dash/fetch_assets.py --no-sprites >> "$LOGS/dash.log" 2>&1
+  nohup uv run python train/dash/fetch_assets.py >> "$LOGS/dash_assets.log" 2>&1 &
   nohup uv run python train/dash/serve.py --runs "$RUNS" --port 8765 > "$LOGS/dash.log" 2>&1 &
   log "dashboard on 127.0.0.1:8765 (ssh -L 8765:127.0.0.1:8765 <box>)"
 }
