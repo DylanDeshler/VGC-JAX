@@ -77,8 +77,13 @@ def knowledge_of(o, belief, opp_player, player):
             if mid <= 0:
                 continue
             vs = [dict(target=foes[t], dmg=pct(kn.move[k, j, t, 0]), ko=_f(kn.move[k, j, t, 1], 2),
-                       immune=bool(kn.move[k, j, t, 2] > 0.5), first=_f(kn.move[k, j, t, 3], 2))
+                       immune=bool(kn.move[k, j, t, 2] > 0.5), first=_f(kn.move[k, j, t, 3], 2),
+                       ko2=_f(kn.move[k, j, t, 4], 2))
                   for t in range(2) if t in foes]
+            if kn.move[k, j, 2, 0] > 0 or kn.move[k, j, 2, 3] > 0:      # damage into the own ally
+                vs.append(dict(target="ally", dmg=pct(kn.move[k, j, 2, 0]), ko=_f(kn.move[k, j, 2, 1], 2),
+                               immune=bool(kn.move[k, j, 2, 2] > 0.5), first=None, ko2=_f(kn.move[k, j, 2, 4], 2),
+                               spread=bool(kn.move[k, j, 2, 3] > 0.5)))
             mv.append(dict(move=_name(ids.MOVES, mid), vs=vs))
         moves.append(dict(slot=k, mon=_name(ids.SPECIES, o["sheet"][0][sh][0]), moves=mv))
     threats = []
@@ -86,8 +91,9 @@ def knowledge_of(o, belief, opp_player, player):
         if mon[0][b][0] <= 0:
             continue
         fr = [dict(foe=foes[t], dmg=pct(kn.own[b, 3 * t]), ko=_f(kn.own[b, 3 * t + 1], 2),
-                   faster=_f(kn.own[b, 3 * t + 2], 2)) for t in range(2) if t in foes]
-        threats.append(dict(mon=sp(0, b), active=bool(mon[0][b][2] >= 0), hp_pct=None, vs=fr))
+                   faster=_f(kn.own[b, 3 * t + 2], 2), ko2=_f(kn.own[b, 12 + t], 2)) for t in range(2) if t in foes]
+        threats.append(dict(mon=sp(0, b), active=bool(mon[0][b][2] >= 0), hp_pct=None, vs=fr,
+                            ko_both=_f(kn.own[b, 14], 2)))
     return dict(moves=moves, threats=threats)
 
 from train.dash import dex, protocol_out as PO

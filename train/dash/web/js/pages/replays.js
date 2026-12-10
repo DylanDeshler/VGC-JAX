@@ -292,15 +292,18 @@ function renderDecision(el) {
 function knowledgeHtml(kn) {
   if (!kn) return '';
   const pc = (x) => (x == null ? '–' : `${Math.round(100 * x)}%`);
-  const cell = (v) => v.immune ? '<td class="muted">immune</td>'
-    : `<td>${v.dmg}%${v.ko > 0.005 ? ` <b class="${v.ko > 0.5 ? 'bad-ink' : ''}">KO ${pc(v.ko)}</b>` : ''} <span class="muted">${v.first >= 0.5 ? 'first' : 'second'}</span></td>`;
+  const ko = (v) => `${v.ko > 0.005 ? ` <b class="${v.ko > 0.5 ? 'bad-ink' : ''}">KO ${pc(v.ko)}</b>` : ''}${v.ko <= 0.5 && v.ko2 > 0.05 ? ` <span class="small">2HKO ${pc(v.ko2)}</span>` : ''}`;
+  const cell = (v) => !v ? '<td></td>' : v.immune ? '<td class="muted">immune</td>'
+    : `<td>${v.dmg}%${ko(v)} <span class="muted">${v.target === 'ally' ? (v.spread ? 'spread hits ally' : 'if aimed') : v.first >= 0.5 ? 'first' : 'second'}</span></td>`;
   const mv = (kn.moves || []).map((sl) => {
-    const foes = sl.moves[0]?.vs.map((v) => v.target) || [];
-    return `<table class="data kn"><tr><th>${esc(spName(sl.mon))}</th>${foes.map((f) => `<th>→ ${esc(spName(f))}</th>`).join('')}</tr>
-      ${sl.moves.map((m) => `<tr><td>${esc(moveName(m.move))}</td>${m.vs.map(cell).join('')}</tr>`).join('')}</table>`;
+    const foes = [...new Set(sl.moves.flatMap((m) => m.vs.map((v) => v.target)).filter((t) => t !== 'ally'))];
+    const ally = sl.moves.some((m) => m.vs.some((v) => v.target === 'ally'));
+    const cols = ally ? [...foes, 'ally'] : foes;
+    return `<table class="data kn"><tr><th>${esc(spName(sl.mon))}</th>${cols.map((f) => `<th>→ ${f === 'ally' ? 'ally' : esc(spName(f))}</th>`).join('')}</tr>
+      ${sl.moves.map((m) => `<tr><td>${esc(moveName(m.move))}</td>${cols.map((c) => cell(m.vs.find((v) => v.target === c))).join('')}</tr>`).join('')}</table>`;
   }).join('');
-  const th = (kn.threats || []).length ? `<table class="data kn"><tr><th>threat into</th>${(kn.threats[0].vs || []).map((v) => `<th>${esc(spName(v.foe))}</th>`).join('')}</tr>
-    ${kn.threats.map((r) => `<tr><td>${esc(spName(r.mon))}${r.active ? '' : ' <span class="muted">(bench)</span>'}</td>${r.vs.map((v) => `<td>${v.dmg}%${v.ko > 0.005 ? ` <b class="${v.ko > 0.5 ? 'bad-ink' : ''}">KO ${pc(v.ko)}</b>` : ''} <span class="muted">${v.faster >= 0.5 ? 'faster' : 'slower'}</span></td>`).join('')}</tr>`).join('')}</table>` : '';
+  const th = (kn.threats || []).length ? `<table class="data kn"><tr><th>threat into</th>${(kn.threats[0].vs || []).map((v) => `<th>${esc(spName(v.foe))}</th>`).join('')}<th>both</th></tr>
+    ${kn.threats.map((r) => `<tr><td>${esc(spName(r.mon))}${r.active ? '' : ' <span class="muted">(bench)</span>'}</td>${r.vs.map((v) => `<td>${v.dmg}%${ko(v)} <span class="muted">${v.faster >= 0.5 ? 'faster' : 'slower'}</span></td>`).join('')}<td>${r.ko_both > 0.005 ? `KO ${pc(r.ko_both)}` : ''}</td></tr>`).join('')}</table>` : '';
   return `<h3>What the policy is told <span class="muted small">(expected damage % of current HP, KO chance, speed; opponent from the belief)</span></h3>${mv}${th}`;
 }
 

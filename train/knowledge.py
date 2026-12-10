@@ -17,12 +17,16 @@ type chart, base stats, move power and damage from reward alone. Here they are g
                 moves) with p_k and the SP posterior mean; their HP is the public percentage. Own mons are exact.
 
 Outputs (KnowledgeObs, per decision, in the observer's frame):
-  move [2 slots, 4 moves, 3 targets (foe slot 0, foe slot 1, ally), 4]
+  move [2 slots, 4 moves, 3 targets (foe slot 0, foe slot 1, ally), 5]
         expected damage as a fraction of the target's current HP (clipped at 2), P(KO), immune, P(user moves first)
+        (ally column: hits the ally automatically, i.e. an allAdjacent spread move), P(2HKO)
   own  [4 brought mons, 12]   for each foe field slot j: the foe's best expected damage to this mon (fraction of its
-        current HP), P(it KOs this mon), P(foe is faster); this mon's best expected damage to foe j, P(KO), P(faster)
+        current HP), P(it KOs this mon), P(foe is faster); this mon's best expected damage to foe j, P(KO), P(faster);
+        P(foe j 2HKOs this mon) x2; P(both foe actives together KO it this turn)
   opp  [4 opponent rows, 8]   for each own field slot i: this foe's best damage to my active i (fraction), P(KO);
-        my active i's best damage to this foe, P(KO)
+        my active i's best damage to this foe, P(KO); P(my active i 2HKOs it) x2; P(my two actives together KO it);
+        the belief probability that it carries redirection / Fake Out / Helping Hand / Wide-Quick Guard /
+        Protect-likes / Tailwind-Trick Room
 Missing mons / slots give zeros. Everything is differentiable-free (stop_gradient is implicit: no parameters).
 """
 from __future__ import annotations
@@ -55,10 +59,14 @@ def _species_desc():
 
 
 SPREAD_TARGETS = (ids.TARGET_ALLADJACENTFOES, ids.TARGET_ALLADJACENT)
+N_TARGET = 1 + max(getattr(ids, x) for x in dir(ids) if x.startswith("TARGET_"))
+# targets that can hit the user's ally: chosen single-target (normal / any / adjacentAlly(OrSelf)) or automatically
+ALLY_TARGETS = (ids.TARGET_NORMAL, ids.TARGET_ANY, ids.TARGET_ADJACENTALLY, ids.TARGET_ADJACENTALLYORSELF,
+                ids.TARGET_ALLADJACENT)
 
 
 def _move_desc():
-    out = np.zeros((N_MOVES, NT + 3 + 6), np.float32)
+    out = np.zeros((N_MOVES, NT + 3 + 6 + N_TARGET), np.float32)
     mt = _T["move_type"].astype(np.int64)
     out[np.arange(N_MOVES), np.clip(mt, 0, NT - 1)] = 1.0
     out[np.arange(N_MOVES), NT + np.clip(_T["move_category"].astype(np.int64), 0, 2)] = 1.0
@@ -69,6 +77,7 @@ def _move_desc():
     out[:, NT + 6] = np.isin(_T["move_target"], SPREAD_TARGETS)
     out[:, NT + 7] = _multihit_avg() / 5.0
     out[:, NT + 8] = _T["move_target"] == ids.TARGET_SELF
+    out[np.arange(N_MOVES), NT + 9 + np.clip(_T["move_target"].astype(np.int64), 0, N_TARGET - 1)] = 1.0
     out[0] = 0.0
     return out
 
@@ -121,6 +130,17 @@ _ab = lambda n: ids.ABILITIES.index(n) if n in ids.ABILITIES else -1       # noq
 _mv = lambda n: ids.MOVES.index(n) if n in ids.MOVES else -1               # noqa: E731
 AB_SLOWSTART, AB_HUSTLE, MV_KNOCKOFF = _ab("slowstart"), _ab("hustle"), _mv("knockoff")
 NAT_PLUS, NAT_MINUS = _T["nature_plus"].astype(np.int32), _T["nature_minus"].astype(np.int32)
+AB_TELEPATHY = _ab("telepathy")
+# move classes a doubles player plans around (the opponent's belief probability per class is an opp feature)
+MOVE_CLASSES = (("followme", "ragepowder", "spotlight"), ("fakeout",), ("helpinghand",), ("wideguard", "quickguard"),
+                ("protect", "detect", "spikyshield", "kingsshield", "banefulbunker", "silktrap", "burningbulwark",
+                 "obstruct"), ("tailwind", "trickroom"))
+MOVE_CLASS = np.zeros((N_MOVES, len(MOVE_CLASSES)), np.float32)
+for _c, _names in enumerate(MOVE_CLASSES):
+    for _n in _names:
+        if _n in ids.MOVES:
+            MOVE_CLASS[ids.MOVES.index(_n), _c] = 1.0
+TARGET = _T["move_target"].astype(np.int32)
 SIDE = lambda c: 3 + (c - ids.SIDE_BASE)                               # noqa: E731  obs.side column of a side cond
 
 
@@ -134,12 +154,13 @@ def move_desc(mv):
 
 @struct.dataclass
 class KnowledgeObs:
-    move: jax.Array   # f32[2, 4, 3, 4]
-    own: jax.Array    # f32[4, 12]
-    opp: jax.Array    # f32[4, 8]
+    move: jax.Array   # f32[2, 4, 3, 5]
+    own: jax.Array    # f32[4, 15]
+    opp: jax.Array    # f32[4, 17]
 
 
-D_MOVE_FEAT, D_OWN, D_OPP = 12, 12, 8
+N_MV_T = 5
+D_MOVE_FEAT, D_OWN, D_OPP = 3 * N_MV_T, 15, 11 + len(MOVE_CLASSES)
 
 
 # ------------------------------------------------------------------ the approximate calc
@@ -223,6 +244,11 @@ def _p_ko(lo, hi, hp_frac):
     return jnp.where(hp_frac <= 0, 0.0, jnp.clip((hi - hp_frac) / jnp.maximum(hi - lo, 1e-6), 0.0, 1.0))
 
 
+def _p_2hko(lo, hi, hp_frac):
+    """P(two hits KO): the sum of two rolls approximated as uniform on [2 lo, 2 hi] (no recovery / chip modelled)."""
+    return _p_ko(2.0 * lo, 2.0 * hi, hp_frac)
+
+
 # ------------------------------------------------------------------ assembling the features from an observation
 def knowledge(obs, bel=None) -> KnowledgeObs:
     """obs: one player's Obs (no batch dims); bel: its BeliefObs (None: the opponent's sheet rows are used as the
@@ -284,15 +310,20 @@ def knowledge(obs, bel=None) -> KnowledgeObs:
     def faster(sa, sb):
         return jnp.where(trick_room, (sa < sb).astype(F32), (sa > sb).astype(F32)) + 0.5 * (sa == sb)
 
+    tgt = jnp.asarray(TARGET)
+    # spread moves hitting the ally too (allAdjacent) count it as a target (0.75 whenever > 1 target)
+    nt_out = n_foes[1] + jnp.where(tgt[o_moves] == ids.TARGET_ALLADJACENT, n_foes[0] - 1, 0)          # [4,4]
+    nt_in = n_foes[0] + jnp.where(tgt[k_moves] == ids.TARGET_ALLADJACENT, n_foes[1] - 1, 0)           # [4,K,4]
     # own mon b's move j into opponent row e, skeleton k: [4 own, 4 moves, 4 opp, K]
     lo, hi, imm = damage(o_moves[:, :, None, None], types[0][:, None, None, None, :], o_stats[:, None, None, None, :],
                          boosts[0][:, None, None, None, :], o_item[:, None, None, None], o_ab[:, None, None, None],
                          burn[0][:, None, None, None], types[1][None, None, :, None, :], e_stats[None, None],
                          jnp.broadcast_to(boosts[1][None, None, :, None, :], (1, 1, 4, K, 7)), k_item[None, None],
                          k_ab[None, None], e_maxhp[None, None], e_frac[None, None, :, None], weather,
-                         phys_scr[1], spec_scr[1], n_foes[1])
+                         phys_scr[1], spec_scr[1], nt_out[:, :, None, None])
     out_dmg = (p[None, None] * (lo + hi) / 2.0).sum(-1) / jnp.maximum(e_frac, 1e-3)[None, None]   # [4,4,4] frac cur
     out_ko = (p[None, None] * _p_ko(lo, hi, e_frac[None, None, :, None])).sum(-1)
+    out_2hko = (p[None, None] * _p_2hko(lo, hi, e_frac[None, None, :, None])).sum(-1)
     out_imm = (p[None, None] * imm).sum(-1)
     # opponent row e's skeleton-k move j into own mon b: [4 opp, K, 4 moves, 4 own]
     lo2, hi2, _ = damage(k_moves[:, :, :, None], types[1][:, None, None, None, :], e_stats[:, :, None, None, :],
@@ -300,12 +331,28 @@ def knowledge(obs, bel=None) -> KnowledgeObs:
                          burn[1][:, None, None, None], types[0][None, None, None, :, :], o_stats[None, None, None],
                          boosts[0][None, None, None], o_item[None, None, None], o_ab[None, None, None],
                          o_maxhp[None, None, None], o_frac[None, None, None], weather, phys_scr[0], spec_scr[0],
-                         n_foes[0])
+                         nt_in[..., None])
     best_hi2 = hi2.max(2)                                                           # best move per skeleton [4,K,4]
     best_lo2 = jnp.take_along_axis(lo2, jnp.argmax(hi2, 2)[:, :, None], 2)[:, :, 0]
     in_dmg = (p[:, :, None] * (best_lo2 + best_hi2) / 2.0).sum(1) / jnp.maximum(o_frac, 1e-3)[None]   # [4 opp,4 own]
     in_ko = (p[:, :, None] * _p_ko(best_lo2, best_hi2, o_frac[None, None])).sum(1)
+    in_2hko = (p[:, :, None] * _p_2hko(best_lo2, best_hi2, o_frac[None, None])).sum(1)
+    in_lo, in_hi = (p[:, :, None] * best_lo2).sum(1), (p[:, :, None] * best_hi2).sum(1)  # [4 opp,4 own] max-HP units
     opp_faster = (p[:, :, None] * faster(e_spe[:, :, None], o_spe[None, None])).sum(1)             # [4 opp,4 own]
+    # own mon b's move j into own mon c (the ally): [4 own, 4 moves, 4 own]; Telepathy blocks ally damage
+    nt_ally = jnp.where(tgt[o_moves] == ids.TARGET_ALLADJACENT, n_foes[1] + 1, 1)                     # [4,4]
+    lo3, hi3, imm3 = damage(o_moves[:, :, None], types[0][:, None, None, :], o_stats[:, None, None, :],
+                            boosts[0][:, None, None, :], o_item[:, None, None], o_ab[:, None, None],
+                            burn[0][:, None, None], types[0][None, None], o_stats[None, None], boosts[0][None, None],
+                            o_item[None, None], o_ab[None, None], o_maxhp[None, None], o_frac[None, None], weather,
+                            phys_scr[0], spec_scr[0], nt_ally[:, :, None])
+    can_ally = jnp.isin(tgt[o_moves], jnp.asarray(ALLY_TARGETS))[:, :, None]                         # [4,4,1]
+    tele = (o_ab == AB_TELEPATHY)[None, None, :] & (hi3 > 0)
+    lo3, hi3 = (jnp.where(can_ally & ~tele, x, 0.0) for x in (lo3, hi3))
+    imm3 = can_ally & (imm3 | tele)
+    hits_ally = (tgt[o_moves] == ids.TARGET_ALLADJACENT).astype(F32)                                 # [4,4]
+    ally_dmg = (lo3 + hi3) / 2.0 / jnp.maximum(o_frac, 1e-3)[None, None]
+    ally_ko, ally_2hko = _p_ko(lo3, hi3, o_frac[None, None]), _p_2hko(lo3, hi3, o_frac[None, None])
 
     # field slots -> rows
     def row_at(s, j):
@@ -315,20 +362,25 @@ def knowledge(obs, bel=None) -> KnowledgeObs:
     me = [row_at(0, j) for j in range(2)]
     cl = lambda x: jnp.clip(x, 0.0, 2.0)                                            # noqa: E731
 
-    # per own active slot, per move, per target (foe 0, foe 1, ally)
+    # per own active slot, per move, per target (foe 0, foe 1, ally):
+    #   foe: [expected damage / current HP, P(KO), immune, P(user first), P(2HKO)]
+    #   ally: [expected damage / current HP, P(KO), immune, hits the ally automatically (spread), P(2HKO)]
     move_f = []
     for i in range(2):
         bi, oki = me[i]
+        ci, okc = me[1 - i]
         rows = []
         for j in range(4):
             tg = []
             for (e, oke) in foe:
                 tg.append(jnp.where(oki & oke, jnp.stack([cl(out_dmg[bi, j, e]), out_ko[bi, j, e], out_imm[bi, j, e],
-                                                          1.0 - opp_faster[e, bi]]), 0.0))
-            tg.append(jnp.zeros(4, F32))                                            # ally: not modelled (zeros)
+                                                          1.0 - opp_faster[e, bi], out_2hko[bi, j, e]]), 0.0))
+            tg.append(jnp.where(oki & okc, jnp.stack([cl(ally_dmg[bi, j, ci]), ally_ko[bi, j, ci],
+                                                      imm3[bi, j, ci].astype(F32), hits_ally[bi, j],
+                                                      ally_2hko[bi, j, ci]]), 0.0))
             rows.append(jnp.stack(tg))
         move_f.append(jnp.stack(rows))
-    move_f = jnp.stack(move_f)                                                      # [2,4,3,4]
+    move_f = jnp.stack(move_f)                                                      # [2,4,3,5]
 
     own_f = []
     for b in range(4):
@@ -341,9 +393,20 @@ def knowledge(obs, bel=None) -> KnowledgeObs:
             ok = oke & present[0, b]
             f += [jnp.where(ok, cl(out_dmg[b, :, e].max()), 0.0), jnp.where(ok, out_ko[b, :, e].max(), 0.0),
                   jnp.where(ok, 1.0 - opp_faster[e, b], 0.0)]
+        for (e, oke) in foe:
+            f.append(jnp.where(oke & present[0, b], in_2hko[e, b], 0.0))
+        # both foe actives' best moves into this mon together (expected skeleton rolls)
+        clo = sum(jnp.where(oke, in_lo[e, b], 0.0) for (e, oke) in foe)
+        chi = sum(jnp.where(oke, in_hi[e, b], 0.0) for (e, oke) in foe)
+        f.append(jnp.where(present[0, b], _p_ko(clo, chi, o_frac[b]), 0.0))
         own_f.append(jnp.stack(f))
-    own_f = jnp.stack(own_f)                                                        # [4,12]
+    own_f = jnp.stack(own_f)                                                        # [4,15]
 
+    # the opponent's belief probability of each planning move class (redirection, Fake Out, Helping Hand, Wide /
+    # Quick Guard, Protect-likes, Tailwind / Trick Room)
+    k_cls = jnp.asarray(MOVE_CLASS)[jnp.clip(k_moves, 0, N_MOVES - 1)].max(2)       # [4,K,C]
+    p_cls = (p[:, :, None] * k_cls).sum(1)                                          # [4,C]
+    shown1 = m[1, :, 0] > 0
     opp_f = []
     for e in range(4):
         f = []
@@ -351,8 +414,18 @@ def knowledge(obs, bel=None) -> KnowledgeObs:
             ok = oki & present[1, e]
             f += [jnp.where(ok, cl(in_dmg[e, bi]), 0.0), jnp.where(ok, in_ko[e, bi], 0.0),
                   jnp.where(ok, cl(out_dmg[bi, :, e].max()), 0.0), jnp.where(ok, out_ko[bi, :, e].max(), 0.0)]
+        # my actives' best (expected) move into this foe: 2HKO each; both together, per skeleton
+        clo, chi = 0.0, 0.0
+        for (bi, oki) in me:
+            jb = jnp.argmax(out_dmg[bi, :, e])
+            ok = oki & present[1, e]
+            f.append(jnp.where(ok, (p[e] * _p_2hko(lo[bi, jb, e], hi[bi, jb, e], e_frac[e])).sum(), 0.0))
+            clo = clo + jnp.where(oki, lo[bi, jb, e], 0.0)
+            chi = chi + jnp.where(oki, hi[bi, jb, e], 0.0)
+        f.append(jnp.where(present[1, e], (p[e] * _p_ko(clo, chi, e_frac[e])).sum(), 0.0))
+        f += [jnp.where(shown1[e], p_cls[e, c], 0.0) for c in range(len(MOVE_CLASSES))]
         opp_f.append(jnp.stack(f))
-    opp_f = jnp.stack(opp_f)                                                        # [4,8]
+    opp_f = jnp.stack(opp_f)                                                        # [4,17]
     clean = lambda x: jnp.nan_to_num(x.astype(F32), nan=0.0, posinf=0.0, neginf=0.0)   # noqa: E731
     return KnowledgeObs(move=clean(move_f), own=clean(own_f), opp=clean(opp_f))
 
