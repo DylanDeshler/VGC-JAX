@@ -74,7 +74,14 @@ MARGIN_MAX = 4
 PREVIEW_ORDERS = jnp.asarray(A.PREVIEW_ORDERS, I32)
 
 HP_KEYS = ("lr", "aux_lr_mult", "warmup_updates", "lr_decay_updates", "lr_min_frac", "ent_coef", "vf_coef",
-           "clip_eps", "klu_coef", "target_kl", "gae_lambda")
+           "clip_eps", "klu_coef", "target_kl", "gae_lambda", "ent_floor_preview", "ent_floor_battle", "ent_adapt",
+           "ent_coef_max", "ent_coef_preview", "ent_coef_battle")
+# Entropy floor (adaptive per-phase entropy coefficients): the entropy bonus is ent_coef_preview x (team-preview
+# entropy) + ent_coef_battle x (battle entropy), both summed over their decisions / all decisions (= the old
+# ent_coef x mean entropy when the two are equal). After every update each coefficient moves multiplicatively by
+# exp(ent_adapt x (floor - H) / floor), H the phase's normalised entropy (entropy / log #legal, first epoch), clipped
+# to [ent_coef, ent_coef_max]: it rises only while H is below its floor and decays back to ent_coef above it.
+# ent_floor_* = 0 turns the controller off. The two coefficients are controller state carried in TrainState.hp.
 
 
 @dataclasses.dataclass(frozen=True)
@@ -102,8 +109,12 @@ class PPOConfig:
 
 def default_hp(**kw):
     hp = dict(lr=3e-4, aux_lr_mult=1.0, warmup_updates=100.0, lr_decay_updates=0.0, lr_min_frac=0.1, ent_coef=0.01,
-              vf_coef=0.5, clip_eps=0.2, klu_coef=0.0, target_kl=0.02, gae_lambda=0.95)
+              vf_coef=0.5, clip_eps=0.2, klu_coef=0.0, target_kl=0.02, gae_lambda=0.95, ent_floor_preview=0.0,
+              ent_floor_battle=0.0, ent_adapt=1.0, ent_coef_max=0.2, ent_coef_preview=-1.0, ent_coef_battle=-1.0)
     hp.update(kw)
+    for k in ("ent_coef_preview", "ent_coef_battle"):            # controller state starts at the base coefficient
+        if hp[k] < 0:
+            hp[k] = hp["ent_coef"]
     assert set(hp) == set(HP_KEYS), set(hp) ^ set(HP_KEYS)
     return {k: jnp.asarray(v, F32) for k, v in hp.items()}
 
@@ -469,7 +480,9 @@ class Trainer:
             vl = jnp.maximum(vl, (vc - mb["ret"]) ** 2)
         vloss = 0.5 * mean(vl)
         e, k = mean(ent), mean(klu)
-        total = pg + hp["vf_coef"] * vloss - hp["ent_coef"] * e + hp["klu_coef"] * k
+        e_p, e_b = mean(ent * is_prev), mean(ent * ~is_prev)               # e = e_p + e_b
+        total = pg + hp["vf_coef"] * vloss - hp["ent_coef_preview"] * e_p - hp["ent_coef_battle"] * e_b + \
+            hp["klu_coef"] * k
         approx_kl = mean((ratio - 1) - (logp - mb["logp"]))
         clipfrac = mean((jnp.abs(ratio - 1) > eps).astype(F32))
         mp, mbt = m * is_prev, m * ~is_prev     # entropy sums for the normalised / preview / battle split (_update_fn)
@@ -546,6 +559,14 @@ class Trainer:
         metrics["entropy_norm"] = dv(e0["_ent_p"] + e0["_ent_b"], e0["_lognl_p"] + e0["_lognl_b"])
         metrics["entropy_norm_preview"] = dv(e0["_ent_p"], e0["_lognl_p"])
         metrics["entropy_norm_battle"] = dv(e0["_ent_b"], e0["_lognl_b"])
+        # entropy floor controller (HP_KEYS note): next update's per-phase coefficients
+        for ph, h in (("preview", metrics["entropy_norm_preview"]), ("battle", metrics["entropy_norm_battle"])):
+            fl, cur = hp[f"ent_floor_{ph}"], hp[f"ent_coef_{ph}"]
+            step = jnp.exp(hp["ent_adapt"] * (fl - h) / jnp.maximum(fl, 1e-6))
+            nxt = jnp.clip(cur * step, hp["ent_coef"], jnp.maximum(hp["ent_coef_max"], hp["ent_coef"]))
+            n_ph = e0["_n_p"] if ph == "preview" else e0["_n_b"]
+            hp = dict(hp, **{f"ent_coef_{ph}": jnp.where((fl > 0) & (n_ph > 0), nxt, cur)})
+            metrics[f"ent_coef_{ph}"] = cur
         # non-finite diagnostics (where a NaN enters: env / belief features, rollout values, rewards, params)
         nf = lambda x: jnp.sum(~jnp.isfinite(x)).astype(F32)  # noqa: E731
         metrics["nonfinite/value"] = nf(traj["value"])

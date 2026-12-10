@@ -157,3 +157,40 @@ def test_target_kl_stop_skips_minibatches():
     assert moved_stop > 0 and moved_all > moved_stop
     for k in ("approx_kl", "grad_norm"):
         assert float(m_stop[k]) > 0, k                                    # not diluted by skipped zero rows
+
+
+def test_entropy_floor_controller_and_old_ckpt(tmp_path):
+    """Entropy floor: with a floor above the policy's normalised entropy the per-phase coefficient rises after an
+    update (bounded by ent_coef_max); with floors 0 it stays at ent_coef. A checkpoint saved before the floor's
+    hyperparameters existed loads with fill_missing."""
+    import jax
+    from train import ckpt as CK, envs as E, policy as P, teams as TM
+    mix = TM.build_mix("impl", "data/teams/real_sheets_mc_v1.jsonl", "data/teams/bank_core.npz", max_meta=50,
+                       max_gen=50, verbose=False)
+    env = E.MockEnv(mix)
+    model = P.Policy(d_model=32, depth=1, n_heads=2, use_belief=False)
+    cfg = PPO.PPOConfig(num_envs=8, num_steps=8, max_epochs=1, minibatch_size=64, num_opp_groups=2, hof_size=4,
+                        hof_every=1, swap_every=1)
+    _, shp = jax.eval_shape(env.reset, jax.random.PRNGKey(0))
+    obs = jax.tree_util.tree_map(lambda s: jnp.zeros(s.shape[1:], s.dtype), shp.obs)
+    res = {}
+    for fl in (0.0, 1.5):                       # 1.5: above any normalised entropy (a fresh policy is ~uniform)
+        tr = PPO.Trainer(cfg, env, model, split=True)
+        ts = tr.init_state(jax.random.PRNGKey(0), obs, PPO.default_hp(ent_coef=0.01, ent_floor_preview=fl,
+                                                                      ent_floor_battle=fl, ent_coef_max=0.05))
+        carry = tr.init_carry(jax.random.PRNGKey(1), ts)
+        for _ in range(3):
+            ts, carry, m = tr.train_step(ts, carry)
+        res[fl] = (float(ts.hp["ent_coef_preview"]), float(ts.hp["ent_coef_battle"]))
+        if fl == 0.0:
+            tree = jax.device_get({"ts": ts, "train_seconds": 1.0})
+            old = dict(tree["ts"].hp)
+            for k in ("ent_floor_preview", "ent_floor_battle", "ent_adapt", "ent_coef_max", "ent_coef_preview",
+                      "ent_coef_battle"):
+                old.pop(k)
+            CK.save(tmp_path / "old.msgpack", {"ts": tree["ts"].replace(hp=old), "train_seconds": 1.0})
+            back = CK.load(tmp_path / "old.msgpack", tree, fill_missing=True)
+            assert float(back["ts"].hp["lr"]) == pytest.approx(float(tree["ts"].hp["lr"]))
+            assert "ent_coef_preview" not in CK.saved_keys(tmp_path / "old.msgpack", ("ts", "hp"))
+    assert res[0.0] == pytest.approx((0.01, 0.01))
+    assert 0.01 < res[1.5][1] <= 0.05 + 1e-6 and 0.01 < res[1.5][0] <= 0.05 + 1e-6

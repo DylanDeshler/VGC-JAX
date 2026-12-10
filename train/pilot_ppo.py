@@ -132,7 +132,11 @@ gae_lambda = 0.95
 clip_eps = 0.2
 vf_coef = 0.5
 vf_clip = 0.0
-ent_coef = -1.0
+ent_coef = -1.0 # base entropy coefficient (the entropy floor's lower bound)
+ent_floor_preview = 0.35 # entropy floor: normalised team-preview entropy below which its coefficient rises (0 = off)
+ent_floor_battle = 0.35 # normalised battle entropy floor
+ent_adapt = 1.0 # floor controller rate: coef *= exp(ent_adapt * (floor - H) / floor) per update
+ent_coef_max = 0.2 # floor controller ceiling
 klu_coef = -1.0 # forward KL(uniform || pi) over legal actions
 shaping_coef = 0.0 # potential-based HP-difference shaping (0 = off)
 bootstrap_truncation = True # V(final_obs) at truncated (turn-cap) battle ends
@@ -248,7 +252,8 @@ pcfg = PPO.PPOConfig(num_envs=num_envs, num_steps=num_steps, max_epochs=max_epoc
                      league_decay=league_decay, train_both_seats=train_both_seats, seat_random=seat_random)
 hp = PPO.default_hp(lr=lr, aux_lr_mult=aux_lr_mult, warmup_updates=warmup_updates, lr_decay_updates=lr_decay_updates,
                     lr_min_frac=lr_min_frac, ent_coef=ent_coef, vf_coef=vf_coef, clip_eps=clip_eps, klu_coef=klu_coef,
-                    target_kl=target_kl, gae_lambda=gae_lambda)
+                    target_kl=target_kl, gae_lambda=gae_lambda, ent_floor_preview=ent_floor_preview,
+                    ent_floor_battle=ent_floor_battle, ent_adapt=ent_adapt, ent_coef_max=ent_coef_max)
 trainer = PPO.Trainer(pcfg, the_env, model, optimizer_kind=optimizer, max_grad_norm=max_grad_norm,
                       muon_momentum=muon_momentum, beta1=beta1, beta2=beta2, weight_decay=weight_decay)
 _, _out_shape = jax.eval_shape(the_env.reset, jax.random.PRNGKey(0)) # init from shapes: no env compile here
@@ -268,9 +273,12 @@ with open(os.path.join(out_dir, 'config.json'), 'w') as f:
 train_seconds = 0.0
 ckpt_path = os.path.join(out_dir, 'ckpt.msgpack')
 if init_from == 'resume':
-    st = CK.load(ckpt_path, {'ts': ts, 'train_seconds': 0.0})
+    st = CK.load(ckpt_path, {'ts': ts, 'train_seconds': 0.0}, fill_missing=True)  # older ckpts: fewer hp keys
     ts, train_seconds = tmap(jnp.asarray, st['ts']), float(st['train_seconds'])
-    ts = ts.replace(hp=hp) # the current flags' coefficients (e.g. a lowered lr) take effect on resume
+    # the current flags' coefficients (e.g. a lowered lr) take effect on resume; the entropy floor's controller state
+    # (ent_coef_preview / _battle) carries over when the checkpoint has it
+    saved = CK.saved_keys(ckpt_path, ('ts', 'hp'))
+    ts = ts.replace(hp=dict(hp, **{k: ts.hp[k] for k in ('ent_coef_preview', 'ent_coef_battle') if k in saved}))
     print(f"resumed from {ckpt_path} at update {int(ts.update)}")
 book = ELO.EloBook(out_dir)
 arena = None
