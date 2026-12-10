@@ -203,7 +203,9 @@ def test_ally_column_matches_the_calc_and_spread_flag():
                                 int(m[0, b0, 10]), int(m[0, b0, 6]) == ids.COND_BRN, ty(b1), st(b1),
                                 m[0, b1, 13:20].astype(np.float32), int(m[0, b1, 9]), int(m[0, b1, 10]),
                                 float(max(m[0, b1, 5], 1)), float(m[0, b1, 3]) / max(m[0, b1, 5], 1),
-                                int(o.field[0]), False, False, n_foes + 1)
+                                int(o.field[0]), False, False, n_foes + 1, terrain=int(o.field[2]),
+                                a_hp_frac=float(m[0, b0, 3]) / max(m[0, b0, 5], 1), a_status=int(m[0, b0, 6]),
+                                d_status=int(m[0, b1, 6]), a_species=int(m[0, b0, 8]), d_species=int(m[0, b1, 8]))
         frac = float(m[0, b1, 3]) / max(m[0, b1, 5], 1)
         side = np.asarray(o.side)
         if side[0, KN.SIDE(ids.COND_REFLECT)] == 0 and side[0, KN.SIDE(ids.COND_AURORAVEIL)] == 0 \

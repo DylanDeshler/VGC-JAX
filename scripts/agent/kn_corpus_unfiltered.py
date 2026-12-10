@@ -2,7 +2,7 @@
 tests/unit/test_knowledge.py (which skips Liquid Voice, Transistor, Dragon's Maw, -ate, Technician ..., multi-hit and
 fixed-damage moves). Only effects that change the RPC board in a way our inputs cannot mirror are skipped
 (Intimidate / Download / stat-raising switch-ins, Illusion / Imposter / Commander); weather setters are passed to our
-calc as the weather. ModifyType / ModifyMove run (as in useMoveInner) so type-changing abilities apply in PS.
+calc as the weather and terrain setters as the terrain (what the observation shows). ModifyType / ModifyMove run (as in useMoveInner) so type-changing abilities apply in PS.
 Multi-hit: ours divided by its hit average vs PS's single hit.
 Usage: PS_ROOT=... NODE_PATH=... uv run python scripts/agent/kn_corpus_unfiltered.py [n] [seed]"""
 import json
@@ -20,6 +20,8 @@ from vgcjax.data import ids              # noqa: E402
 SKIP = {"intimidate", "download", "intrepidsword", "dauntlessshield", "supersweetsyrup", "commander", "illusion",
         "imposter", "zerotohero", "stancechange", "protosynthesis", "quarkdrive", "orichalcumpulse", "hadronengine"}
 SETTER = {"drought": "sunnyday", "drizzle": "raindance", "sandstream": "sandstorm", "snowwarning": "snowscape"}
+SURGE = {"grassysurge": "grassyterrain", "psychicsurge": "psychicterrain", "electricsurge": "electricterrain",
+         "mistysurge": "mistyterrain"}
 
 
 def cases(n, seed):
@@ -33,7 +35,7 @@ def cases(n, seed):
     while len(out) < n:
         a, d = (mons[i].split("|") for i in rng.choice(len(mons), 2, replace=False))
         aa, da = A.to_id(a[3]), A.to_id(d[3])
-        if aa in SKIP or da in SKIP or (aa in SETTER and da in SETTER):
+        if aa in SKIP or da in SKIP or (aa in SETTER and da in SETTER) or (aa in SURGE and da in SURGE):
             continue
         if A.to_id(a[0]) not in ids.SPECIES or A.to_id(d[0]) not in ids.SPECIES:
             continue
@@ -43,8 +45,9 @@ def cases(n, seed):
             continue
         m = mv[rng.integers(len(mv))]
         w = SETTER.get(aa) or SETTER.get(da)
+        t = SURGE.get(aa) or SURGE.get(da)
         out.append(dict(attacker="|".join(a), defender="|".join(d), move=m, filler=A.FILLER,
-                        **({"weather": w} if w else {})))
+                        **({"weather": w} if w else {}), **({"terrain": t} if t else {})))
     return out
 
 
