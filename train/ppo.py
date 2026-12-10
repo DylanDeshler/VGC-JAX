@@ -75,7 +75,13 @@ PREVIEW_ORDERS = jnp.asarray(A.PREVIEW_ORDERS, I32)
 
 HP_KEYS = ("lr", "aux_lr_mult", "warmup_updates", "lr_decay_updates", "lr_min_frac", "ent_coef", "vf_coef",
            "clip_eps", "klu_coef", "target_kl", "gae_lambda", "ent_floor_preview", "ent_floor_battle", "ent_adapt",
-           "ent_coef_max", "ent_coef_preview", "ent_coef_battle")
+           "ent_coef_max", "ent_coef_preview", "ent_coef_battle", "magnet_coef")
+# Magnet KL (magnetic mirror descent, Sokota et al. ICLR 2023; the regularisation behind DeepNash's R-NaD): the loss
+# adds magnet_coef x KL(pi || pi_magnet) on the trainable decisions, estimated per sample from the stored action's
+# log-probabilities (k3 estimator: (r - 1) - log r, r = pi_magnet(a) / pi(a); a from the rollout policy), with
+# pi_magnet's log-prob recorded at rollout time. TrainState.magnet is reset to the current params every
+# PPOConfig.magnet_every updates. Self-play steps become regularised best responses: in two-player zero-sum games
+# this converges to a regularised equilibrium instead of cycling / collapsing to an exploitable deterministic policy.
 # Entropy floor (adaptive per-phase entropy coefficients): the entropy bonus is ent_coef_preview x (team-preview
 # entropy) + ent_coef_battle x (battle entropy), both summed over their decisions / all decisions (= the old
 # ent_coef x mean entropy when the two are equal). After every update each coefficient moves multiplicatively by
@@ -105,12 +111,14 @@ class PPOConfig:
     league_decay: float = 0.99      # EMA decay of the per-slot win / game counts (per update)
     train_both_seats: bool = True
     seat_random: bool = True
+    magnet_every: int = 0           # magnet KL: the magnet policy is reset to the current params every N updates (0 = off:
+                                    # no extra rollout pass; train/pilot_ppo.py sets 50)
 
 
 def default_hp(**kw):
     hp = dict(lr=3e-4, aux_lr_mult=1.0, warmup_updates=100.0, lr_decay_updates=0.0, lr_min_frac=0.1, ent_coef=0.01,
               vf_coef=0.5, clip_eps=0.2, klu_coef=0.0, target_kl=0.02, gae_lambda=0.95, ent_floor_preview=0.0,
-              ent_floor_battle=0.0, ent_adapt=1.0, ent_coef_max=0.2, ent_coef_preview=-1.0, ent_coef_battle=-1.0)
+              ent_floor_battle=0.0, ent_adapt=1.0, ent_coef_max=0.2, ent_coef_preview=-1.0, ent_coef_battle=-1.0, magnet_coef=0.0)
     hp.update(kw)
     for k in ("ent_coef_preview", "ent_coef_battle"):            # controller state starts at the base coefficient
         if hp[k] < 0:
@@ -138,6 +146,7 @@ class TrainState:
     hof_games: jax.Array   # f32[H]
     update: jax.Array      # i32
     key: jax.Array
+    magnet: dict = None    # magnet KL reference params (HP_KEYS note); None in states built before it existed
 
 
 @struct.dataclass
@@ -309,7 +318,8 @@ class Trainer:
         hof = tmap(lambda x: jnp.broadcast_to(x, (H,) + x.shape).copy(), params)
         return TrainState(params=params, opt_state=self.opt.init(params), hp=hp if hp is not None else default_hp(),
                           hof=hof, hof_update=jnp.full(H, -1, I32).at[0].set(0), hof_wins=jnp.zeros(H, F32),
-                          hof_games=jnp.zeros(H, F32), update=jnp.zeros((), I32), key=k_s)
+                          hof_games=jnp.zeros(H, F32), update=jnp.zeros((), I32), key=k_s,
+                          magnet=tmap(jnp.copy, params))
 
     def _init_carry(self, key, ts: TrainState):
         k_env, k_opp = jax.random.split(key)
@@ -393,7 +403,12 @@ class Trainer:
         use_snap = ~own & ~is_latest[:, None]
         actions = jnp.where(use_snap, a_o[:, None], a_c)
         trainable_seat = own | (is_latest[:, None] & c.train_both_seats)
-        return actions, dict(logp=lp, value=v, slot=slot, trainable=trainable_seat), k_e
+        ex = dict(logp=lp, value=v, slot=slot, trainable=trainable_seat)
+        if c.magnet_every > 0:
+            flat = tmap(lambda x: x.reshape((-1,) + x.shape[2:]), obs)
+            lpm = jax.vmap(lambda o, a: P.evaluate(self.model, ts.magnet, o, a)[0])(flat, a_c.reshape(-1))
+            ex["logp_magnet"] = lpm.reshape(self.B, 2)
+        return actions, ex, k_e
 
     def _record(self, ts: TrainState, cr: Carry, actions, ex, out, stats):
         """The scan body's second half: (new carry fields, transition, info) after env.step."""
@@ -409,6 +424,8 @@ class Trainer:
             vf = jnp.zeros((self.B, 2), F32)
         tr = dict(obs=cr.out.obs, action=actions, logp=ex["logp"], value=ex["value"], reward=r, done=done,
                   trunc=out.truncated, v_final=vf, mask=cr.out.has_decision & ex["trainable"])
+        if "logp_magnet" in ex:
+            tr["logp_magnet"] = ex["logp_magnet"]
         seat = cr.learner_seat
         mine = lambda x: seat_take(jnp.asarray(x).astype(I32), seat)  # noqa: E731
         theirs = lambda x: seat_take(jnp.asarray(x).astype(I32), 1 - seat)  # noqa: E731
@@ -488,12 +505,19 @@ class Trainer:
         e_p, e_b = mean(ent * is_prev), mean(ent * ~is_prev)               # e = e_p + e_b
         total = pg + hp["vf_coef"] * vloss - hp["ent_coef_preview"] * e_p - hp["ent_coef_battle"] * e_b + \
             hp["klu_coef"] * k
+        if "logp_magnet" in mb:                                 # magnet KL (HP_KEYS note), k3 estimator
+            lr_m = jnp.clip(mb["logp_magnet"] - logp, -20.0, 20.0)
+            kl_m = mean(jnp.exp(lr_m) - 1.0 - lr_m)
+            total = total + hp["magnet_coef"] * kl_m
+        else:
+            kl_m = jnp.zeros((), F32)
         approx_kl = mean((ratio - 1) - (logp - mb["logp"]))
         clipfrac = mean((jnp.abs(ratio - 1) > eps).astype(F32))
         mp, mbt = m * is_prev, m * ~is_prev     # entropy sums for the normalised / preview / battle split (_update_fn)
         sums = dict(_ent_p=jnp.sum(ent * mp), _ent_b=jnp.sum(ent * mbt), _lognl_p=jnp.sum(lognl * mp),
                     _lognl_b=jnp.sum(lognl * mbt), _n_p=jnp.sum(mp), _n_b=jnp.sum(mbt))
         return total, dict(pg_loss=pg, v_loss=vloss, entropy=e, kl_uniform=k, approx_kl=approx_kl, clipfrac=clipfrac,
+                           kl_magnet=kl_m,
                            **sums)
 
     def _train_step(self, ts: TrainState, carry: Carry):
@@ -516,6 +540,8 @@ class Trainer:
         flat = lambda x: x.reshape((-1,) + x.shape[3:])  # noqa: E731  [T,B,2,...] -> [N,...]
         data = dict(obs=tmap(flat, traj["obs"]), action=flat(traj["action"]), logp=flat(traj["logp"]),
                     value=flat(traj["value"]), adv=flat(adv), ret=flat(ret), mask=flat(traj["mask"]))
+        if "logp_magnet" in traj:
+            data["logp_magnet"] = flat(traj["logp_magnet"])
         N, nmb, mbs = self.N, self.n_mb, self.mbs
         lr = lr_at(hp, ts.update)
 
@@ -624,8 +650,12 @@ class Trainer:
         hof_update = jnp.where(insert, ts.hof_update.at[slot].set(upd_n), ts.hof_update)
         hw = jnp.where(insert, hw.at[slot].set(0.0), hw)
         hg = jnp.where(insert, hg.at[slot].set(0.0), hg)
+        magnet = ts.magnet
+        if c.magnet_every > 0:                                  # reset the magnet to the new params every N updates
+            reset = (upd_n % c.magnet_every) == 0
+            magnet = tmap(lambda m, p: jnp.where(reset, p, m), ts.magnet, params)
         ts = TrainState(params=params, opt_state=opt_state, hp=hp, hof=hof, hof_update=hof_update, hof_wins=hw,
-                        hof_games=hg, update=upd_n, key=key)
+                        hof_games=hg, update=upd_n, key=key, magnet=magnet)
         # opponent swaps: group g re-draws every swap_every updates (staggered); its running battles keep the old one
         swap = (jnp.arange(self.G) % c.swap_every) == (upd_n % c.swap_every)
         new = self._sample_opps(k_opp, ts)

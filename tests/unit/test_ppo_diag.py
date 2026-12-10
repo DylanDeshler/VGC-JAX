@@ -229,3 +229,31 @@ def test_hl_gauss_value_head_and_scalar_ckpt_resume(tmp_path):
     assert v2.shape[-1] == 51
     np.testing.assert_array_equal(np.asarray(back.params["params"]["v1"]["kernel"]),
                                   np.asarray(states[0].params["params"]["v1"]["kernel"]))
+
+
+def test_magnet_kl():
+    """Magnet KL: the rollout records the magnet's log-probs, the loss reports a finite non-negative kl_magnet, the
+    magnet stays fixed between resets and equals the params right after a reset (every magnet_every updates)."""
+    import jax
+    from train import envs as E, policy as P, teams as TM
+    mix = TM.build_mix("impl", "data/teams/real_sheets_mc_v1.jsonl", "data/teams/bank_core.npz", max_meta=50,
+                       max_gen=50, verbose=False)
+    env = E.MockEnv(mix)
+    model = P.Policy(d_model=32, depth=1, n_heads=2, use_belief=False)
+    cfg = PPO.PPOConfig(num_envs=8, num_steps=8, max_epochs=1, minibatch_size=64, num_opp_groups=2, hof_size=4,
+                        hof_every=1, swap_every=1, magnet_every=3)
+    tr = PPO.Trainer(cfg, env, model, split=True)
+    _, shp = jax.eval_shape(env.reset, jax.random.PRNGKey(0))
+    obs = jax.tree_util.tree_map(lambda s: jnp.zeros(s.shape[1:], s.dtype), shp.obs)
+    ts = tr.init_state(jax.random.PRNGKey(0), obs, PPO.default_hp(magnet_coef=0.05))
+    carry = tr.init_carry(jax.random.PRNGKey(1), ts)
+    leaf = lambda t: np.asarray(jax.tree_util.tree_leaves(t)[0]).copy()  # noqa: E731
+    m0 = leaf(ts.magnet)
+    kls = []
+    for u in range(1, 4):
+        ts, carry, m = tr.train_step(ts, carry)
+        kls.append(float(m["kl_magnet"]))
+        if u < 3:
+            np.testing.assert_array_equal(leaf(ts.magnet), m0)          # fixed between resets
+    np.testing.assert_array_equal(leaf(ts.magnet), leaf(ts.params))     # reset at update 3
+    assert all(np.isfinite(k) and k >= -1e-6 for k in kls) and kls[-1] > 0

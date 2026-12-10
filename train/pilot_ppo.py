@@ -138,6 +138,8 @@ ent_floor_battle = 0.35 # normalised battle entropy floor
 ent_adapt = 1.0 # floor controller rate: coef *= exp(ent_adapt * (floor - H) / floor) per update
 ent_coef_max = 0.2 # floor controller ceiling
 klu_coef = -1.0 # forward KL(uniform || pi) over legal actions
+magnet_coef = 0.05 # magnet KL: coefficient of KL(pi || pi_magnet) (train/ppo.py HP_KEYS note); 0 = off
+magnet_every = 50 # the magnet is reset to the current policy every N updates (0 = no magnet: no extra rollout pass)
 shaping_coef = 0.0 # potential-based HP-difference shaping (0 = off)
 bootstrap_truncation = True # V(final_obs) at truncated (turn-cap) battle ends
 # league
@@ -250,11 +252,13 @@ pcfg = PPO.PPOConfig(num_envs=num_envs, num_steps=num_steps, max_epochs=max_epoc
                      gamma=gamma, vf_clip=vf_clip, shaping_coef=shaping_coef, bootstrap_truncation=bootstrap_truncation,
                      num_opp_groups=num_opp_groups, latest_frac=latest_frac, hof_size=hof_size, hof_every=hof_every,
                      swap_every=swap_every, league_sampling=league_sampling, pfsp_power=pfsp_power,
-                     league_decay=league_decay, train_both_seats=train_both_seats, seat_random=seat_random)
+                     league_decay=league_decay, train_both_seats=train_both_seats, seat_random=seat_random,
+                     magnet_every=magnet_every if magnet_coef > 0 else 0)
 hp = PPO.default_hp(lr=lr, aux_lr_mult=aux_lr_mult, warmup_updates=warmup_updates, lr_decay_updates=lr_decay_updates,
                     lr_min_frac=lr_min_frac, ent_coef=ent_coef, vf_coef=vf_coef, clip_eps=clip_eps, klu_coef=klu_coef,
                     target_kl=target_kl, gae_lambda=gae_lambda, ent_floor_preview=ent_floor_preview,
-                    ent_floor_battle=ent_floor_battle, ent_adapt=ent_adapt, ent_coef_max=ent_coef_max)
+                    ent_floor_battle=ent_floor_battle, ent_adapt=ent_adapt, ent_coef_max=ent_coef_max,
+                    magnet_coef=magnet_coef)
 trainer = PPO.Trainer(pcfg, the_env, model, optimizer_kind=optimizer, max_grad_norm=max_grad_norm,
                       muon_momentum=muon_momentum, beta1=beta1, beta2=beta2, weight_decay=weight_decay)
 _, _out_shape = jax.eval_shape(the_env.reset, jax.random.PRNGKey(0)) # init from shapes: no env compile here
@@ -280,6 +284,8 @@ if init_from == 'resume':
     # (ent_coef_preview / _battle) carries over when the checkpoint has it
     saved = CK.saved_keys(ckpt_path, ('ts', 'hp'))
     ts = ts.replace(hp=dict(hp, **{k: ts.hp[k] for k in ('ent_coef_preview', 'ent_coef_battle') if k in saved}))
+    if 'magnet' not in CK.saved_keys(ckpt_path, ('ts',)):   # a checkpoint from before the magnet: start it here
+        ts = ts.replace(magnet=tmap(jnp.copy, ts.params))
     print(f"resumed from {ckpt_path} at update {int(ts.update)}")
 book = ELO.EloBook(out_dir)
 arena = None
