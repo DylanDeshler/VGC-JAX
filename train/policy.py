@@ -38,6 +38,7 @@ import jax.numpy as jnp
 import numpy as np
 
 from train import belief_obs as BO
+from train import knowledge as KN
 from vgcjax.data import ids
 from vgcjax.env import actions as A
 
@@ -136,6 +137,8 @@ class Policy(nn.Module):
     vocab_headroom: float = 1.5
     dtype: str = "float32"
     value_bins: int = 0          # > 0: HL-Gauss categorical value head over [VMIN, VMAX] (value = its mean); 0: scalar
+    use_knowledge: bool = False  # game-knowledge inputs (train/knowledge.py): species / move descriptors, damage / KO /
+                                 # speed features on the mon tokens and the move logits
 
     def setup(self):
         dt = jnp.dtype(self.dtype)
@@ -181,10 +184,31 @@ class Policy(nn.Module):
         self.pass_l = nn.Dense(1, kernel_init=nn.initializers.zeros)
         self.pv_s = nn.Dense(4, kernel_init=nn.initializers.zeros)
         self.pv_uv = nn.Dense(4 * 32, kernel_init=nn.initializers.normal(0.01))
+        if self.use_knowledge:   # zero-initialised: a fresh layer starts as a no-op (old checkpoints resume exactly)
+            Z = lambda name: nn.Dense(d, use_bias=False, kernel_init=nn.initializers.zeros, dtype=dt, name=name)  # noqa
+            self.l_spd, self.l_mvd = Z("l_spd"), Z("l_mvd")
+            self.l_kn_own, self.l_kn_opp, self.l_kn_mv = Z("l_kn_own"), Z("l_kn_opp"), Z("l_kn_mv")
 
     # ---------------------------------------------------------------- encoder
-    def encode(self, obs, belief=None):
+    def sp_emb(self, sp):
+        e = self.e_species(sp)
+        return e + self.l_spd(KN.species_desc(sp)).astype(e.dtype) if self.use_knowledge else e
+
+    def mv_emb(self, mv):
+        e = self.e_move(mv)
+        return e + self.l_mvd(KN.move_desc(mv)).astype(e.dtype) if self.use_knowledge else e
+
+    def knowledge(self, obs, belief=None):
+        """KnowledgeObs (train/knowledge.py) or None."""
+        if not self.use_knowledge:
+            return None
+        obs, belief = BO.unwrap(obs, belief)
+        return KN.knowledge(obs, belief)
+
+    def encode(self, obs, belief=None, kn=None):
         """obs: one player's Obs or BObs (no batch dims; vmap outside). Returns tokens [41, d]."""
+        if kn is None:
+            kn = self.knowledge(obs, belief)
         obs, belief = BO.unwrap(obs, belief)
         i32 = lambda x: x.astype(jnp.int32)  # noqa: E731
         d = self.d_model
@@ -196,9 +220,9 @@ class Policy(nn.Module):
         t_side = self.l_side(symlog(obs.side))                                                      # [2,d]
         sh = obs.sheet                                                                              # [2,6,11]
         ref = jnp.arange(12).reshape(2, 6)
-        t_sheet = (self.e_species(i32(sh[..., 0])) + self.e_item(i32(sh[..., 1])) + self.e_ability(i32(sh[..., 2]))
+        t_sheet = (self.sp_emb(i32(sh[..., 0])) + self.e_item(i32(sh[..., 1])) + self.e_ability(i32(sh[..., 2]))
                    + self.e_nature(jnp.clip(i32(sh[..., 3]), 0, 63)) + self.e_small(jnp.clip(i32(sh[..., 4]), 0, 3))
-                   + jnp.sum(self.e_move(i32(sh[..., 5:9])), axis=-2)
+                   + jnp.sum(self.mv_emb(i32(sh[..., 5:9])), axis=-2)
                    + self.e_small(jnp.clip(i32(sh[..., 9]), 0, 3) + 4) + self.e_small(jnp.clip(i32(sh[..., 10]), 0, 1) + 8)
                    + self.e_ref(ref + 1) + self.l_sheet(symlog(sh[..., 9:])))
         own = obs.own.astype(jnp.float32)
@@ -212,10 +236,12 @@ class Policy(nn.Module):
         mref = jnp.where(present, side_idx * 6 + jnp.clip(i32(mon[..., 1]), 0, 5) + 1, 0)
         mf = mon.astype(jnp.float32)
         mhp = mf[..., 3] / jnp.maximum(mf[..., 5], 1.0)
-        t_mon = (self.e_species(i32(mon[..., 8])) + self.e_item(i32(mon[..., 9])) + self.e_ability(i32(mon[..., 10]))
-                 + self.e_move(jnp.clip(i32(mon[..., 11]), 0, None)) + self.e_cond(jnp.clip(i32(mon[..., 6]), 0, None))
+        t_mon = (self.sp_emb(i32(mon[..., 8])) + self.e_item(i32(mon[..., 9])) + self.e_ability(i32(mon[..., 10]))
+                 + self.mv_emb(jnp.clip(i32(mon[..., 11]), 0, None)) + self.e_cond(jnp.clip(i32(mon[..., 6]), 0, None))
                  + self.e_fslot(jnp.clip(i32(mon[..., 2]) + 1, 0, 3)) + self.e_ref(mref)
                  + self.l_mon(jnp.concatenate([symlog(mon), mhp[..., None], mf[..., 13:20] / 6.0], -1)))
+        if kn is not None:
+            t_mon = t_mon + jnp.stack([self.l_kn_own(kn.own), self.l_kn_opp(kn.opp)]).astype(t_mon.dtype)
         t_mon = t_mon * present[..., None]
         ev = obs.events                                                                             # [16,8]
         age = jnp.where(ev[:, 1] > 0, meta[1].astype(jnp.float32) - ev[:, 0], 0.0)
@@ -234,7 +260,7 @@ class Policy(nn.Module):
         """[6, d] additive belief features for the opponent's sheet tokens."""
         i32 = lambda x: jnp.clip(x.astype(jnp.int32), 0, None)  # noqa: E731
         ek = (self.e_item(i32(bel.item)) + self.e_ability(i32(bel.ability))
-              + self.e_nature(jnp.clip(i32(bel.nature), 0, 63)) + jnp.sum(self.e_move(i32(bel.moves)), axis=-2))
+              + self.e_nature(jnp.clip(i32(bel.nature), 0, 63)) + jnp.sum(self.mv_emb(i32(bel.moves)), axis=-2))
         mix = jnp.einsum("sk,skd->sd", bel.p.astype(jnp.float32), ek.astype(jnp.float32))       # [6,d]
         num = jnp.concatenate([bel.sp_mean, bel.sp_std, bel.flags], -1).astype(jnp.float32)    # [6,14]
         return self.g_belief * mix + self.l_belief(num)
@@ -259,8 +285,9 @@ class Policy(nn.Module):
               + jnp.sum(u[o[:, 0]] * v[o[:, 1]], -1) + jnp.sum((w[o[:, 0]] + w[o[:, 1]]) * (z[o[:, 2]] + z[o[:, 3]]), -1))
         return lg
 
-    def slot_queries(self, h, obs):
-        """q[2, d] for field slots 0 / 1 and the per-slot active mon's move ids [2,4] + its sheet token [2,d]."""
+    def slot_queries(self, h, obs, kn=None):
+        """q[2, d] for field slots 0 / 1, the per-slot active mon's move ids [2,4], its sheet token [2,d] and the
+        knowledge move features [2, 4, 12] (zeros without knowledge)."""
         mon = obs.mon[0]                                                                            # own [4,22]
         pos = mon[:, 2].astype(jnp.int32)
         own_mon_h = h[17:21]
@@ -272,33 +299,40 @@ class Policy(nn.Module):
             qs.append(self.q2(nn.gelu(self.q1(jnp.concatenate([h[0], hm, self.e_slot(jnp.asarray(k))])))))
             mids.append(obs.sheet[0, sheet_i, 5:9].astype(jnp.int32))
             shs.append(h[5 + sheet_i] * jnp.any(sel > 0))
-        return jnp.stack(qs), jnp.stack(mids), jnp.stack(shs)
+        kmv = kn.move.reshape(2, 4, -1) if kn is not None else jnp.zeros((2, 4, KN.D_MOVE_FEAT), jnp.float32)
+        return jnp.stack(qs), jnp.stack(mids), jnp.stack(shs), kmv
 
-    def slot_logits(self, q, mids, hsheet, h):
-        """29 logits for one slot from query q [d]."""
-        me = self.e_move(mids)                                                                      # [4,d]
-        f = nn.gelu(self.mv1(jnp.concatenate([jnp.broadcast_to(q, (4, q.shape[-1])), me,
-                                              jnp.broadcast_to(hsheet, (4, q.shape[-1]))], -1)))
+    def slot_logits(self, q, mids, hsheet, h, kmv=None):
+        """29 logits for one slot from query q [d]; kmv [4, 12] knowledge features of the slot's 4 moves."""
+        me = self.mv_emb(mids)                                                                      # [4,d]
+        pre = self.mv1(jnp.concatenate([jnp.broadcast_to(q, (4, q.shape[-1])), me,
+                                        jnp.broadcast_to(hsheet, (4, q.shape[-1]))], -1))
+        if self.use_knowledge and kmv is not None:
+            pre = pre + self.l_kn_mv(kmv).astype(pre.dtype)
+        f = nn.gelu(pre)
         lm = self.mv2(f).reshape(24)                                                                # 6m + 2t + mega
         sw = self.sw_k(h[17:21]) @ self.sw_q(q) / math.sqrt(self.d_model)                          # [4]
         return jnp.concatenate([lm, sw, self.pass_l(q)])
 
     def __call__(self, obs, belief=None):
         """Init helper: all heads on one obs."""
-        h = self.encode(obs, belief)
-        q, mids, hs = self.slot_queries(h, obs)
-        return (self.value(h), self.preview_logits(h, obs), self.slot_logits(q[0], mids[0], hs[0], h),
-                self.slot_logits(q[1] + self.e_act(jnp.asarray(0)), mids[1], hs[1], h))
+        kn = self.knowledge(obs, belief)
+        h = self.encode(obs, belief, kn)
+        q, mids, hs, kmv = self.slot_queries(h, obs, kn)
+        return (self.value(h), self.preview_logits(h, obs), self.slot_logits(q[0], mids[0], hs[0], h, kmv[0]),
+                self.slot_logits(q[1] + self.e_act(jnp.asarray(0)), mids[1], hs[1], h, kmv[1]))
 
     def heads(self, obs, belief=None):
         """(h, value, preview logits [360], slot-A logits [29], (q, mids, hs) for slot B)."""
-        h = self.encode(obs, belief)
-        q, mids, hs = self.slot_queries(h, obs)
-        return h, self.value(h), self.preview_logits(h, obs), self.slot_logits(q[0], mids[0], hs[0], h), (q, mids, hs)
+        kn = self.knowledge(obs, belief)
+        h = self.encode(obs, belief, kn)
+        qmh = self.slot_queries(h, obs, kn)
+        q, mids, hs, kmv = qmh
+        return h, self.value(h), self.preview_logits(h, obs), self.slot_logits(q[0], mids[0], hs[0], h, kmv[0]), qmh
 
     def slot_b_logits(self, h, qmh, a):
-        q, mids, hs = qmh
-        return self.slot_logits(q[1] + self.e_act(a), mids[1], hs[1], h)
+        q, mids, hs, kmv = qmh
+        return self.slot_logits(q[1] + self.e_act(a), mids[1], hs[1], h, kmv[1])
 
 
 # -------------------------------------------------------------------------------------------------------------------

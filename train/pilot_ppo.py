@@ -159,6 +159,7 @@ depth = -1
 n_heads = -1
 mlp_ratio = 4.0
 vocab_headroom = 1.5
+use_knowledge = True # game-knowledge inputs: species / move descriptors, damage / KO / speed features (train/knowledge.py)
 value_bins = 51 # HL-Gauss categorical value head bins over [-1.2, 1.2] (train/policy.py); 0 = scalar MSE head
 dtype = 'bfloat16' # encoder compute dtype ('float32' for exact CPU debugging); params and optimizer state stay float32
 profile_updates = 0 # >0: time this many updates per executable (act / env step / record / PPO update), print, exit; no
@@ -247,7 +248,8 @@ if not eval_steps:
     eval_steps = 4 * max_turns if env == 'real' else 80
 
 model = P.Policy(d_model=d_model, depth=depth, n_heads=n_heads, mlp_ratio=mlp_ratio, use_belief=bo1,
-                 vocab_headroom=vocab_headroom, dtype=dtype, value_bins=value_bins)
+                 vocab_headroom=vocab_headroom, dtype=dtype, value_bins=value_bins,
+                 use_knowledge=use_knowledge)
 pcfg = PPO.PPOConfig(num_envs=num_envs, num_steps=num_steps, max_epochs=max_epochs, minibatch_size=minibatch_size,
                      gamma=gamma, vf_clip=vf_clip, shaping_coef=shaping_coef, bootstrap_truncation=bootstrap_truncation,
                      num_opp_groups=num_opp_groups, latest_frac=latest_frac, hof_size=hof_size, hof_every=hof_every,

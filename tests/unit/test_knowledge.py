@@ -103,3 +103,39 @@ def test_features_on_fixture_obs():
             assert np.isfinite(np.asarray(x)).all() and float(x.min()) >= 0.0 and float(x.max()) <= 2.0
         seen += int(int(o.meta[0]) != 0 and float(kn.move[..., 0].max()) > 0)
     assert seen > 10
+
+
+def test_policy_with_knowledge_runs_and_resumes_old_params_exactly():
+    """use_knowledge adds zero-initialised layers only: an old (no-knowledge) parameter set, filled in, gives the
+    identical outputs; after a perturbation of the new layers the logits change (the features reach the heads)."""
+    import jax
+    import jax.numpy as jnp
+    from train import policy as PO
+    from train.ckpt import _fill
+    from vgcjax.env.obs import Obs
+    z = np.load(os.path.join(ROOT, "tests/fixtures/arena/ref_obs.npz"))
+    keys = sorted({k.rsplit("/", 1)[0] for k in z.files})
+    o = None
+    for key in keys:
+        cand = Obs(**{fl: jnp.asarray(z[f"{key}/{fl}"]) for fl in Obs.__dataclass_fields__})
+        if int(cand.meta[0]) != 0 and float(KN.knowledge(cand).move[..., 0].max()) > 0:
+            o = cand
+            break
+    kw = dict(d_model=64, depth=2, n_heads=4)
+    old, new = PO.Policy(**kw), PO.Policy(use_knowledge=True, **kw)
+    p_old = old.init(jax.random.PRNGKey(0), o)
+    p_new = new.init(jax.random.PRNGKey(1), o)
+    filled = jax.tree_util.tree_map(jnp.asarray, _fill(jax.device_get(p_new), jax.device_get(p_old)))
+    a = old.apply(p_old, o)
+    b = new.apply(filled, o)
+    for x, y in zip(jax.tree_util.tree_leaves(a), jax.tree_util.tree_leaves(b)):
+        np.testing.assert_allclose(np.asarray(x), np.asarray(y), rtol=1e-5, atol=1e-5)
+    # the move-logit output layer is zero-initialised: give it weights so the hidden features show in the logits
+    filled = jax.tree_util.tree_map_with_path(
+        lambda pth, x: x + 0.1 * jax.random.normal(jax.random.PRNGKey(2), x.shape)
+        if any("mv2" in str(k) for k in pth) else x, filled)
+    b = new.apply(filled, o)
+    bumped = jax.tree_util.tree_map_with_path(
+        lambda pth, x: x + 0.05 if any("l_kn_mv" in str(k) for k in pth) else x, filled)
+    c = new.apply(bumped, o)
+    assert not np.allclose(np.asarray(b[2]), np.asarray(c[2]))
