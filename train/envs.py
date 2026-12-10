@@ -11,8 +11,9 @@ train/ppo.py evaluate_capture).
   RealEnv  vgcjax.env.autoreset.AutoResetEnv with team sampling replaced by train.teams.sample_pair (meta / mutated /
            generated mix). Compiling its step needs ~44 GB on CPU: use it on a GPU box only (eval_shape is fine).
            Bo1 mode (priors given; needs EngineConfig(closed_sheets=True, events=True)): each player keeps a belief
-           about the opponent's sheet (vgcjax/agent/belief.py), updated every decision by agent/tracker.belief_step
-           from the public events (fastcalc likelihoods, no slow fallback rows: under vmap they would all run), and
+           about the opponent's sheet (vgcjax/agent/belief.py), updated every decision from the public events by
+           agent/tracker.pooled_update at the batch level (batch_step: every usable observation, grids pooled across
+           the batch; fastcalc likelihoods, no slow fallback rows: under vmap they would all run), and
            StepOut.obs / final_obs are BObs (Obs + BeliefObs, train/belief_obs.py). The decision state the actions
            were chosen at is kept across CONT micro-steps (belief_step's state_before).
   MockEnv  a cheap stand-in with the same shapes and real ids (teams from the same MixBank) for testing the trainer on
@@ -84,6 +85,14 @@ def _tables():
     return t["move_bp"].astype(np.float32), t["species_base_stats"].astype(np.float32)
 
 
+def batch_step(env, es, actions, keys):
+    """[B] battles in one step: env.batch_step when the env has one (RealEnv: batch-level belief pooling), else
+    vmap(env.step). Use this, not jax.vmap(env.step), for batched rollouts."""
+    if hasattr(env, "batch_step"):
+        return env.batch_step(es, actions, keys)
+    return jax.vmap(env.step)(es, actions, keys)
+
+
 # --------------------------------------------------------------------------------------------------------------------
 @struct.dataclass
 class BEnvState:
@@ -94,17 +103,19 @@ class BEnvState:
 
 class RealEnv(AutoResetEnv):
     """The engine, with the trainer's team mix. cfg: vgcjax.config.EngineConfig; dex: vgcjax.core.dex.load_dex.
-    pri (vgcjax.agent.belief.Priors) switches on Bo1 beliefs (module docstring); n_taken / n_dealt / n_speed are
-    belief_step's static per-decision update budgets (0 disables that kind: reveals are always applied)."""
+    pri (vgcjax.agent.belief.Priors) switches on Bo1 beliefs (module docstring); n_taken / n_dealt / n_speed are the
+    per-decision observation capacities (>= 1) and pools the shared grid pools per belief (agent/tracker.py
+    pooled_update; reveals are always applied)."""
 
-    def __init__(self, cfg, dex, mix: TM.MixBank, weights=(0.95, 0.05, 0.0), mut_ops=3, pri=None, n_taken=1,
-                 n_dealt=1, n_speed=1):
+    def __init__(self, cfg, dex, mix: TM.MixBank, weights=(0.95, 0.05, 0.0), mut_ops=3, pri=None, n_taken=4,
+                 n_dealt=4, n_speed=4, pools=(1.0, 1.0, 1.0)):
         super().__init__(cfg, dex, mix.bank)
         self.mix, self.weights, self.mut_ops = mix, tuple(weights), int(mut_ops)
         self.move_bp = jnp.asarray(_tables()[0])
         self.name = "real"
         self.step_events = True          # step() returns StepStats (PublicEvents of the step)
         self.pri, self.budget = pri, (int(n_taken), int(n_dealt), int(n_speed))
+        self.pools = tuple(float(x) for x in pools)
         if pri is not None and not (cfg.closed_sheets and cfg.events):
             raise ValueError("Bo1 beliefs need EngineConfig(closed_sheets=True, events=True)")
 
@@ -118,26 +129,40 @@ class RealEnv(AutoResetEnv):
     def _bobs(self, obs, bel):
         return BO.BObs(obs=obs, bel=jax.vmap(lambda b: BO.belief_obs(b, self.pri))(bel))
 
-    def _update_beliefs(self, bel, st0, st1):
-        nt, nd, ns = self.budget
-        ev = EV.new_this_step(st1)
-        return jax.vmap(lambda b, p: TR.belief_step(b, self.pri, st0, st1, ev, p, self.cfg, self.dex, n_taken=nt,
-                                                    n_dealt=nd, n_speed=ns, fast=True, fallback=False))(
-            bel, jnp.arange(2))
-
     def step(self, es, actions, key):
+        """One battle (batch_step on a batch of 1)."""
+        e1 = lambda x: x[None]                                                       # noqa: E731
+        es, out, stats = self.batch_step(jax.tree_util.tree_map(e1, es), actions[None], key[None])
+        return jax.tree_util.tree_map(lambda x: x[0], (es, out, stats))
+
+    def batch_step(self, es, actions, keys):
+        """[B] battles: the engine step per battle, then one batch-level Bo1 belief update (agent/tracker.py
+        pooled_update: every usable observation of the decision, grids pooled across the batch), then the auto-reset
+        and observations per battle. keys [B]."""
         if self.pri is None:
-            return self._step_open(es, actions, key)
+            return jax.vmap(self._step_open)(es, actions, keys)
+        ks = jax.vmap(jax.random.split)(keys)
+        st, out, pa = jax.vmap(self._engine)(es, actions, ks[:, 0])
+        nt, nd, ns = self.budget
+        pt, pd, ps = self.pools
+        bel = TR.pooled_update(es.bel, self.pri, es.dec, st, jax.vmap(EV.new_this_step)(st), self.cfg, self.dex,
+                               n_taken=nt, n_dealt=nd, n_speed=ns, pool_taken=pt, pool_dealt=pd, pool_speed=ps)
+        return jax.vmap(self._finish)(es, st, out, pa, bel, ks[:, 1])
+
+    def _engine(self, es, actions, k_step):
+        from vgcjax.env import api
+        inner = es.env
+        was_preview = inner.state.meta.phase == S.PREVIEW
+        st, out = api.step(inner.state, actions, k_step, self.cfg, self.dex)
+        pa = jnp.where(was_preview, jnp.asarray(actions, I32), inner.preview_actions)
+        return st, out, pa
+
+    def _finish(self, es, st, out, pa, bel, k_reset):
         from vgcjax.env import api
         inner, cfg, dex = es.env, self.cfg, self.dex
-        k_step, k_reset = jax.random.split(key)
-        was_preview = inner.state.meta.phase == S.PREVIEW
-        st, out = api.step(inner.state, actions, k_step, cfg, dex)
-        bel = self._update_beliefs(es.bel, es.dec, st)
         decided = st.meta.phase != S.CONT
         dec = jax.tree_util.tree_map(lambda a, b: jnp.where(decided, a, b), st, es.dec)
         done = out.terminated | out.truncated
-        pa = jnp.where(was_preview, jnp.asarray(actions, I32), inner.preview_actions)
         sh = out.shaping
         stats = EpisodeStats(done=done, winner=st.meta.winner, turns=st.meta.turn, steps=inner.steps + 1,
                              end_reason=st.meta.ended_reason, team_ids=inner.team_ids,

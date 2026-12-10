@@ -14,6 +14,8 @@ Each mode compiles one belief_step variant (only get_damage + the belief maths; 
 
     MEM_CAP_GB=6 bash scripts/memguard.sh env PYTHONPATH=. uv run python scripts/agent/check_tracker.py --mode taken
     MEM_CAP_GB=6 bash scripts/memguard.sh env PYTHONPATH=. uv run python scripts/agent/check_tracker.py --mode dealt
+--pooled also compiles tracker.pooled_update (taken, dealt and speed grids: more memory) and requires it to give the
+same belief as belief_step(fast=True, fallback=False), the per-battle RL path it replaces.
 """
 import argparse
 import json
@@ -43,6 +45,8 @@ def main():
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--priors", default="data/priors/set_priors_bo1.npz")
     ap.add_argument("--debug", action="store_true")
+    ap.add_argument("--pooled", action="store_true", help="also run tracker.pooled_update (the RL batch path) on the "
+                    "same decision and require the same belief as belief_step(fast=True, fallback=False)")
     a = ap.parse_args()
     pz = np.load(a.priors)
     pri = BL.load_priors(a.priors)
@@ -87,6 +91,19 @@ def main():
     @jax.jit
     def step(b, st0, st1):
         return TR.belief_step(b, pri, st0, st1, EV.new_this_step(st1), 0, cfg, dex, **caps)
+
+    @jax.jit
+    def step_fast(b, st0, st1):
+        return TR.belief_step(b, pri, st0, st1, EV.new_this_step(st1), 0, cfg, dex, fast=True, fallback=False, **caps)
+
+    @jax.jit
+    def step_pooled(b, st0, st1):
+        # batch of 2 battles (the same decision twice) x 2 players; player 0's belief is the one checked
+        e2 = lambda x: jnp.stack([x, x])                                            # noqa: E731
+        bel = jax.tree_util.tree_map(lambda x: jnp.stack([e2(x), e2(x)]), b)          # [B=2, 2]
+        out = TR.pooled_update(bel, pri, jax.tree_util.tree_map(e2, st0), jax.tree_util.tree_map(e2, st1),
+                               jax.vmap(EV.new_this_step)(jax.tree_util.tree_map(e2, st1)), cfg, dex)
+        return jax.tree_util.tree_map(lambda x: x[1, 0], out)
 
     def after(st0, lines, hp_ref=None, new_hp=None):
         """state_after: st0 + the decision's records (HP set before its DAMAGE line), folded as the engine does."""
@@ -155,6 +172,16 @@ def main():
                                                                             "over")})
             print(np.asarray(ev[0])[np.asarray(ev[1])].tolist())
         b1 = jax.block_until_ready(step(b0, st0, st1))
+        if a.pooled:
+            bf, bp = step_fast(b0, st0, st1), step_pooled(b0, st0, st1)
+            same = bool(np.array_equal(np.isfinite(np.asarray(bf.logw)), np.isfinite(np.asarray(bp.logw)))) and \
+                bool(np.allclose(np.where(np.isfinite(bf.logw), bf.logw, 0), np.where(np.isfinite(bp.logw), bp.logw, 0),
+                                 atol=1e-5)) and bool(np.allclose(bf.sp, bp.sp, atol=1e-6)) and \
+                bool(bf.overflow == bp.overflow) and bool(np.array_equal(bf.off_prior, bp.off_prior))
+            stats["pooled_same"] = stats.get("pooled_same", 0) + same
+            if not same:
+                print("POOLED MISMATCH", float(np.nanmax(np.abs(np.asarray(bf.sp) - np.asarray(bp.sp)))),
+                      bool(bf.overflow), bool(bp.overflow))
         p1 = float(BL.skel_probs(b1)[0, k_true])
         # the reveal: the opponent's move (taken mode) masks the skeletons that lack it
         lw = np.asarray(b1.logw[0])
@@ -187,6 +214,8 @@ def main():
     print(json.dumps(stats))
     bad = stats["trials"] - min(stats["true_alive"], stats["sp_alive"], stats["reveal_ok"], stats["spe_alive"],
                                 stats["applied"])
+    if a.pooled:
+        bad += stats["trials"] - stats.get("pooled_same", 0)
     raise SystemExit(1 if bad or stats["flags"] else 0)
 
 

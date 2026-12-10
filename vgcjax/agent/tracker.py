@@ -355,3 +355,163 @@ def belief_step(b: BL.Belief, pri: BL.Priors, st0: S.State, st1: S.State, events
     b = b.replace(overflow=b.overflow | over)
     cont = st1.meta.phase == S.CONT
     return jax.tree_util.tree_map(lambda x, y: jnp.where(cont, y, x), b, b_in)
+
+
+# ------------------------------------------------------------------ batched (pooled) belief update for RL rollouts
+# belief_step's static per-decision budgets make every battle of a vmapped batch pay for its capacity on every env step
+# (a lax.cond under vmap runs its branch), so RL kept them at 1 and dropped the rest of a turn's evidence. All of a
+# decision's observations are judged on the same state_before board, so their likelihood grids are independent: the
+# batch-level update below lists every usable observation of every (battle, player) (per-decision capacities sized to
+# what a doubles turn can produce), packs them into shared pools sized to the batch average, computes all grids in one
+# vmap, and folds them back per belief in belief_step's order (taken, dealt, speed). Differences from belief_step,
+# documented: the grids use the belief modes of state_before (belief_step re-reads them after each fold), and an
+# observation is dropped (Belief.overflow) only when a per-decision capacity or the batch pool is exceeded.
+
+def observation_rows(b: BL.Belief, pri: BL.Priors, st0: S.State, st1: S.State, events, player, dex, n_taken=4,
+                     n_dealt=4, n_speed=4):
+    """One (battle, player) decision: (belief after the reveals, observation rows, dropped flag).
+    rows: tk i32[n_taken, 11] (ok, opp, ours, move, crit, spread, att_pct, observed, slot, item_ovr, ability_ovr),
+          dl i32[n_dealt, 11] (ok, opp, ours, move, crit, spread, pct_before, pct_after, slot, item_ovr, ability_ovr),
+          sp i32[n_speed, 7]  (ok, opp, ours, opp_first, slot, item_ovr, ability_ovr).
+    The usability tests are belief_step's (taken_body / dealt_body / speed pairs)."""
+    recs, valid = events
+    p = jnp.asarray(player, I32)
+    o = 1 - p
+    rv0, rv1 = RV.revealed(st0), RV.revealed(st1)
+    b = _apply_reveals(b, pri, rv0, rv1, o)
+    lost = (st1.events.count - st1.events.step_start) > NE
+    c = scan_events(st0, recs, valid, p, dex, n_taken=n_taken, n_dealt=n_dealt)
+    m0, m1 = st0.mons, st1.mons
+
+    def tk_row(row):
+        _, opp, ours, move, crit, spread, _, att_pct = [row[j] for j in range(8)]
+        hp0, hp1 = mget(m0.hp, ours).astype(I32), mget(m1.hp, ours).astype(I32)
+        observed = hp0 - hp1
+        sh, iov, aov, usable = _slot_info(st0, rv0, b, opp, dex)
+        ok = (row[0] == 1) & ~lost & (c["hpchg"][jnp.clip(ours, 0, 7)] == 1) & (hp1 > 0) & (observed > 0) & usable & \
+            (mget(m0.maxhp, ours) == mget(m1.maxhp, ours))
+        return jnp.stack([ok.astype(I32), opp, ours, move, crit, spread, att_pct, observed, sh, iov, aov]).astype(I32)
+
+    def dl_row(row):
+        _, opp, ours, move, crit, spread, _, pb, pa = [row[j] for j in range(9)]
+        sh, iov, aov, usable = _slot_info(st0, rv0, b, opp, dex)
+        ok = (row[0] == 1) & ~lost & usable & (pb > 0)
+        return jnp.stack([ok.astype(I32), opp, ours, move, crit, spread, pb, pa, sh, iov, aov]).astype(I32)
+
+    tk = jax.vmap(tk_row)(c["tk"])
+    dl = jax.vmap(dl_row)(c["dl"])
+    mvr = c["mvr"]
+    nm = mvr.shape[0]
+    side = jnp.clip(mvr[:, 1], 0, 7) // 4
+    el = (mvr[:, 0] == 1) & (mvr[:, 4] == 1)
+    pairs = [(i, j) for i in range(nm) for j in range(nm) if i != j]
+    pv = jnp.stack([el[i] & el[j] & (side[i] == o) & (side[j] == p) & (mvr[i, 3] == mvr[j, 3]) for i, j in pairs])
+    pv = pv & ~c["speed_bad"] & ~C.trick_room(st0) & ~lost
+    rank = jnp.cumsum(pv.astype(I32)) - 1
+    pi = jnp.asarray([i for i, _ in pairs], I32)
+    pj = jnp.asarray([j for _, j in pairs], I32)
+
+    def sp_row(q):
+        sel = pv & (rank == q)
+        k = jnp.argmax(sel)
+        opp, ours = mvr[pi[k], 1], mvr[pj[k], 1]
+        sh, iov, aov, usable = _slot_info(st0, rv0, b, opp, dex)
+        ok = jnp.any(sel) & usable
+        return jnp.stack([ok.astype(I32), opp, ours, (mvr[pi[k], 2] < mvr[pj[k], 2]).astype(I32), sh, iov,
+                          aov]).astype(I32)
+
+    sp = jax.vmap(sp_row)(jnp.arange(n_speed))
+    dropped = c["over"] | lost | (jnp.sum(pv.astype(I32)) > n_speed)
+    return b, dict(tk=tk, dl=dl, sp=sp), dropped
+
+
+def _pool(ok, cap):
+    """ok bool[N] -> (src i32[cap]: row index of pool entry q (N = empty), pos i32[N]: pool entry of row n or -1)."""
+    n = ok.shape[0]
+    rank = jnp.cumsum(ok.astype(I32)) - 1
+    keep = ok & (rank < cap)
+    src = jnp.full(cap, n, I32).at[jnp.where(keep, rank, cap)].set(jnp.arange(n, dtype=I32), mode="drop")
+    return src, jnp.where(keep, rank, -1)
+
+
+def pooled_update(bel: BL.Belief, pri: BL.Priors, st0: S.State, st1: S.State, events, cfg, dex, n_taken=4, n_dealt=4,
+                  n_speed=4, pool_taken=1.0, pool_dealt=1.0, pool_speed=1.0):
+    """Batch-level belief update after one engine step: bel stacked [B, 2] (player p's belief about side 1 - p), st0
+    the decision states the actions were chosen at [B], st1 the states after the step [B], events
+    EV.new_this_step(st1) batched. A (battle, player) whose st1 is a CONT micro-step keeps its belief unchanged
+    (belief_step's contract). pool_*: shared pool sizes as a multiple of the number of beliefs (B x 2); an observation
+    beyond its pool is dropped and raises that belief's overflow flag."""
+    B = st0.meta.phase.shape[0]
+    players = jnp.arange(2)
+    b_rev, rows, dropped = jax.vmap(lambda b2, s0, s1, ev: jax.vmap(
+        lambda b, p: observation_rows(b, pri, s0, s1, ev, p, dex, n_taken, n_dealt, n_speed))(b2, players))(
+        bel, st0, st1, events)
+    decided = st1.meta.phase != S.CONT                                              # [B]
+    live = lambda r: (r[..., 0] == 1) & decided[:, None, None]                      # noqa: E731
+    tmapj = jax.tree_util.tree_map
+
+    def grids(kind, cap, lik_fn, shape):
+        r = rows[kind]                                                              # [B, 2, n, F]
+        n = r.shape[2]
+        ok = live(r).reshape(-1)
+        src, pos = _pool(ok, cap)
+        e, pl, j = src // (2 * n), (src // n) % 2, src % n
+        valid = src < ok.shape[0]
+        e, pl = jnp.where(valid, e, 0), jnp.where(valid, pl, 0)
+
+        def one(e, pl, j, v):
+            s0 = tmapj(lambda x: x[e], st0)
+            b = tmapj(lambda x: x[e, pl], b_rev)
+            row = r[e, pl, j]
+            L = lik_fn(b, s0, pl, row)
+            return jnp.where(v, L, 1.0)
+        L = jax.vmap(one)(e, pl, j, valid) if cap > 0 else jnp.ones((0,) + shape)
+        return L, pos.reshape(B, 2, n), ok.reshape(B, 2, n) & (pos.reshape(B, 2, n) < 0)
+
+    def taken_lik(b, s0, pl, row):
+        _, opp, ours, move, crit, spread, att_pct, observed, sh, iov, aov = [row[i] for i in range(11)]
+        h = _with_pct(public_board(s0, b, pri, dex, pl), opp, att_pct)
+        return BL.damage_taken_lik_fast(b, pri, h, dex, cfg, sh, opp, ours, move, crit == 1, observed,
+                                        spread=spread == 1, item_ovr=iov, ability_ovr=aov, fallback=False)
+
+    def dealt_lik(b, s0, pl, row):
+        _, opp, ours, move, crit, spread, pb, pa, sh, iov, aov = [row[i] for i in range(11)]
+        h = _with_pct(public_board(s0, b, pri, dex, pl), opp, pb)
+        return BL.damage_dealt_lik_fast(b, pri, h, dex, cfg, sh, opp, ours, move, crit == 1, pb, pa,
+                                        spread=spread == 1, item_ovr=iov, ability_ovr=aov, fallback=False)
+
+    def speed_lik(b, s0, pl, row):
+        _, opp, ours, opp_first, sh, iov, aov = [row[i] for i in range(7)]
+        return BL.speed_lik(b, pri, public_board(s0, b, pri, dex, pl), dex, sh, opp, ours, opp_first == 1,
+                            item_ovr=iov, ability_ovr=aov)
+
+    K = pri.skel_w.shape[1]
+    nb = 2 * B
+    cap = lambda f: int(round(f * nb))                                              # noqa: E731
+    Lt, pos_t, drop_t = grids("tk", cap(pool_taken), taken_lik, (K, BL.NSP))
+    Ld, pos_d, drop_d = grids("dl", cap(pool_dealt), dealt_lik, (K, BL.NSP, BL.NSP))
+    Ls, pos_s, drop_s = grids("sp", cap(pool_speed), speed_lik, (K, BL.NSP))
+
+    def fold(b, rt, rd, rs, pt, pd, ps):
+        for j in range(rt.shape[0]):
+            row, q = rt[j], pt[j]
+            Lq = Lt[jnp.maximum(q, 0)] if Lt.shape[0] else jnp.ones((K, BL.NSP))
+            nb_ = BL._apply_joint(b, row[8], Lq, BL.off_stat(dex, row[3]))
+            b = tmapj(lambda x, y: jnp.where(q >= 0, x, y), nb_, b)
+        for j in range(rd.shape[0]):
+            row, q = rd[j], pd[j]
+            Lq = Ld[jnp.maximum(q, 0)] if Ld.shape[0] else jnp.ones((K, BL.NSP, BL.NSP))
+            nb_ = BL._apply_joint(b, row[8], None, BL.HP, Lq, BL.def_stat(dex, row[3]))
+            b = tmapj(lambda x, y: jnp.where(q >= 0, x, y), nb_, b)
+        for j in range(rs.shape[0]):
+            row, q = rs[j], ps[j]
+            Lq = Ls[jnp.maximum(q, 0)] if Ls.shape[0] else jnp.ones((K, BL.NSP))
+            nb_ = BL._apply_joint(b, row[4], Lq, BL.SPE)
+            b = tmapj(lambda x, y: jnp.where(q >= 0, x, y), nb_, b)
+        return b
+
+    b_new = jax.vmap(jax.vmap(fold))(b_rev, rows["tk"], rows["dl"], rows["sp"], pos_t, pos_d, pos_s)
+    over = dropped | drop_t.any(-1) | drop_d.any(-1) | drop_s.any(-1)               # [B, 2]
+    b_new = b_new.replace(overflow=b_new.overflow | over)
+    keep = ~decided[:, None]
+    return tmapj(lambda x, y: jnp.where(keep.reshape(keep.shape + (1,) * (x.ndim - 2)), y, x), b_new, bel)

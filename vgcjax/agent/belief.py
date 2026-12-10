@@ -398,10 +398,8 @@ def damage_dealt_fast(b: Belief, pri: Priors, st, dex, cfg, slot, opp_ref, our_r
     return _apply_joint(b, slot, None, HP, L, def_stat(dex, move))
 
 
-def speed_order(b: Belief, pri: Priors, st, dex, slot, opp_ref, our_ref, opp_first, item_ovr=-1, ability_ovr=-1):
-    """Within one priority bracket the opponent mon moved before (opp_first) or after our mon, with no unseen speed
-    effects (the caller checks Trick Room / Quick Claw-type cases). Opponent speed per skeleton x Spe-SP via the
-    engine's action speed (item: Choice Scarf / Iron Ball, abilities, boosts, paralysis all from the hypothesis)."""
+def speed_lik(b: Belief, pri: Priors, st, dex, slot, opp_ref, our_ref, opp_first, item_ovr=-1, ability_ovr=-1):
+    """f32[K, 33] likelihood of a speed order (speed_order) over skeleton x Spe-SP."""
     species = b.species[slot]
     K = pri.skel_w.shape[1]
     ours = C.action_speed(st, dex, our_ref)
@@ -411,7 +409,14 @@ def speed_order(b: Belief, pri: Priors, st, dex, slot, opp_ref, our_ref, opp_fir
                        ability_ovr=ability_ovr)
         spd = C.action_speed(h, dex, opp_ref)
         return jnp.where(opp_first, spd >= ours, spd <= ours).astype(F32)   # ties: either order possible
-    L = jax.vmap(lambda k: jax.vmap(lambda v: lik(k, v))(jnp.arange(NSP)))(jnp.arange(K))
+    return jax.vmap(lambda k: jax.vmap(lambda v: lik(k, v))(jnp.arange(NSP)))(jnp.arange(K))
+
+
+def speed_order(b: Belief, pri: Priors, st, dex, slot, opp_ref, our_ref, opp_first, item_ovr=-1, ability_ovr=-1):
+    """Within one priority bracket the opponent mon moved before (opp_first) or after our mon, with no unseen speed
+    effects (the caller checks Trick Room / Quick Claw-type cases). Opponent speed per skeleton x Spe-SP via the
+    engine's action speed (item: Choice Scarf / Iron Ball, abilities, boosts, paralysis all from the hypothesis)."""
+    L = speed_lik(b, pri, st, dex, slot, opp_ref, our_ref, opp_first, item_ovr=item_ovr, ability_ovr=ability_ovr)
     return _apply_joint(b, slot, L, SPE)
 
 

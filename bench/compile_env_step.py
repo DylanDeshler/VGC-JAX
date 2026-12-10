@@ -38,7 +38,7 @@ def main():
     es, _ = jax.eval_shape(jax.vmap(env.reset), jax.ShapeDtypeStruct((B, 2), jnp.uint32))
     acts = jax.ShapeDtypeStruct((B, 2), jnp.int32)
     key = jax.ShapeDtypeStruct((2,), jnp.uint32)
-    f = jax.jit(lambda s, x, k: jax.vmap(env.step)(s, x, jax.random.split(k, B)))
+    f = jax.jit(lambda s, x, k: E.batch_step(env, s, x, jax.random.split(k, B)))
     print(f"devices {jax.devices()}  XLA_FLAGS={os.environ.get('XLA_FLAGS', '')!r}  batch {B}", flush=True)
     t0 = time.time()
     low = f.lower(es, acts, key)

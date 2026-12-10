@@ -27,7 +27,7 @@ def check_capture(tr, env, ts, a):
     B = tr.B
     es_s, out_s = jax.eval_shape(tr._env_reset, k)
     acts = jax.ShapeDtypeStruct((B, 2), jnp.int32)
-    _, out2_s, st_s = jax.eval_shape(lambda es, ac, kk: jax.vmap(env.step)(es, ac, jax.random.split(kk, B)), es_s, acts,
+    _, out2_s, st_s = jax.eval_shape(lambda es, ac, kk: E.batch_step(env, es, ac, jax.random.split(kk, B)), es_s, acts,
                                      k)
     assert st_s.ev_rec.shape == (B, 64, 8) and st_s.ev_n.shape == (B,), (st_s.ev_rec.shape, st_s.ev_n.shape)
     idx = jnp.arange(a.capture_k, dtype=jnp.int32) % B

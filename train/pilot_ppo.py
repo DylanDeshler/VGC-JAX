@@ -13,8 +13,9 @@ then slot B conditioned on A's sampled action (embedding added to its query; mas
 Bo1 (--bo1, default on): closed team sheets (EngineConfig.closed_sheets: the opponent's item / ability / moves appear
 only once revealed) and a per-player belief about the opponent's sheet (vgcjax/agent/belief.py: K skeletons x
 per-stat SP marginals, set priors --priors), updated every decision from the public events (agent/tracker.py;
-static budgets --belief_taken / --belief_dealt / --belief_speed exact-engine damage / speed likelihoods per decision
-via agent/fastcalc.py). The policy adds the belief-weighted embeddings of each skeleton's item / ability / nature /
+every usable damage / speed observation of the decision, exact-engine likelihoods via agent/fastcalc.py, pooled across
+the batch: tracker.pooled_update; --belief_taken / --belief_dealt / --belief_speed per-decision capacities,
+--belief_pool shared pool sizes). The policy adds the belief-weighted embeddings of each skeleton's item / ability / nature /
 moves (same tables as revealed ids) and the SP posterior mean / std to the opponent's sheet tokens. --bo1=False:
 open team sheets, no belief.
 Algorithm (train/ppo.py): PPO with GAE over each player's own decisions (has_decision masks; non-decision steps
@@ -98,9 +99,10 @@ micro_steps = 2 # EngineConfig.micro_steps
 # Bo1 closed team sheets + belief
 bo1 = True # closed sheets + belief input (False: open team sheets, no belief)
 priors = 'data/priors/set_priors_bo1.npz'
-belief_taken = 1 # per-decision budget of damage-taken updates (0 = off)
-belief_dealt = 1 # damage-dealt updates
-belief_speed = 1 # speed-order updates
+belief_taken = 4 # per-decision capacity of damage-taken observations (a doubles turn has at most 4 opponent hits on us)
+belief_dealt = 4 # damage-dealt observations
+belief_speed = 4 # speed-order pairs
+belief_pool = '1.0,1.0,1.0' # taken,dealt,speed pool sizes per belief (x num_envs x 2): grids computed per env step
 # teams
 meta_teams = 'data/teams/real_sheets_md_v1.jsonl' # Reg M-D open team sheets (real_sheets_mc_v1: the frozen M-C corpus)
 gen_teams = 'data/teams/bank_core.npz'
@@ -151,7 +153,7 @@ depth = -1
 n_heads = -1
 mlp_ratio = 4.0
 vocab_headroom = 1.5
-dtype = 'float32' # 'bfloat16' for the encoder on GPU
+dtype = 'bfloat16' # encoder compute dtype ('float32' for exact CPU debugging); params and optimizer state stay float32
 profile_updates = 0 # >0: time this many updates per executable (act / env step / record / PPO update), print, exit; no
                     # checkpoints or logs are written. Same shapes as the run, so a warm compile cache is reused.
 profile_trace = '' # with profile_updates: also write a jax.profiler trace of the last timed update to this directory
@@ -230,7 +232,8 @@ if env == 'real':
     ecfg = EngineConfig(stage=stage, max_turns=max_turns, events=events or bo1, micro_steps=micro_steps,
                         closed_sheets=bo1, turn_cap_outcome=turn_cap_outcome)
     the_env = E.RealEnv(ecfg, load_dex(stage), mix, weights, mut_ops, pri=pri, n_taken=belief_taken,
-                        n_dealt=belief_dealt, n_speed=belief_speed)
+                        n_dealt=belief_dealt, n_speed=belief_speed,
+                        pools=tuple(float(x) for x in belief_pool.split(',')))
 else:
     the_env = E.MockEnv(mix, weights, mut_ops, pri=pri)
 if not eval_steps:

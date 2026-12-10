@@ -49,7 +49,7 @@ from flax import struct
 from vgcjax.battle.state import NE as EV_NE
 from vgcjax.env import actions as A
 
-from train import belief_obs as BO, bots, muon as MU, policy as P
+from train import belief_obs as BO, bots, envs as E, muon as MU, policy as P
 
 F32, I32 = jnp.float32, jnp.int32
 tmap = jax.tree_util.tree_map
@@ -269,7 +269,7 @@ class Trainer:
         # rollout and the evaluation; the policy / bookkeeping / update programs carry no engine. Host loop over steps
         # (one dispatch per program per step; arrays stay on device)
         B = self.B
-        self._env_step = jax.jit(lambda es, a, k: jax.vmap(env.step)(es, a, jax.random.split(k, B)),
+        self._env_step = jax.jit(lambda es, a, k: E.batch_step(env, es, a, jax.random.split(k, B)),
                                  donate_argnums=(0,))
         self._env_reset = jax.jit(lambda k: jax.vmap(env.reset)(jax.random.split(k, B)))
         self._keys = jax.jit(lambda k: (lambda ks: (ks[0], jax.random.split(ks[1], cfg.num_steps), ks[2], ks[3]))(
@@ -418,7 +418,7 @@ class Trainer:
         if self._buf is None:
             def one(ts_, cr):
                 actions, ex, _ = self._act_fn(ts_, cr, jax.random.PRNGKey(0))
-                es, out, stats = jax.vmap(self.env.step)(cr.env_state, actions, jax.random.split(
+                es, out, stats = E.batch_step(self.env, cr.env_state, actions, jax.random.split(
                     jax.random.PRNGKey(0), self.B))
                 return self._record(ts_, cr, actions, ex, out, stats)[2:]
             self._buf = jax.eval_shape(one, ts, carry)
@@ -440,7 +440,7 @@ class Trainer:
         """The fused rollout: the same two halves (_act_fn, _record) around the env step, in one lax.scan."""
         def step(cr, k):
             actions, ex, k_e = self._act_fn(ts, cr, k)
-            es, out, stats = jax.vmap(self.env.step)(cr.env_state, actions, jax.random.split(k_e, self.B))
+            es, out, stats = E.batch_step(self.env, cr.env_state, actions, jax.random.split(k_e, self.B))
             phi_next, done, tr, info = self._record(ts, cr, actions, ex, out, stats)
             # a finished battle's replacement plays the group's current opponent
             return cr.replace(env_state=es, out=out, phi=phi_next, uses_prev=cr.uses_prev & ~done), (tr, info)
@@ -787,7 +787,7 @@ class Trainer:
             a_l = jax.vmap(lambda o, kk: P.act(self.model, params, o, kk)[0])(o_l, jax.random.split(k1, n_envs))
             a_o = jax.vmap(opp_act)(jax.random.split(k2, n_envs), o_o)
             actions = jnp.where(seat[:, None] == jnp.arange(2)[None, :], a_l[:, None], a_o[:, None])
-            es, out2, stats = jax.vmap(self.env.step)(es, actions, jax.random.split(k3, n_envs))
+            es, out2, stats = E.batch_step(self.env, es, actions, jax.random.split(k3, n_envs))
             d = (out2.terminated | out2.truncated) & ~fin
             r = seat_take(out2.reward, seat)
             return (es, out2, fin | d, jnp.where(d, r, res), jnp.where(d, stats.turns.astype(F32), turns)), None
