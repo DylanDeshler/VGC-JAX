@@ -104,8 +104,8 @@ belief_speed = 1 # speed-order updates
 # teams
 meta_teams = 'data/teams/real_sheets_md_v1.jsonl' # Reg M-D open team sheets (real_sheets_mc_v1: the frozen M-C corpus)
 gen_teams = 'data/teams/bank_core.npz'
-team_weights = '0.5,0.25,0.25' # meta, mutated, generated
-mut_ops = 2 # edits per mutated team
+team_weights = '0.95,0.05,0' # meta, mutated, generated (generated bank: random sets without items -- off)
+mut_ops = 3 # a mutated team gets 1..mut_ops (uniform) usage-weighted item / move edits (train/teams.py mutate_team)
 max_meta_teams = 0 # 0 = all
 # rollout / PPO (-1 = recipe)
 num_envs = -1

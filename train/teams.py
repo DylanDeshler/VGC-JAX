@@ -5,12 +5,11 @@ Sources (host-side, built once at start-up):
              SPs filled from Smogon chaos spreads (see its .meta.json). Parsed from the PS packed format.
   generated  data/teams/bank_core.npz (= core_generated.jsonl, 2,000 random legal teams from tools/datagen) or any
              other TeamBank .npz / {packed, sets} .jsonl given by --gen_bank.
-  mutated    a meta team with `mut_ops` random edits applied inside jit at reset (mutate_team):
-               item swap   two mons exchange items (keeps Item Clause); never moves a Mega Stone or an item with an
-                           itemUser restriction, never takes the item off a species with a requiredItem
-               move swap   one move slot replaced by a uniformly drawn move from the species' format learnset
-                           (data/export/legal_pool.json 'learnable') that the engine stage supports and the mon does
-                           not already know; skipped when there is none
+  mutated    a meta team with 1..`mut_ops` edits (uniform) applied inside jit at reset (mutate_team), drawn from what the species
+             actually uses in the meta sheets (usage-weighted, so a mutated team stays a plausible M-D team):
+               item edit   one mon's held item -> an item its species holds in the corpus (Item Clause kept; never a
+                           Mega Stone / itemUser holder or a requiredItem species)
+               move edit   one move slot -> a move its species runs in the corpus (legal, stage-supported, not known)
 Teams whose species / item / ability / moves are not all supported by the engine stage are dropped (valid = False)
 so the engine never sees unimplemented content. The mix weights pick a source per seat; within a source teams are
 uniform. SP spreads are drawn from the bank's candidates exactly as vgcjax.env.teambank.sample_team_pair.
@@ -53,6 +52,8 @@ class MixBank:
     learn: jax.Array           # bool[n_species, n_moves] legal and stage-supported moves per species
     item_swappable: jax.Array  # bool[n_items]
     species_fixed_item: jax.Array  # bool[n_species] species that need their item (requiredItem)
+    move_use: jax.Array = None     # f32[n_species, n_moves] move counts per species over the valid meta sheets
+    item_use: jax.Array = None     # f32[n_species, n_items] held-item counts per species over the valid meta sheets
 
 
 def parse_packed(packed):
@@ -183,38 +184,77 @@ def build_mix(stage, meta_path, gen_path, max_meta=0, max_gen=0, verbose=True) -
     assert parts, "no team source given"
     bank = jax.tree_util.tree_map(lambda *xs: np.concatenate(xs), *parts)
     learn, swap, fixed = legality_tables(sup)
+    move_use, item_use = usage_tables(bank, np.concatenate(srcs), learn, swap)
     if verbose:
         for src, (n, nv) in stats.items():
             print(f"teams: {['meta', 'generated'][src]}: {nv} / {n} supported by stage {stage}")
     return MixBank(bank=jax.tree_util.tree_map(jnp.asarray, bank), source=jnp.asarray(np.concatenate(srcs)),
-                   learn=jnp.asarray(learn), item_swappable=jnp.asarray(swap), species_fixed_item=jnp.asarray(fixed))
+                   learn=jnp.asarray(learn), item_swappable=jnp.asarray(swap), species_fixed_item=jnp.asarray(fixed),
+                   move_use=jnp.asarray(move_use), item_use=jnp.asarray(item_use))
 
 
-def mutate_team(key, t: dict, mix: MixBank, n_ops: int):
-    """Apply n_ops random edits (item swap or move swap, 50/50) to one team (dict of [6,...] arrays). Pure / jittable."""
+def usage_tables(bank, source, learn, swap):
+    """Per-species move / held-item counts over the valid meta sheets (the mutation's proposal distributions):
+    f32[S, M] and f32[S, I], restricted to legal, stage-supported moves and to swappable items (no Mega Stones /
+    itemUser items; 'no item' excluded)."""
+    nS, nM, nI = len(ids.SPECIES), len(ids.MOVES), len(ids.ITEMS)
+    sel = np.asarray(bank.valid) & (source == SRC_META)
+    sp = np.asarray(bank.species)[sel].reshape(-1).astype(np.int64)
+    it = np.asarray(bank.item)[sel].reshape(-1).astype(np.int64)
+    mv = np.asarray(bank.moves)[sel].reshape(-1, 4).astype(np.int64)
+    move_use = np.zeros((nS, nM), np.float32)
+    np.add.at(move_use, (np.repeat(sp, 4), mv.reshape(-1)), 1.0)
+    item_use = np.zeros((nS, nI), np.float32)
+    np.add.at(item_use, (sp, it), 1.0)
+    move_use[:, 0] = 0.0
+    move_use *= learn
+    item_use[:, 0] = 0.0
+    item_use *= swap[None, :]
+    return move_use, item_use
+
+
+def mutate_team(key, t: dict, mix: MixBank, n_ops: int, min_ops: int | None = None):
+    """Apply a uniform 1..n_ops (min_ops..n_ops when given) number of edits to one team (dict of [6,...] arrays), each an item edit or a move edit (50/50) on a random
+    mon, drawn from what that species actually uses in the meta sheets (MixBank.move_use / item_use), so a mutated
+    team stays a plausible M-D team:
+      move edit  one move slot -> a move the species runs in the corpus, weighted by its count, not already known
+      item edit  the held item -> an item the species holds in the corpus, weighted by its count, not held by a
+                 teammate (Item Clause) and not the current one; never on a Mega Stone / itemUser item holder or a
+                 species with a requiredItem
+    An edit with no candidate is skipped. Pure / jittable."""
+    lo = 1 if min_ops is None else min_ops
+    n_do = jax.random.randint(jax.random.fold_in(key, 1 << 20), (), lo, n_ops + 1)
     for op in range(n_ops):
+        live = op < n_do
         k = jax.random.fold_in(key, op)
-        k_kind, k_i, k_j, k_m, k_new = jax.random.split(k, 5)
+        k_kind, k_i, k_m, k_new_m, k_new_i = jax.random.split(k, 5)
         i = jax.random.randint(k_i, (), 0, 6)
-        j = (i + jax.random.randint(k_j, (), 1, 6)) % 6
-        item = t["item"]
-        can_item = (mix.item_swappable[item[i]] & mix.item_swappable[item[j]]
-                    & ~mix.species_fixed_item[t["species"][i]] & ~mix.species_fixed_item[t["species"][j]])
-        new_item = item.at[i].set(item[j]).at[j].set(item[i])
-        m = jax.random.randint(k_m, (), 0, 4)
+        sp = t["species"][i]
+        # move edit
         moves = t["moves"]
-        cand = mix.learn[t["species"][i]]
-        cand = cand & ~jnp.any(jnp.arange(cand.shape[0])[:, None] == moves[i][None, :], axis=1)
-        has = jnp.any(cand) & (moves[i, m] > 0)
-        new_mv = jax.random.categorical(k_new, jnp.where(cand, 0.0, -jnp.inf)).astype(moves.dtype)
-        new_moves = moves.at[i, m].set(jnp.where(has, new_mv, moves[i, m]))
+        m = jax.random.randint(k_m, (), 0, 4)
+        mw = mix.move_use[sp]
+        known = jnp.any(jnp.arange(mw.shape[0])[:, None] == moves[i][None, :], axis=1)
+        mw = jnp.where(known, 0.0, mw)
+        has_m = (jnp.sum(mw) > 0) & (moves[i, m] > 0)
+        new_mv = jax.random.categorical(k_new_m, jnp.log(jnp.maximum(mw, 1e-30))
+                                        + jnp.where(mw > 0, 0.0, -jnp.inf)).astype(moves.dtype)
+        new_moves = moves.at[i, m].set(jnp.where(has_m, new_mv, moves[i, m]))
+        # item edit
+        item = t["item"]
+        iw = mix.item_use[sp]
+        held = jnp.any(jnp.arange(iw.shape[0])[:, None] == item[None, :], axis=1)   # incl. its own current item
+        iw = jnp.where(held, 0.0, iw)
+        can_i = (jnp.sum(iw) > 0) & mix.item_swappable[item[i]] & ~mix.species_fixed_item[sp]
+        new_it = jax.random.categorical(k_new_i, jnp.log(jnp.maximum(iw, 1e-30))
+                                        + jnp.where(iw > 0, 0.0, -jnp.inf)).astype(item.dtype)
+        new_item = item.at[i].set(jnp.where(can_i, new_it, item[i]))
         do_item = jax.random.bernoulli(k_kind)
-        t = dict(t, item=jnp.where(do_item & can_item, new_item, item),
-                 moves=jnp.where(~do_item, new_moves, moves))
+        t = dict(t, item=jnp.where(live & do_item, new_item, item), moves=jnp.where(live & ~do_item, new_moves, moves))
     return t
 
 
-def sample_pair(key, mix: MixBank, weights=(0.5, 0.25, 0.25), mut_ops=2):
+def sample_pair(key, mix: MixBank, weights=(0.95, 0.05, 0.0), mut_ops=3):
     """(Team [2,...], ids i32[2], kind i32[2]) for a reset. weights = (meta, mutated, generated); kind 0/1/2."""
     b = mix.bank
     w = jnp.log(jnp.asarray(weights, jnp.float32) + 1e-30)

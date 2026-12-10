@@ -97,7 +97,7 @@ class RealEnv(AutoResetEnv):
     pri (vgcjax.agent.belief.Priors) switches on Bo1 beliefs (module docstring); n_taken / n_dealt / n_speed are
     belief_step's static per-decision update budgets (0 disables that kind: reveals are always applied)."""
 
-    def __init__(self, cfg, dex, mix: TM.MixBank, weights=(0.5, 0.25, 0.25), mut_ops=2, pri=None, n_taken=1,
+    def __init__(self, cfg, dex, mix: TM.MixBank, weights=(0.95, 0.05, 0.0), mut_ops=3, pri=None, n_taken=1,
                  n_dealt=1, n_speed=1):
         super().__init__(cfg, dex, mix.bank)
         self.mix, self.weights, self.mut_ops = mix, tuple(weights), int(mut_ops)
@@ -235,7 +235,7 @@ class MockState:
 
 
 class MockEnv:
-    def __init__(self, mix: TM.MixBank, weights=(0.5, 0.25, 0.25), mut_ops=2, max_turns=20, pri=None):
+    def __init__(self, mix: TM.MixBank, weights=(0.95, 0.05, 0.0), mut_ops=3, max_turns=20, pri=None):
         """pri: Bo1 mode like RealEnv: closed-sheet rows (+ known-bits column) and BObs with the static prior belief
         (the mock has no real events to update it with: it exercises shapes and the policy's belief path)."""
         self.mix, self.weights, self.mut_ops, self.max_turns = mix, tuple(weights), int(mut_ops), max_turns
