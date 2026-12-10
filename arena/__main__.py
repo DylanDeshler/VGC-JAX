@@ -1,12 +1,12 @@
 """python -m arena <command>: rate (arena/rate.py), ladder / promote (arena/ladder.py), match / list (arena/anchors.py),
-calibrate, server."""
+calibrate, server, play (arena/play.py: battle a checkpoint yourself in the browser)."""
 from __future__ import annotations
 
 import sys
 
 
 def main() -> int:
-    cmds = ("rate", "ladder", "promote", "match", "list", "calibrate", "server")
+    cmds = ("rate", "ladder", "promote", "match", "list", "calibrate", "server", "play")
     if len(sys.argv) < 2 or sys.argv[1] not in cmds:
         print(f"usage: python -m arena {{{','.join(cmds)}}} ...", file=sys.stderr)
         return 2
@@ -26,6 +26,9 @@ def main() -> int:
     if cmd == "calibrate":
         from arena import calibrate
         return calibrate.main(rest)
+    if cmd == "play":
+        from arena import play
+        return play.main(rest)
     from arena import server
     return server.main(rest)
 
