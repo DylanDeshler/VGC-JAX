@@ -170,6 +170,8 @@ table.data.matchups td:first-child, table.data.matchups th:first-child, table.da
 svg.vspark { display: block; }
 .rp-table { max-height: 560px; }
 .rp-table td { vertical-align: middle; }
+.rp-table tr.rp-row { cursor: pointer; }
+.rp-table tr.rp-row:hover td { background: rgba(127, 127, 127, 0.12); }
 .otag { font-size: 12px; font-weight: 600; white-space: nowrap; }
 .otag.good { color: var(--good-ink); } .otag.bad { color: var(--critical-ink); } .otag.neutral { color: var(--text-2); }
 .mini-team { display: inline-flex; gap: 1px; }

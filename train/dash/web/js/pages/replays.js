@@ -137,6 +137,14 @@ async function renderPicker(ctx) {
   main.insertAdjacentHTML('beforeend', `<h2>Battles</h2><div class="card tablecard rp-table">${simpleTable(
     ['update', 'opponent', 'learner', 'outcome', 'turns', 'end', 'errors', 'learner brought', 'opponent brought', 'entropy (norm.)', 'min value', 'max swing', 'value'],
     rows, 'data matchups')}</div>`);
+  // the whole row opens the battle (not only the update link in its first cell)
+  main.querySelectorAll('.rp-table tr').forEach((tr, i) => {
+    if (i === 0) return;                                              // header row
+    const r = data.rows[i - 1];
+    tr.classList.add('rp-row');
+    tr.title = `open ${r.id}`;
+    tr.addEventListener('click', (e) => { if (!e.target.closest('a')) open(r.id); });
+  });
 }
 
 // ---------------------------------------------------------------------------------------------------- frames + board state
