@@ -6,7 +6,8 @@ Under EngineConfig.closed_sheets (Bo1) the opponent's sheet rows show species an
 items / abilities / moves revealed by PublicEvents (State.events.rev, vgcjax/battle/revealed.py; moves in reveal
 order, never the sheet's slot order); natures stay hidden; a 12th sheet column holds the known bits (1 item, 2
 ability, 4 << j move j; own rows 63). The opponent's brought-mon rows then show the revealed sheet item (0 once a
-public item loss was seen) and ability instead of the current ones, and can_mega = 0 (a held mega stone is hidden).
+public item loss was seen) and ability instead of the current ones (except after Mega Evolution: the Mega forme's single
+ability is public), and can_mega = 0 (a held mega stone is hidden).
 Timed effects (weather, terrain, side conditions) show the observer's counter: the true turns left when the observer
 knows the source's item (own mon; opponent with open sheets or a revealed item), else the Champions counter counted
 from the condition's base duration until that runs out, then the true remainder (shown_duration; a hidden Light Clay
@@ -72,6 +73,23 @@ def _stat_tables():
     from vgcjax.core.dex import load_tables_np
     t = load_tables_np()
     return t["species_base_stats"], t["nature_plus"], t["nature_minus"]
+
+
+def _mega_ability_table():
+    """i32[n_species]: a Mega forme's (only) ability, 0 for every other species. Mega Evolution is public ('-mega',
+    'detailschange') and the Mega forme has a single ability, so the client knows the new ability at once (PS:
+    sim/battle-actions.ts:1952-1970 runMegaEvo -> setAbility(species.abilities[0])."""
+    import numpy as np
+    from vgcjax.core.dex import load_tables_np
+    t = load_tables_np()
+    out = np.zeros(t["species_abilities"].shape[0], np.int32)
+    mg = t["species_mega"][..., 1].reshape(-1)
+    mg = mg[mg > 0]
+    out[mg] = t["species_abilities"][mg, 0]
+    return out
+
+
+MEGA_ABILITY = _mega_ability_table()
 
 
 def own_stats(m, p, b):
@@ -224,7 +242,8 @@ def observe(st: S.State, player, cfg, masks) -> Obs:
             if closed and k == 1:
                 sh = jnp.maximum(sheet_b, 0)
                 item = jnp.where((rv.taint[s, sh] & RV.T_GONE) != 0, 0, rv.item[s, sh].astype(I32))
-                ability = rv.ability[s, sh].astype(I32)
+                mab = jnp.asarray(MEGA_ABILITY)[m.species[s, ib].astype(I32)]
+                ability = jnp.where(mab > 0, mab, rv.ability[s, sh].astype(I32))   # a Mega's ability is public
                 can_mega = jnp.zeros((), bool)
             row = jnp.concatenate([jnp.stack([jnp.asarray(1, I32), sheet_b, pos,
                                               hp, jnp.where(k == 0, 0, colour),

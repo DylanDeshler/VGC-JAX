@@ -79,7 +79,7 @@ export function applyEvent(view, ev, b, vkey) {
     case 'CURESTATUS': if (mon) mon.status = ''; break;
     case 'BOOST': if (mon) { const k = ['atk', 'def', 'spa', 'spd', 'spe', 'accuracy', 'evasion'][ev.v1]; if (k) mon.boosts[k] = Math.max(-6, Math.min(6, (mon.boosts[k] || 0) + (ev.flags & 1 ? -ev.v2 : ev.v2))); } break;
     case 'CLEARBOOST': case 'CLEARALLBOOST': if (mon) mon.boosts = {}; else if (ev.kind === 'CLEARALLBOOST') view.sides.forEach((sd) => sd.mons.forEach((m) => { m.boosts = {}; })); break;
-    case 'DETAILSCHANGE': case 'FORMECHANGE': if (mon && ev.v1) mon.species = ev.v1; break;
+    case 'DETAILSCHANGE': case 'FORMECHANGE': if (mon && ev.v1) mon.species = ev.v1; if (mon && ev.ability) { mon.ability = ev.ability; mon.ability_known = true; } break;
     case 'START': if (mon && ev.move && !mon.volatiles.includes(ev.move)) mon.volatiles.push(ev.move); break;
     case 'END': if (mon) mon.volatiles = mon.volatiles.filter((v) => v !== ev.move); break;
     case 'WEATHER': if (!(ev.flags & 1)) { view.field.weather = ev.move; view.field.weather_turns = 0; } break;

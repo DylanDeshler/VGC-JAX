@@ -5,6 +5,8 @@
  *
  *   PS_ROOT=../ps-server node arena/tools/gen_views.js --n 20 --seed 1 [--pool md_v1[,probe_v1]] [--focus probe_v1]
  *       [--legal 1] [--snap 1] [--policy random] --out FILE.jsonl
+ *   ... --replay OLD.jsonl: re-run OLD's battles (same PS seed, teams and choices) to rebuild snapshots / legal sets
+ *       (a fixture regenerated after an observe() change keeps its battles)
  *
  * Teams come from the arena pools (arena/teams/<pool>.jsonl, comma-separated pools are concatenated; two distinct
  * teams per battle, drawn with the oracle's HarnessRNG; --focus: p1's team from that pool). The battle runs in-process on the pinned PS through oracle/lib/trace.js newBattle (the conformance
@@ -49,11 +51,15 @@ function main() {
 	const support = legalOn ? require(path.join(ORACLE, 'support')) : null;
 	const choose = getPolicy(a.policy || 'random');
 	const out = fs.createWriteStream(a.out);
-	for (let i = 0; i < n; i++) {
-		const sd = seeds.battleSeeds('arena-views-' + S, i);
-		const trng = new T.HarnessRNG(sd.teamSeed);
+	const old = a.replay ? fs.readFileSync(a.replay, 'utf8').split('\n').filter(Boolean).map(l => JSON.parse(l)) : null;
+	const total = old ? old.length : n;
+	for (let i = 0; i < total; i++) {
+		const sd = old ? { psSeed: old[i].seed } : seeds.battleSeeds('arena-views-' + S, i);
+		const trng = old ? null : new T.HarnessRNG(sd.teamSeed);
 		let packed;
-		if (focus) {
+		if (old) {
+			packed = old[i].teams;
+		} else if (focus) {
 			const t0 = focus[trng.int(focus.length)].packed;
 			const rest = pool.filter(x => x.packed !== t0);
 			packed = [t0, rest[trng.int(rest.length)].packed];
@@ -66,7 +72,7 @@ function main() {
 		const { battle } = tr.newBattle({ seed: sd.psSeed });
 		battle.setPlayer('p1', { name: 'p1', team: teams[0] });
 		battle.setPlayer('p2', { name: 'p2', team: teams[1] });
-		const rng = new T.HarnessRNG(sd.policySeed);
+		const rng = old ? null : new T.HarnessRNG(sd.policySeed);
 		const decisions = [];
 		let pos = 0;
 		const take = () => { const l = battle.log.slice(pos).filter(x => !x.startsWith('|t:|')); pos = battle.log.length; return l; };
@@ -81,7 +87,7 @@ function main() {
 			for (const side of battle.sides) {
 				const req = side.activeRequest;
 				if (!req || req.wait || side.isChoiceDone()) continue;
-				const c = choose(req, rng, battle, side.id);
+				const c = old ? old[i].decisions[k].choices[side.n] : choose(req, rng, battle, side.id);
 				if (!battle.choose(side.id, c)) throw new Error(`battle ${i} k=${k}: ${side.id} "${c}" rejected: ${side.choice.error}`);
 				rec.choices[side.n] = c;
 				if (battle.ended) break;
@@ -95,7 +101,7 @@ function main() {
 			tail: { log: tail, events: protocol.reduce(tail, battle) } }) + '\n');
 	}
 	out.end();
-	console.error(`gen_views: ${n} battles -> ${a.out}`);
+	console.error(`gen_views: ${total} battles -> ${a.out}`);
 }
 
 main();

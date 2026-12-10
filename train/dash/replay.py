@@ -32,6 +32,7 @@ import os
 import numpy as np
 
 from vgcjax.data import ids
+from vgcjax.env.obs import MEGA_ABILITY
 
 from train.dash import dex, protocol_out as PO
 
@@ -412,6 +413,11 @@ def materialise(path: str) -> dict:
             r = z.a["reward"][t]
             win = 0 if r[0] > r[1] else 1 if r[1] > r[0] else None
             protocol += PO.battle_end(win, labels)
+        for r in recs:                                         # a Mega forme's single ability is public (setAbility)
+            if r["kind"] == "DETAILSCHANGE" and r["v1"] in ids.SPECIES:
+                mab = int(MEGA_ABILITY[ids.SPECIES.index(r["v1"])])
+                if mab > 0:
+                    r["ability"] = ids.ABILITIES[mab]
         steps.append(dict(t=t, turn=turn, has_dec=hd, actions=acts, value=vals,
                           reward=[_f(x) for x in z.a["reward"][t]], done=bool(z.a["done"][t]),
                           hp=[_f(x, 3) for x in z.a["hp_frac"][t]], remaining=[int(x) for x in z.a["remaining"][t]],
