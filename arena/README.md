@@ -29,6 +29,7 @@ every client is pointed at it explicitly.
 | `ladder_smoke.json`, `results_ladder_smoke.jsonl` | the ladder smoke record (a mock checkpoint promoted as a rung) |
 | `../train/arena_hook.py` | the trainer's background rating (`pilot_ppo.py --arena_every`) |
 | `tools/` | `gen_views.js` (oracle battles: logs, requests, snapshots, legal pairs), `diff_obs.py` (observation differential validation), `belief_parity.py` (Bo1 belief parity), `probe_belief_compile.py` (belief step compile cost), `build_probe_pool.py` (`teams/probe_v1.jsonl`: Illusion / extender / Greninja-Bond sheets), `make_fixture.py` (unit-test fixture) |
+| `play.py`, `runners/play_runner.py`, `tools/team_tool.js` | `python -m arena play`: battle a checkpoint yourself in the browser (see "Play the policy yourself") |
 | `results_smoke.jsonl` | phase 2 smoke record (random and mock-trained policies vs anchors) |
 
 ## Setup
@@ -63,7 +64,8 @@ python -m arena.server stop
 Defaults: port 8791, tree `../ps-server` (`ARENA_PS_TREE`), source `oracle/ps` or the main checkout's
 (`ARENA_PS_SOURCE`). The server runs `node pokemon-showdown start --skip-build --no-security <port>` from the copy:
 `--skip-build` keeps the pinned `dist/`, `--no-security` lets bots take any name without a login server. The copy's
-`config/config.js` gets: bind 127.0.0.1, no throttle / IP checks, no backdoor, no join / battle reports. `oracle/ps`
+`config/config.js` gets: bind 127.0.0.1 (`start --bind 0.0.0.0` overrides it for that server process, via env
+`ARENA_BIND`), no throttle / IP checks, no backdoor, no join / battle reports. `oracle/ps`
 itself is never written to. Log: `../ps-server/logs/arena-<port>.log`.
 
 ## Anchors
@@ -448,6 +450,92 @@ games ok, 0 unavailable / fallbacks / mask mismatches / unknown lines; one pokee
   `train_log.jsonl` and `diagnostics/diag_10.json`: anchored Elo 1055, `eval/anchored_elo_se` 97.6 (= se_boot),
   `_analytic` 96.0, `eval/anchored_pairs` 10, `eval/anchored_pairing` md_v1-n64-s0-1d8e3b98, 20 games (pikapro-mbp
   .10, pokeenv-random .50, pairs 0-4 each), 0 problems, 39 s.
+
+## Play the policy yourself (`python -m arena play`)
+
+A checkpoint becomes a bot account on the local server that accepts challenges from people in the Showdown browser
+UI: Reg M-D Bo1 (`gen9championsvgc2026regmd`), team preview, bring 6 pick 4.
+
+```sh
+python -m arena play --ckpt runs/pilot/ppo                        # latest params_*.msgpack of a run (or its elo/)
+python -m arena play --ckpt runs/pilot/ppo/params_5000.msgpack    # one snapshot; ckpt.msgpack works too
+python -m arena play --ckpt random:64x2:s0                        # a randomly initialised policy (smoke test)
+python -m arena play --ckpt ... --team 00018963bb88               # a corpus sheet by sheet_sha256 prefix
+python -m arena play --ckpt ... --team my_team.txt                # a Showdown export / packed team, or a .jsonl pool
+python -m arena play --ckpt ... --name MyBot --max-battles 4 --port 8791 --greedy
+```
+
+What it does (`play.py`, bot in `runners/play_runner.py`):
+
+- **Teams.** By default it draws `--pool-size` (32) sheets from `data/teams/real_sheets_md_v1.jsonl` (`--seed`),
+  validates them with the server's own TeamValidator for the format (`tools/team_tool.js`; illegal ones are listed
+  and dropped) and gives each battle a random one of them. `--team` takes one sheet or your own team/pool instead.
+- **Server.** Starts the arena server (`server.py`) or reuses the one on `--port`, whatever its bind.
+- **Bot.** Runs in `arena-venvs/policy` (Setup above), on macOS under `scripts/memguard.sh` (`ARENA_MEM_CAP_GB`,
+  default 10; `ARENA_MEMGUARD=0` turns it off). It compiles before it logs in (~30-60 s, peak RSS ~5.3 GB with a Bo1
+  belief checkpoint, ~3.7 GB idle). It accepts challenges from anyone, at most `--max-battles` (4) at once. Further
+  challenges stay open until a battle ends. Decisions go through the same path as `rate`: policy_runner's
+  PolicyHandler, tracker, observe, policy, legality check, random-legal fallback. Each battle's state lives on its
+  room, so concurrent battles stay separate. Challenges in another format (Bo3, M-C, ...) or with custom rules are
+  rejected. The battle timer is turned on (`--no-timer` to skip), so abandoned battles end. Actions are sampled
+  like the trainer's evaluation; `--greedy` picks the argmax.
+- **Console.** It prints the URL, each challenge and verdict, and each result with the running score against that
+  opponent and the team the bot used (one line per Pokémon, to show your opponent). Ctrl-C stops the bot and
+  forfeits unfinished battles. The server keeps running (`python -m arena.server stop`).
+- **Tally.** One JSONL row per battle in `--tally` (default `<workspace>/arena-play/tally.jsonl`, outside git):
+  `ts, room, player (ckpt:<run>/<u>), bot, opponent, side, won, tie, finished, turns, reason, team_id, decisions,
+  fallbacks, mask_mismatch, invalid, think_ms`. Battle logs go to `--log-dir` (`<workspace>/arena-play/logs`). Both
+  hold your friends' user names: they stay on this machine and are never committed.
+
+**How humans play.** Open the printed URL (`http://localhost:8791/` on this Mac). The PS server has no web client
+of its own: its index page sends the browser to Showdown's hosted web client for this server
+(`https://localhost--8791.psim.us/`, or `http://<ip>--<port>.insecure.psim.us/` for another host). That client
+runs in the browser and connects back to *your* server over a websocket, so the battles stay on your machine. The
+browser does load the client from Showdown's site, and choosing a name asks Showdown's login server (as on any
+custom server). Nothing in arena connects there, and pikapro refuses those hosts. Then:
+
+1. Pick a name: any unused name works on this `--no-security` server, registered or not.
+2. Teambuilder, new team, format `[Gen 9 Champions] VGC 2026 Reg M-D`: build or import 6 Pokémon. The server
+   validates the team when you challenge.
+3. Find the user (`--name`, default `VGCJaxBot`), Challenge, pick that format and your team, then play.
+
+To run without Showdown's hosted client at all, build pokemon-showdown-client yourself and serve it locally
+(`testclient.html?~~localhost:8791`). That is outside this repo, and it is your call whether to download it.
+
+**Limits.** On a `--no-security` server every account is unregistered, and Showdown lets unregistered users neither
+PM nor chat in battle rooms. So the bot cannot post its team or say why it rejected a challenge: both go to the
+operator's console. Bo1 only (the policy's Bo1 belief); no Open Team Sheets. Battles run one decision at a time in
+one process (~15 ms per decision with a small model plus the belief step), fine for a few humans at once.
+
+### Sharing with friends (not on this Mac)
+
+The server binds `127.0.0.1` by default: nothing off this machine can reach it. Exposing it is your decision, and
+the server is deliberately insecure (`--no-security`: anyone who reaches it can take any free name, no throttling,
+no IP checks). Share it only with people you trust, and stop it when you are done.
+
+- **Same LAN / Wi-Fi.** `python -m arena.server stop` (if it runs with the default bind), then
+  `python -m arena play --ckpt ... --bind 0.0.0.0`. It prints `http://<your LAN IP>:8791/` for friends. macOS may
+  ask whether to accept incoming connections for `node`. `--bind <one interface's IP>` limits it to that interface.
+  The bind is recorded (`ps-server/logs/arena-<port>.bind`); rating jobs reuse the running server, so stop it (or use
+  another `--port` for play) to go back to localhost-only.
+- **Over the internet: a tunnel you run yourself** (arena never opens one). Keep the default bind and point the
+  tunnel at `http://localhost:8791`:
+  - `cloudflared tunnel --url http://localhost:8791` prints an `https://<random>.trycloudflare.com` URL. Friends
+    open it and the index page sends them to `https://<random>-trycloudflare-com.psim.us/`, whose client connects
+    to the tunnel over `wss`.
+  - Tailscale: friends on your tailnet use `--bind 0.0.0.0` (or your tailnet IP) and `http://<tailnet IP>:8791/`,
+    or `tailscale serve`/`funnel` to port 8791.
+
+  Not tested here (no tunnel was opened). The websocket must pass through, which both tools do by default.
+
+From a git worktree, set `ARENA_PS_TREE` and `ARENA_VENVS` to the workspace's `ps-server` and `arena-venvs`: the
+defaults are relative to the checkout's parent.
+
+**Tests** (`tests/unit/test_arena_play.py`): challenge verdicts, the format id, checkpoint path resolution, team
+selection, the console team lines, the bind config block, URLs and the tally run by default (plus the team
+validation through node when the server tree exists). `ARENA_PLAY_E2E=1` adds one end-to-end battle on port 8793:
+the policy bot (random init) against pikapro's random bot as the challenger; it checks the tally row (finished,
+opposite result, team id, decisions, 0 fallbacks / mask mismatches).
 
 ## What remains
 
