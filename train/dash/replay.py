@@ -35,7 +35,7 @@ from vgcjax.data import ids
 
 from train.dash import dex, protocol_out as PO
 
-FORMAT_VERSION = 3
+FORMAT_VERSION = 5   # 5: switch positions from the next decision board; 4: continuation steps keep only their new records (the real env's span is the whole decision)
 PREVIEW_ORDERS = np.array(list(itertools.permutations(range(6), 4)), np.int8)   # == vgcjax.env.actions.PREVIEW_ORDERS
 NA = 29
 BOOSTS = ("atk", "def", "spa", "spd", "spe", "accuracy", "evasion")
@@ -356,19 +356,36 @@ def materialise(path: str) -> dict:
     single = {r: set() for r in range(8)}
     steps = []
     cur_board = 0
+    def board_active(j):
+        v = boards[j]["views"]["truth"]
+        out = []
+        for s in range(2):
+            act = [None, None]
+            for m in v["sides"][s]["mons"]:
+                if m["slot"] in (0, 1) and m["b"] is not None:
+                    act[m["slot"]] = s * 4 + m["b"]
+            out.append(act)
+        return out
+
+    board_ts = sorted(board_at)
     for t in range(T):
         if t in board_at:
             cur_board = board_at[t]
             _apply_volatiles(boards[cur_board], vols, single, brought)
-            v = boards[cur_board]["views"]["truth"]
-            for s in range(2):
-                act = [None, None]
-                for m in v["sides"][s]["mons"]:
-                    if m["slot"] in (0, 1) and m["b"] is not None:
-                        act[m["slot"]] = s * 4 + m["b"]
+            for s, act in enumerate(board_active(cur_board)):
                 if any(x is not None for x in act):
                     w.tr.set_active(s, act)
+        nxt = next((u for u in board_ts if u > t), None)       # the decision board this step leads to
+        w.tr.hint = board_active(board_at[nxt]) if nxt is not None else [None, None]
         recs, overflow = (PO.decode_step(z.a["ev_rec"][t], z.a["ev_n"][t]) if has_ev else ([], False))
+        if has_ev and t > 0 and not z.a["done"][t - 1]:
+            # A continuation call: the real env's records span the whole decision (vgcjax battle/step.py keeps
+            # events.step_start across CONT calls, which the belief update needs), so the step repeats the previous
+            # step's records as a prefix. Detected exactly (prefix equality; has_dec is also False on one-option
+            # turns, which start a new span), then only the records this call wrote are kept.
+            n0, n1 = int(z.a["ev_n"][t - 1]), int(z.a["ev_n"][t])
+            if 0 < n0 <= n1 <= PO_NE and np.array_equal(z.a["ev_rec"][t][:n0], z.a["ev_rec"][t - 1][:n0]):
+                recs = recs[n0:]
         start = len(protocol)
         turn_before = steps[-1]["turn"] if steps else 0
         for r in recs:

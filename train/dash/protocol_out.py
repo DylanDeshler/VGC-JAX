@@ -95,6 +95,7 @@ class Tracker:
         self.active = [[0, 1], [4, 5]]                 # leads: brought 0 / 1 (PS: the first two of the brought order)
         self.out = [set(), set()]                      # fainted refs still holding their slot
         self.last_mover = [None, None]
+        self.hint = [None, None]                       # true positions at the next decision board (replay.py)
 
     def set_active(self, side: int, refs):
         self.active[side] = list(refs)
@@ -121,8 +122,13 @@ class Tracker:
             slots = self.active[s]
             # mid-turn (U-turn, Eject Button ...): the slot of the side's last mover this step; else (a replacement
             # step after faints) the slot a fainted mon left; else an empty slot / slot a
+            # the engine's record has no position: the next decision board's true slots decide when the switched-in
+            # mon is still active there (a double replacement after faints: guessing put ~half in the wrong slot)
+            h = self.hint[s]
+            j = h.index(a) if h is not None and a in h else None
             lm = self.last_mover[s]
-            j = slots.index(lm) if lm in slots and lm not in self.out[s] else None
+            if j is None:
+                j = slots.index(lm) if lm in slots and lm not in self.out[s] else None
             if j is None:
                 j = next((i for i, r in enumerate(slots) if r is None or r in self.out[s]), 0)
             if slots[j] is not None:
