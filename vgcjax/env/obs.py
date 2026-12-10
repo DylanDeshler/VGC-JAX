@@ -44,11 +44,49 @@ class Obs:
     masks_slot: jax.Array  # bool[2, 29]
     masks_pair: jax.Array  # bool[29, 29]
     masks_preview: jax.Array  # bool[360]
+    vol: jax.Array         # i16[2, 4, NVOL]: public volatiles of each mon row (same row order as `mon`), VOL_FIELDS
 
 
 MON_FIELDS = ("present", "sheet", "slot", "hp", "hp_colour", "maxhp_known", "status", "fainted", "species", "item",
               "ability", "last_move", "active_turns", "boosts0", "boosts1", "boosts2", "boosts3", "boosts4", "boosts5",
               "boosts6", "can_mega", "is_active")
+
+
+# Public volatiles (each starts / ends with a '-start' / '-end' / '-activate' protocol line, so both players see
+# them): presence 0/1, except perishsong = the perish count PS shows ('-start|perishN'). Then the toxic stage (the
+# residual damage multiplier, public: one per shown residual) and stall (a Protect-like succeeded last turn: the
+# next one has a 1/3 chance).
+VOL_PUBLIC = ("substitute", "taunt", "encore", "disable", "confusion", "leechseed", "yawn", "saltcure", "torment",
+              "healblock", "perishsong", "partiallytrapped", "focusenergy", "attract", "curse", "syrupbomb",
+              "magnetrise", "smackdown", "aquaring", "ingrain", "charge", "flashfire", "stockpile", "mustrecharge",
+              "noretreat", "octolock", "dragoncheer", "glaiverush", "throatchop", "imprison")
+VOL_FIELDS = VOL_PUBLIC + ("tox_stage", "stall")
+NVOL = len(VOL_FIELDS)
+
+
+def _vol_index():
+    from vgcjax.data import ids
+    return [ids.CONDITIONS.index(c) - ids.VOL_BASE if c in ids.CONDITIONS else -1 for c in VOL_PUBLIC]
+
+
+def public_volatiles(m, s, b):
+    """i32[NVOL] VOL_FIELDS of mon (s, b) from the engine state."""
+    from vgcjax.data import ids
+    from vgcjax.effects import conditions as CO
+    out = []
+    for c, k in zip(VOL_PUBLIC, _vol_index()):
+        if k < 0:
+            out.append(jnp.asarray(0, I32))
+            continue
+        on = ((m.vol_bits[s, b, k // 32] >> (k % 32)) & 1).astype(I32)
+        if c == "perishsong":
+            on = on * jnp.maximum(m.vol_dur[s, b, k].astype(I32), 1)
+        out.append(on)
+    tox = (m.status[s, b] == ids.COND_TOX)
+    out.append(jnp.where(tox, m.status_state[s, b, CO.slot_of("tox", "stage")].astype(I32), 0))
+    k = ids.COND_STALL - ids.VOL_BASE
+    out.append(((m.vol_bits[s, b, k // 32] >> (k % 32)) & 1).astype(I32))
+    return jnp.stack(out)
 
 
 # PS: sim/pokemon.ts:557-563 getUpdatedDetails: the details ('|poke|', '|switch|', '|detailschange|' ...) of these
@@ -227,9 +265,9 @@ def observe(st: S.State, player, cfg, masks) -> Obs:
                                                         jnp.stack([m.hp[p, b], m.maxhp[p, b]]).astype(I32),
                                                         m.pp[p, b].astype(I32), pos[None].astype(I32)]), 0))
     own_v = jnp.stack(own_rows).astype(I16)
-    mon_rows = []
+    mon_rows, vol_rows = [], []
     for k, s in enumerate((p, o)):
-        rows = []
+        rows, vrows = [], []
         for b in range(4):
             vis = (k == 0) | vis_o[b]
             ib = b if k == 0 else ident_b[b]                 # whose identity the row shows (Illusion)
@@ -255,16 +293,20 @@ def observe(st: S.State, player, cfg, masks) -> Obs:
                                    m.boosts[s, b].astype(I32),
                                    jnp.stack([can_mega.astype(I32), m.is_active[s, b].astype(I32)])])
             rows.append(jnp.where(vis, row, 0))
-        rows = jnp.stack(rows)
+            vrows.append(jnp.where(vis & m.is_active[s, b], public_volatiles(m, s, b), 0))
+        rows, vrows = jnp.stack(rows), jnp.stack(vrows)
         if k == 1:
             # opponent: canonical order by sheet index, unrevealed last (brought / bench order is hidden)
             key = jnp.where(vis_o, sheet_app_o, 99)
-            rows = rows[jnp.argsort(key, stable=True)]
+            order = jnp.argsort(key, stable=True)
+            rows, vrows = rows[order], vrows[order]
         mon_rows.append(rows)
+        vol_rows.append(vrows)
     mon_v = jnp.stack(mon_rows).astype(I16)
+    vol_v = jnp.stack(vol_rows).astype(I16)
     return Obs(meta=meta_v, field=field_v, side=side_v, sheet=sheet_v, own=own_v, mon=mon_v,
                events=observe_events(st, p), masks_slot=masks["slot"][p], masks_pair=masks["pair_ok"][p],
-               masks_preview=masks["preview"][p])
+               masks_preview=masks["preview"][p], vol=vol_v)
 
 
 def observe_events(st: S.State, p, k: int = 16):

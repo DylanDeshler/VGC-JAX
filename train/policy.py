@@ -188,6 +188,7 @@ class Policy(nn.Module):
             Z = lambda name: nn.Dense(d, use_bias=False, kernel_init=nn.initializers.zeros, dtype=dt, name=name)  # noqa
             self.l_spd, self.l_mvd = Z("l_spd"), Z("l_mvd")
             self.l_kn_own, self.l_kn_opp, self.l_kn_mv = Z("l_kn_own"), Z("l_kn_opp"), Z("l_kn_mv")
+            self.l_vol = Z("l_vol")                                     # public volatiles per mon (obs.vol)
 
     # ---------------------------------------------------------------- encoder
     def sp_emb(self, sp):
@@ -242,6 +243,8 @@ class Policy(nn.Module):
                  + self.l_mon(jnp.concatenate([symlog(mon), mhp[..., None], mf[..., 13:20] / 6.0], -1)))
         if kn is not None:
             t_mon = t_mon + jnp.stack([self.l_kn_own(kn.own), self.l_kn_opp(kn.opp)]).astype(t_mon.dtype)
+        if self.use_knowledge:
+            t_mon = t_mon + self.l_vol(symlog(obs.vol)).astype(t_mon.dtype)
         t_mon = t_mon * present[..., None]
         ev = obs.events                                                                             # [16,8]
         age = jnp.where(ev[:, 1] > 0, meta[1].astype(jnp.float32) - ev[:, 0], 0.0)

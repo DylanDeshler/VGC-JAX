@@ -83,6 +83,7 @@ def from_ps_snapshot(snap: dict, team_sets) -> S.State:
             b = refs.by_species[s][p["set"]["species"]]
             _mon(m, s, b, p, ident[s][b]["sheet"])
             _attacked_by(m, s, b, p, refs)
+            _effect_states(m, s, b, p, refs)
             if p.get("illusion"):                 # pokemon.illusion -> Events.alias (effects/batch_forme.py)
                 st.events.alias[s * 4 + b] = refs(p["illusion"])
     meta = st.meta
@@ -191,6 +192,51 @@ def _mon(m, s, b, p, sheet):
     w("can_mega", bool(p.get("canMegaEvo")))
     w("weight_hg", p["weighthg"])
     w("previously_switched_in", p.get("previouslySwitchedIn", 0))
+
+
+def _field_value(kind, v, refs):
+    if isinstance(v, bool) or isinstance(v, (int, float)):
+        return int(v)
+    if kind == "move":
+        return _move_id(v)
+    if kind == "cond":
+        return _I["CONDITIONS"].get(_strip(v), 0)
+    if kind == "mon":
+        return refs(v)
+    return 0
+
+
+def _effect_states(m, s, b, p, refs):
+    """pokemon.volatiles -> vol_bits / vol_dur / vol_fx (declared fields of the VOL_STATEFUL volatiles) and
+    pokemon.statusState -> status_state (declared fields, presence bits | status << 8): the public volatiles observe
+    shows (env/obs.py VOL_FIELDS) and the toxic stage. Field layout: effects/conditions.py."""
+    from vgcjax.effects import registry  # noqa: F401  (declares every condition's fields)
+    from vgcjax.effects import conditions as CO
+    for name, eff in (p.get("volatiles") or {}).items():
+        c = _I["CONDITIONS"].get(name, -1)
+        if not (ids.VOL_BASE <= c < ids.VOL_END):
+            continue
+        k = c - ids.VOL_BASE
+        m.vol_bits[s, b, k // 32] |= np.uint32(1 << (k % 32))
+        m.vol_dur[s, b, k] = int(eff.get("duration") or 0)
+        fi = int(S.VOL_FIDX[k])
+        if fi >= 0:
+            pres = 0
+            for key, j, kind in CO.FIELDS.get(name, []):
+                if key in eff and eff[key] is not None:
+                    m.vol_fx[s, b, fi, j - 1] = _field_value(kind, eff[key], refs)
+                    pres |= 1 << j
+            m.vol_fx[s, b, fi, 3] = pres
+    st_ = p.get("status") or ""
+    ss = p.get("statusState") or {}
+    if st_ and st_ in _I["CONDITIONS"]:
+        pres = 0
+        for key, j, kind in CO.FIELDS.get(st_, []):
+            if key in ss and ss[key] is not None:
+                m.status_state[s, b, j] = _field_value(kind, ss[key], refs)
+                pres |= 1 << j
+        m.status_state[s, b, 0] = int(ss.get("duration") or 0)
+        m.status_state[s, b, 3] = pres | (_I["CONDITIONS"][st_] << 8)
 
 
 def _attacked_by(m, s, b, p, refs):

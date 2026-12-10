@@ -253,3 +253,18 @@ def test_client_belief_matches_training_reference():
                 np.testing.assert_allclose(np.asarray(bn.sp), ref[key + "/sp"], atol=1e-5, err_msg=key)
                 n += 1
     assert n > 30
+
+
+def test_public_volatiles_list_and_fixture_coverage():
+    """The tracker's volatile list is observe's, and the fixture's reference observations exercise the volatile block
+    (the exact tracker == engine match above then covers it)."""
+    from arena.policy import tracker as T
+    from vgcjax.env import obs as O
+    assert T.VOL_PUBLIC == O.VOL_PUBLIC
+    from vgcjax.effects import registry  # noqa: F401
+    from vgcjax.effects import conditions as CO
+    assert T.TOX_STAGE_SLOT == CO.slot_of("tox", "stage")
+    ref = np.load(os.path.join(FX, "ref_obs.npz"))
+    vol = np.stack([ref[k] for k in ref.files if k.endswith("/vol")])
+    seen = {O.VOL_FIELDS[c] for c in range(O.NVOL) if (vol[..., c] > 0).any()}
+    assert {"stall", "tox_stage"} <= seen and len(seen) >= 5, seen

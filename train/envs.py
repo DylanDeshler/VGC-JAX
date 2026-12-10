@@ -40,7 +40,7 @@ from vgcjax.battle import state as S
 from vgcjax.env import actions as A
 from vgcjax.env.api import StepOut
 from vgcjax.env.autoreset import AutoResetEnv, EnvState, EpisodeStats
-from vgcjax.env.obs import Obs, apparent_species
+from vgcjax.env.obs import NVOL, Obs, apparent_species
 
 from train import belief_obs as BO
 from train import teams as TM
@@ -414,7 +414,8 @@ class MockEnv:
         ev = ev.at[:, 2].set(conv(ev[:, 2])).at[:, 3].set(conv(ev[:, 3]))
         ev = jnp.where(ev[:, 1:2] == EV.EV_NONE, 0, ev).astype(I16)
         ob = Obs(meta=meta, field=field, side=side.astype(I16), sheet=sheet, own=own, mon=mon, events=ev,
-                 masks_slot=mk["slot"][p], masks_pair=mk["pair_ok"][p], masks_preview=mk["preview"][p])
+                 masks_slot=mk["slot"][p], masks_pair=mk["pair_ok"][p], masks_preview=mk["preview"][p],
+                 vol=jnp.zeros((2, 4, NVOL), I16))
         if self.pri is None:
             return ob
         return BO.BObs(obs=ob, bel=BO.prior_obs(self.pri, apparent_species(t.species[o].astype(I32))))

@@ -59,7 +59,9 @@ def knowledge_of(o, belief, opp_player, player):
     from vgcjax.env.obs import Obs
     if _KN_FN is None:
         _KN_FN = jax.jit(KN.knowledge)
-    ob = Obs(**{k: jnp.asarray(o[k]) for k in Obs.__dataclass_fields__})
+    from vgcjax.env.obs import NVOL
+    ob = Obs(**{k: jnp.asarray(o[k]) if k in o else jnp.zeros((2, 4, NVOL), jnp.int16)   # old replays: no vol
+                for k in Obs.__dataclass_fields__})
     bl = None if belief is None else BO.BeliefObs(**{k: jnp.asarray(v) for k, v in belief.items()})
     kn = jax.device_get(_KN_FN(ob, bl))
     mon = o["mon"]

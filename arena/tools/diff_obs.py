@@ -38,13 +38,13 @@ EVENTS = ["t", "kind", "actor", "target", "move", "v1", "v2", "flags"]
 
 
 def col_names(field):
-    from vgcjax.env.obs import MON_FIELDS
+    from vgcjax.env.obs import MON_FIELDS, VOL_FIELDS
     from vgcjax.data import ids
     side = ["left", "fainted", "mega_used"] + list(ids.CONDITIONS[ids.SIDE_BASE:ids.SIDE_END])
     fld = ["weather", "weather_turns", "terrain", "terrain_turns"] + \
         [f"pw_{c}" for c in ids.CONDITIONS[ids.PW_BASE:ids.PW_END]] + [f"pw_{c}_turns" for c in ids.CONDITIONS[ids.PW_BASE:ids.PW_END]]
     return {"meta": META, "sheet": SHEET, "own": OWN, "mon": list(MON_FIELDS), "events": EVENTS, "side": side,
-            "field": fld}.get(field)
+            "field": fld, "vol": list(VOL_FIELDS)}.get(field)
 
 
 class Engine:

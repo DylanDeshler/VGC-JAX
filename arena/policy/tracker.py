@@ -47,6 +47,20 @@ EXTENDER = {"sunnyday": "heatrock", "raindance": "damprock", "sandstorm": "smoot
             "reflect": "lightclay", "lightscreen": "lightclay", "auroraveil": "lightclay",
             "electricterrain": "terrainextender", "grassyterrain": "terrainextender",
             "psychicterrain": "terrainextender", "mistyterrain": "terrainextender"}
+# public volatiles observe shows (== vgcjax/env/obs.py VOL_PUBLIC; tests/unit/test_arena_policy.py checks)
+VOL_PUBLIC = ("substitute", "taunt", "encore", "disable", "confusion", "leechseed", "yawn", "saltcure", "torment",
+              "healblock", "perishsong", "partiallytrapped", "focusenergy", "attract", "curse", "syrupbomb",
+              "magnetrise", "smackdown", "aquaring", "ingrain", "charge", "flashfire", "stockpile", "mustrecharge",
+              "noretreat", "octolock", "dragoncheer", "glaiverush", "throatchop", "imprison")
+VOL_SET = frozenset(VOL_PUBLIC)
+TOX_STAGE_SLOT = 1          # status_state slot of tox 'stage' (effects/statuses.py CO.fields; slot 0 = duration)
+# moves that run the StallMove check (PS data/moves.ts: addVolatile('stall') on success) and the -singleturn effect
+# names their success shows
+STALL_MOVES = frozenset(("protect", "detect", "endure", "kingsshield", "spikyshield", "banefulbunker", "silktrap",
+                         "burningbulwark", "obstruct", "maxguard", "quickguard", "wideguard"))
+STALL_SHOWN = frozenset(("protect", "endure", "maxguard", "quickguard", "wideguard"))
+TRAP_MOVES = frozenset(("bind", "wrap", "firespin", "whirlpool", "sandtomb", "clamp", "infestation", "magmastorm",
+                        "snaptrap", "thundercage"))
 WEATHER_ALIAS = {"snow": "snowscape", "sunnyday": "sunnyday", "raindance": "raindance", "sandstorm": "sandstorm"}
 
 
@@ -136,9 +150,9 @@ class Mon:
     __slots__ = ("sheet", "species", "hp", "maxhp", "status", "fainted", "item", "ability", "last_move",
                  "active_turns", "boosts", "can_mega", "is_active", "stats", "sp", "pp", "switched_in", "name",
                  "base_ability", "last_item", "types", "added_type", "transformed", "species_before",
-                 "pp_before")
+                 "pp_before", "vol", "tox_stage", "stall_left")
     BATTLE = ("hp", "maxhp", "status", "fainted", "last_move", "active_turns", "boosts", "is_active", "switched_in",
-              "added_type", "transformed")       # what a disguised Zoroark carries over to its own row at '|replace|'
+              "added_type", "transformed", "vol", "tox_stage", "stall_left")       # what a disguised Zoroark carries over to its own row at '|replace|'
 
     def __init__(self, sheet: int, name: str):
         self.sheet, self.name = sheet, name
@@ -163,12 +177,15 @@ class Mon:
         self.transformed = False
         self.species_before = 0
         self.pp_before = [0] * 4
+        self.vol = {}                 # public volatiles (vgcjax/env/obs.py VOL_PUBLIC id -> value; perishsong: count)
+        self.tox_stage = 0            # toxic residual stage (one per shown residual, 0 at each switch-in)
+        self.stall_left = 0           # the 'stall' volatile's duration (2 on a successful Protect-like)
 
     def copy(self) -> "Mon":
         m = Mon(self.sheet, self.name)
         for k in self.__slots__:
             v = getattr(self, k)
-            setattr(m, k, list(v) if isinstance(v, list) else v)
+            setattr(m, k, list(v) if isinstance(v, list) else dict(v) if isinstance(v, dict) else v)
         return m
 
 
@@ -556,6 +573,9 @@ class Tracker:
     def _clear_volatile(self, mon: Mon):
         mon.boosts = [0] * 7
         mon.last_move = 0
+        mon.vol = {}
+        mon.stall_left = 0
+        mon.tox_stage = 0
         if mon.transformed:                              # Transform ends with the switch-out / faint
             mon.transformed = False
             mon.species, mon.pp = mon.species_before, list(mon.pp_before)
@@ -618,6 +638,12 @@ class Tracker:
             if mon is not None:
                 self._hp_from(self._side_of(parts[1]), mon, parts[2])
                 self._status_from(mon, parts[2])
+                frm = next((x for x in tags if x.startswith("[from]")), "")
+                # tox residual (PS conditions.ts tox onResidual: stage++ then damage; Poison Heal heals instead)
+                if mon.status == I.conds.get("tox", -1) and (
+                        (typ == "-damage" and frm == "[from] psn")
+                        or (typ == "-heal" and P.to_id(frm[6:]) in ("abilitypoisonheal", "poisonheal"))):
+                    mon.tox_stage = min(mon.tox_stage + 1, 15)
         elif typ == "faint":
             s = self._side_of(parts[1])
             mon = self._mon(parts[1])
@@ -631,6 +657,7 @@ class Tracker:
             mon = self._mon(parts[1])
             if mon is not None:
                 mon.status = I.conds.get(parts[2], 0)
+                mon.tox_stage = 0
         elif typ == "-curestatus":
             mon = self._mon(parts[1])
             if mon is not None:
@@ -706,6 +733,8 @@ class Tracker:
         elif typ == "move":
             r = self.state_ref(parts[1])
             self.last_mover = r
+            if r >= 0 and P.to_id(parts[2]) in STALL_MOVES:
+                self.mons[r // 4][r % 4].stall_left = 0
             frm = next((x for x in tags if x.startswith("[from]")), "")
             if r >= 0 and (not frm or "lockedmove" in frm):
                 mon = self.mons[r // 4][r % 4]
@@ -715,7 +744,15 @@ class Tracker:
                     j = list(self.team["moves"][self.p, mon.sheet]).index(mid)
                     mon.pp[j] = max(0, mon.pp[j] - 1 - self._pressure(parts, tags))
         elif typ == "cant":
-            pass
+            mon = self._mon(parts[1])
+            if mon is not None and len(parts) > 2 and P.to_id(parts[2]) == "recharge":
+                mon.vol.pop(I.conds["mustrecharge"], None)
+        elif typ == "-mustrecharge":
+            mon = self._mon(parts[1])
+            if mon is not None:
+                mon.vol[I.conds["mustrecharge"]] = 1
+        elif typ in ("-start", "-end", "-activate"):
+            self._on_volatile(typ, parts, tags)
         elif typ == "-ability" and len(parts) > 2 and P.to_id(parts[2]) == "pressure":
             r = self.ref_of(parts[1])
             if r >= 0:
@@ -756,6 +793,11 @@ class Tracker:
                 self.side_cond[s][c] = 0
                 self._set_source((s, c), tags)
         elif typ == "-singleturn":
+            k, name = P.from_effect(parts[2])
+            if name in STALL_SHOWN:                     # the user of a successful Protect-like gets 'stall' (dur 2)
+                mon = self._mon(parts[1])
+                if mon is not None:
+                    mon.stall_left = 2
             # Wide Guard / Quick Guard (/ Crafty Shield, Mat Block) are one-turn side conditions shown by '-singleturn'
             k, name = P.from_effect(parts[2])
             c = I.conds.get(name, 0)
@@ -789,6 +831,9 @@ class Tracker:
                     self.side_cond[s][c] += 1
                     if c in self._single_turn and self.side_cond[s][c] >= max(int(I.cond_duration[c]), 1):
                         self.side_cond[s].pop(c)                         # ends silently
+            for s in range(2):
+                for mon in self.mons[s]:
+                    mon.stall_left = max(mon.stall_left - 1, 0)
         elif typ == "turn":
             self.turn = int(parts[1])
             for s in range(2):
@@ -797,6 +842,34 @@ class Tracker:
                     if mon is not None and not mon.fainted:
                         mon.active_turns += 1
             self.last_mover = -1
+
+    def _on_volatile(self, typ, parts, tags):
+        """Public volatiles (vgcjax/env/obs.py VOL_PUBLIC) from '-start' / '-end' lines; partial trapping starts with
+        '-activate|mon|move: Wrap' and ends with '-end|mon|Wrap|[partiallytrapped]'."""
+        I = self._I
+        mon = self._mon(parts[1]) if len(parts) > 1 else None
+        if mon is None or len(parts) < 3:
+            return
+        k, name = P.from_effect(parts[2])
+        if typ == "-activate":
+            if name in TRAP_MOVES:
+                mon.vol[I.conds["partiallytrapped"]] = 1
+            return
+        if "[partiallytrapped]" in tags:
+            name = "partiallytrapped"
+        if typ == "-start":
+            if name.startswith("perish") and name[6:].isdigit():
+                mon.vol[I.conds["perishsong"]] = int(name[6:])
+                return
+            if name.startswith("stockpile") and name[9:].isdigit():
+                name = "stockpile"
+            if name in VOL_SET:
+                mon.vol[I.conds[name]] = 1
+        else:
+            if name.startswith("perish"):
+                name = "perishsong"
+            if name in VOL_SET:
+                mon.vol.pop(I.conds[name], None)
 
     def _cond_kind(self, c: int) -> str:
         ids = self._I.ids
@@ -971,6 +1044,18 @@ class Tracker:
                 m.pp[s, b] = mon.pp
                 m.move_ids[s, b] = self.team["moves"][s, mon.sheet]
                 m.previously_switched_in[s, b] = min(mon.switched_in, 127)
+                vb = [0] * m.vol_bits.shape[-1]
+                vol = dict(mon.vol)
+                if mon.stall_left > 0:
+                    vol[self._I.conds["stall"]] = 1
+                for c, v in vol.items():
+                    kk = c - self._I.ids.VOL_BASE
+                    vb[kk // 32] |= 1 << (kk % 32)
+                    if c == self._I.conds["perishsong"]:
+                        m.vol_dur[s, b, kk] = v
+                m.vol_bits[s, b] = np.asarray(vb, np.uint64).astype(np.uint32)
+                if mon.tox_stage:
+                    m.status_state[s, b, TOX_STAGE_SLOT] = mon.tox_stage
             sd.active[s] = [-1 if k in self.shadow[s] else b for k, b in enumerate(self.active[s])]
             sd.ps_order[s] = self.ps_order[s]
             sd.pokemon_left[s] = self.pokemon_left[s]
