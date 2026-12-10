@@ -621,17 +621,23 @@ class Trainer:
             metrics["belief/off_prior"] = jnp.mean(bel.flags[..., 0])
             metrics["belief/overflow"] = jnp.mean(bel.flags[..., 1])
             metrics["belief/nonfinite"] = jnp.mean(bel.flags[..., 2])
-        # action statistics (all decisions of the trainable seats)
+        # action statistics (all decisions of the trainable seats). A slot whose only legal action is pass (empty /
+        # fainted / commanding slot, or the slot that stays in during a switch phase: battle/requests.py) is a forced
+        # pass, counted on its own; the move / mega / switch / ally_target mix is over the slots with a real choice.
         act = traj["action"]
         prev = traj["obs"].meta[..., 0] == 0
-        sa = act // P.NA
-        sb = act % P.NA
         dm = traj["mask"] & ~prev
-        nd = jnp.maximum(dm.sum(), 1)
+        ms = traj["obs"].masks_slot                                         # [T, B, 2 seats, 2 slots, NA]
+        forced = ms[..., 28] & (ms.sum(-1) == 1)
+        slots = jnp.stack([act // P.NA, act % P.NA], -1)                    # [T, B, 2, 2]
+        dms = dm[..., None]
+        free = dms & ~forced
+        nf = jnp.maximum(free.sum(), 1)
+        metrics["act/forced_pass"] = (dms & forced).sum() / jnp.maximum(dms.sum(), 1)
         for name, f in (("move", lambda s: s < 24), ("mega", lambda s: (s < 24) & (s % 2 == 1)),
                         ("switch", lambda s: (s >= 24) & (s < 28)), ("pass", lambda s: s == 28),
                         ("ally_target", lambda s: (s < 24) & ((s % 6) // 2 == 2))):
-            metrics[f"act/{name}"] = ((f(sa) & dm).sum() + (f(sb) & dm).sum()) / (2 * nd)   # fraction of slot actions
+            metrics[f"act/{name}"] = (f(slots) & free).sum() / nf             # fraction of chosen slot actions
         return ts, carry, metrics
 
     # ------------------------------------------------------------------ evaluation

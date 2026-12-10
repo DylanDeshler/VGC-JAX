@@ -194,8 +194,9 @@ export async function render(ctx) {
   const ser = tokens().series;
   main.innerHTML = pageHead(run, 'Training-battle statistics of the learner seat (vs the current policy and hall-of-fame snapshots), one value per log line. Dotted verticals: evaluations.');
   const a = section(main, 'Actions', 'bh-act');
-  stackPanel(a, { title: 'slot-action mix (share of trainable battle decisions)', rows: m, x, ctx,
-    layers: [{ key: 'act/move', name: 'move', color: ser[0] }, { key: 'act/switch', name: 'switch', color: ser[1] }, { key: 'act/pass', name: 'pass', color: ser[4] }] });
+  stackPanel(a, { title: 'slot-action mix (slots with a real choice; runs before 2026-12-10 include forced passes)', rows: m, x, ctx,
+    layers: [{ key: 'act/move', name: 'move', color: ser[0] }, { key: 'act/switch', name: 'switch', color: ser[1] }, { key: 'act/pass', name: 'pass (chosen)', color: ser[4] }] });
+  metricPanel(a, { title: 'forced pass: share of slots whose only legal action is pass (empty / fainted slot, the slot staying in during a switch)', specs: [{ key: 'act/forced_pass', color }], rows: m, x, ctx });
   metricPanel(a, { title: 'mega: share of slot actions', specs: [{ key: 'act/mega', color }], rows: m, x, ctx });
   metricPanel(a, { title: 'ally-targeted moves: share of slot actions', specs: [{ key: 'act/ally_target', color }], rows: m, x, ctx });
   metricPanel(a, { title: 'battles with a mega evolution', rows: m, x, ctx, yMin: 0,
