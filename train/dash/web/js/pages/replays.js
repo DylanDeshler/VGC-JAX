@@ -159,7 +159,8 @@ function itemAbil(m, omni) {
     if (omni) return nm ? `<span class="${known ? '' : 'hidden-truth'}" title="${known ? 'revealed to the opponent' : 'hidden from the opponent (truth)'}">${esc(nm)}</span>` : '<span class="muted">none</span>';
     return nm ? esc(nm) : '<span class="muted" title="not revealed">?</span>';
   };
-  return `<div class="ia small"><span class="lbl">item</span> ${part('item', m.item, m.item_known)} · <span class="lbl">ability</span> ${part('ability', m.ability, m.ability_known)}</div>`;
+  const ty = (m.types || []).map((t) => `<span class="type-badge t-${esc(t.toLowerCase())}">${esc(t)}</span>`).join('');
+  return `<div class="ia small">${ty ? `${ty} · ` : ''}<span class="lbl">item</span> ${part('item', m.item, m.item_known)} · <span class="lbl">ability</span> ${part('ability', m.ability, m.ability_known)}</div>`;
 }
 
 // hl: {src, tgt, delta} of the current frame (replay_model narrate): the acting mon and its targets are outlined, the
@@ -276,12 +277,31 @@ function renderDecision(el) {
       } else {
         body = `<h3>Slot A (top 8)</h3>${bars(d.slot_a, d.chosen.a)}
           <h3>Slot B given the chosen A</h3>${bars(d.slot_b, d.chosen.b)}
-          <h3>Joint top 5 <span class="muted small">(over the 3 most likely A)</span></h3>${bars(d.joint, d.chosen, 'joint')}`;
+          <h3>Joint top 5 <span class="muted small">(over the 3 most likely A)</span></h3>${bars(d.joint, d.chosen, 'joint')}
+          ${knowledgeHtml(d.knowledge)}`;
       }
       el.innerHTML = toggle + synth + head + body;
     }
   }
   el.querySelectorAll('.seg button').forEach((x) => x.addEventListener('click', () => { S.seatTab = x.dataset.seat; renderTab(); }));
+}
+
+// The policy's game-knowledge inputs at this decision (train/knowledge.py, from the observation + belief): expected
+// damage as % of the target's current HP, KO chance and who moves first, per own move and foe; foes' threats into
+// each own mon.
+function knowledgeHtml(kn) {
+  if (!kn) return '';
+  const pc = (x) => (x == null ? '–' : `${Math.round(100 * x)}%`);
+  const cell = (v) => v.immune ? '<td class="muted">immune</td>'
+    : `<td>${v.dmg}%${v.ko > 0.005 ? ` <b class="${v.ko > 0.5 ? 'bad-ink' : ''}">KO ${pc(v.ko)}</b>` : ''} <span class="muted">${v.first >= 0.5 ? 'first' : 'second'}</span></td>`;
+  const mv = (kn.moves || []).map((sl) => {
+    const foes = sl.moves[0]?.vs.map((v) => v.target) || [];
+    return `<table class="data kn"><tr><th>${esc(spName(sl.mon))}</th>${foes.map((f) => `<th>→ ${esc(spName(f))}</th>`).join('')}</tr>
+      ${sl.moves.map((m) => `<tr><td>${esc(moveName(m.move))}</td>${m.vs.map(cell).join('')}</tr>`).join('')}</table>`;
+  }).join('');
+  const th = (kn.threats || []).length ? `<table class="data kn"><tr><th>threat into</th>${(kn.threats[0].vs || []).map((v) => `<th>${esc(spName(v.foe))}</th>`).join('')}</tr>
+    ${kn.threats.map((r) => `<tr><td>${esc(spName(r.mon))}${r.active ? '' : ' <span class="muted">(bench)</span>'}</td>${r.vs.map((v) => `<td>${v.dmg}%${v.ko > 0.005 ? ` <b class="${v.ko > 0.5 ? 'bad-ink' : ''}">KO ${pc(v.ko)}</b>` : ''} <span class="muted">${v.faster >= 0.5 ? 'faster' : 'slower'}</span></td>`).join('')}</tr>`).join('')}</table>` : '';
+  return `<h3>What the policy is told <span class="muted small">(expected damage % of current HP, KO chance, speed; opponent from the belief)</span></h3>${mv}${th}`;
 }
 
 function renderBelief(el) {
@@ -304,6 +324,8 @@ function renderBelief(el) {
       <tr><td>true</td>${sl.sp_true.map((v) => `<td>${v}</td>`).join('')}</tr></table>`;
     return `<div class="bslot"><div class="small"><b>${esc(spName(sl.species))}</b> · posterior on the true skeleton <b>${fmtNum(100 * (sl.p_true || 0), 3)}%</b>
       ${sl.flags?.[0] ? '<span class="lv-amber">⚠︎ off-prior</span>' : ''}</div>
+      ${(sl.types || []).map((t) => `<span class="type-badge t-${esc(t.toLowerCase())}">${esc(t)}</span>`).join('')}
+      ${sl.marg ? `<div class="small marg">${['item', 'ability', 'nature'].map((f) => `<span class="lbl">${f}</span> ${(sl.marg[f] || []).map((x) => `${esc(f === 'item' ? (itemName(x.v) || 'none') : f === 'ability' ? abilName(x.v) : title1(x.v))} ${Math.round(100 * x.p)}%`).join(', ')}`).join(' · ')}<br><span class="lbl">moves</span> ${(sl.marg.moves || []).map((x) => `${esc(moveName(x.v))} ${Math.round(100 * x.p)}%`).join(', ')}</div>` : ''}
       ${bars(sk, sk.findIndex((x) => x.match) >= 0 ? sk.find((x) => x.match).a : null)}
       <div class="small muted">truth: ${esc(itemName(sl.truth.item) || '–')} · ${esc(abilName(sl.truth.ability))} · ${esc(title1(sl.truth.nature))} · ${sl.truth.moves.map(moveName).map(esc).join(', ')}</div>${sp}</div>`;
   };

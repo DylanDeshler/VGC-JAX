@@ -168,6 +168,13 @@ def test_materialise(mock_capture):
         assert mv and all(d["slot_a"] and abs(sum(x["p"] for x in d["slot_a"])) <= 1.0001 for d in mv)
         assert all(d["chosen"]["label"] for d in decs)
         assert b["beliefs"] and len(b["beliefs"][0]["slots"]) == 6
+        # the policy's knowledge inputs per move decision, types on the boards, belief marginals
+        assert all("knowledge" in d and "knowledge_error" not in d for d in mv), [d.get("knowledge_error") for d in mv]
+        assert any(m["vs"] for d in mv for sl in d["knowledge"]["moves"] for m in sl["moves"])
+        assert all(m.get("types") for bd in b["boards"][1:] for m in bd["views"]["truth"]["sides"][0]["mons"]
+                   if m["species"])
+        sl = b["beliefs"][-1]["slots"][0]
+        assert sl["marg"]["item"] and abs(sum(x["p"] for x in sl["marg"]["moves"][:4])) > 0
 
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="node not installed")

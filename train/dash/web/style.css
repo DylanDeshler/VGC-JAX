@@ -300,3 +300,13 @@ table.data.sp td, table.data.sp th { padding: 1px 5px; text-align: right; border
 .legend .sw.raw { width: 20px; border-top-width: 1px; opacity: var(--raw-alpha); }
 .legend .sw.ema { width: 20px; border-top-width: 3px; }
 .legend .keysep { display: inline-flex; gap: 4px 14px; padding-left: 14px; border-left: 1px solid var(--grid); }
+
+/* type badges (replay mon cards, belief) and the knowledge table */
+.type-badge { display: inline-block; padding: 0 5px; margin-right: 3px; border-radius: 3px; font-size: 10px; line-height: 15px; color: #fff; background: #888; }
+.t-normal { background: #9fa19f; } .t-fire { background: #e62829; } .t-water { background: #2980ef; } .t-electric { background: #c9a700; }
+.t-grass { background: #3fa129; } .t-ice { background: #3dcef3; } .t-fighting { background: #ff8000; } .t-poison { background: #9141cb; }
+.t-ground { background: #915121; } .t-flying { background: #81b9ef; } .t-psychic { background: #ef4179; } .t-bug { background: #91a119; }
+.t-rock { background: #afa981; } .t-ghost { background: #704170; } .t-dragon { background: #5060e1; } .t-dark { background: #624d4e; }
+.t-steel { background: #60a1b8; } .t-fairy { background: #ef70ef; }
+table.kn td, table.kn th { font-size: 11px; padding: 2px 6px; white-space: nowrap; }
+.marg { margin: 3px 0; }

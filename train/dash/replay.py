@@ -34,6 +34,62 @@ import numpy as np
 from vgcjax.data import ids
 from vgcjax.env.obs import MEGA_ABILITY
 
+TYPE_NAMES = {v: k[5:].title() for k, v in vars(ids).items() if k.startswith("TYPE_") and isinstance(v, int)}
+
+
+def species_types(sp_id: int) -> list[str]:
+    """The species' types (public: from the species / forme alone)."""
+    from train import knowledge as KN
+    t = KN._T["species_types"][int(sp_id)] if 0 < int(sp_id) < KN.N_SPECIES else []
+    return [TYPE_NAMES.get(int(x), "") for x in t if int(x) > 0]
+
+
+_KN_FN = None
+
+
+def knowledge_of(o, belief, opp_player, player):
+    """The policy's game-knowledge features (train/knowledge.py) at this decision, readable: for each own active
+    slot and move, the expected damage (% of the target's current HP), P(KO) and P(moving first) against each foe
+    slot; for each own brought mon, each foe active's best expected damage into it, P(KO) and P(foe faster)."""
+    global _KN_FN
+    import jax
+    import jax.numpy as jnp
+    from train import belief_obs as BO
+    from train import knowledge as KN
+    from vgcjax.env.obs import Obs
+    if _KN_FN is None:
+        _KN_FN = jax.jit(KN.knowledge)
+    ob = Obs(**{k: jnp.asarray(o[k]) for k in Obs.__dataclass_fields__})
+    bl = None if belief is None else BO.BeliefObs(**{k: jnp.asarray(v) for k, v in belief.items()})
+    kn = jax.device_get(_KN_FN(ob, bl))
+    mon = o["mon"]
+    sp = lambda k, b: _name(ids.SPECIES, mon[k][b][8])          # noqa: E731
+    foes = {int(mon[1][b][2]): sp(1, b) for b in range(4) if mon[1][b][0] > 0 and mon[1][b][2] >= 0}
+    pct = lambda x: round(float(x) * 100.0)                     # noqa: E731
+    moves = []
+    for k in range(2):
+        sh = _active_sheet(o, k)
+        if sh is None:
+            continue
+        mv = []
+        for j in range(4):
+            mid = int(o["sheet"][0][sh][5 + j])
+            if mid <= 0:
+                continue
+            vs = [dict(target=foes[t], dmg=pct(kn.move[k, j, t, 0]), ko=_f(kn.move[k, j, t, 1], 2),
+                       immune=bool(kn.move[k, j, t, 2] > 0.5), first=_f(kn.move[k, j, t, 3], 2))
+                  for t in range(2) if t in foes]
+            mv.append(dict(move=_name(ids.MOVES, mid), vs=vs))
+        moves.append(dict(slot=k, mon=_name(ids.SPECIES, o["sheet"][0][sh][0]), moves=mv))
+    threats = []
+    for b in range(4):
+        if mon[0][b][0] <= 0:
+            continue
+        fr = [dict(foe=foes[t], dmg=pct(kn.own[b, 3 * t]), ko=_f(kn.own[b, 3 * t + 1], 2),
+                   faster=_f(kn.own[b, 3 * t + 2], 2)) for t in range(2) if t in foes]
+        threats.append(dict(mon=sp(0, b), active=bool(mon[0][b][2] >= 0), hp_pct=None, vs=fr))
+    return dict(moves=moves, threats=threats)
+
 from train.dash import dex, protocol_out as PO
 
 FORMAT_VERSION = 6   # 6: team-preview boards name the brought mons (were blank placeholder rows: no sprites for the leads); 5: switch positions from the next decision board; 4: continuation steps keep only their new records (the real env's span is the whole decision)
@@ -125,6 +181,7 @@ def _mon(r, own: bool, b=None):
                 hp_pct=pct, hp=hp if own else None, maxhp=maxhp if own else None, status=_cond(r[M_STATUS]),
                 fainted=bool(r[M_FAINT]), boosts=boosts, item=_name(ids.ITEMS, r[M_ITEM]),
                 ability=_name(ids.ABILITIES, r[M_ABILITY]), can_mega=bool(r[M_CANMEGA]),
+                types=species_types(r[M_SPECIES]),
                 last_move=_name(ids.MOVES, r[M_LAST]), active=bool(r[M_ACTIVE]) or int(r[M_SLOT]) >= 0)
 
 
@@ -278,7 +335,22 @@ def belief_of(bel, d, s, truth_team, k_top=3):
             if k in order[:k_top] and p[i, k] > 0:
                 sk.append(dict(p=_f(p[i, k]), item=it, ability=ab, nature=na, moves=mv, match=match, k=int(k)))
         sk.sort(key=lambda x: -x["p"])
-        slots.append(dict(sheet=i, species=tr["species"], top=sk, p_true=_f(p_true),
+        marg = {}
+        for f, names, conv in (("item", ids.ITEMS, None), ("ability", ids.ABILITIES, None), ("nature", None, _nature)):
+            acc = {}
+            for k in range(p.shape[1]):
+                v = bel[f][d, s, i, k]
+                nm = conv(v) if conv else _name(names, v)
+                acc[nm] = acc.get(nm, 0.0) + float(p[i, k])
+            marg[f] = [dict(v=n, p=_f(q, 3)) for n, q in sorted(acc.items(), key=lambda x: -x[1])[:3] if q > 0.005]
+        acc = {}
+        for k in range(p.shape[1]):
+            for m in set(int(x) for x in bel["moves"][d, s, i, k] if x > 0):
+                acc[_name(ids.MOVES, m)] = acc.get(_name(ids.MOVES, m), 0.0) + float(p[i, k])
+        marg["moves"] = [dict(v=n, p=_f(q, 3)) for n, q in sorted(acc.items(), key=lambda x: -x[1])[:6] if q > 0.005]
+        slots.append(dict(sheet=i, species=tr["species"], top=sk, p_true=_f(p_true), marg=marg,
+                          types=species_types(ids.SPECIES.index(tr["species"])) if tr["species"] in ids.SPECIES
+                          else [],
                           truth=dict(item=tr["item"], ability=tr["ability"], nature=tr["nature"], moves=tmoves),
                           sp_mean=[_f(x * 32, 2) for x in bel["sp_mean"][d, s, i]],
                           sp_std=[_f(x * 16, 2) for x in bel["sp_std"][d, s, i]], sp_true=tr["sp"],
@@ -342,6 +414,12 @@ def materialise(path: str) -> dict:
                 continue
             o = _slice(obs, j, s)
             dd = decision_of(it, j, o, s, players[s], players[1 - s], action[t, s])
+            if dd["kind"] == "move":
+                try:
+                    bj = {k[4:]: v[j, s] for k, v in obs.items() if k.startswith("bel/")} or None
+                    dd["knowledge"] = knowledge_of(o, bj, players[1 - s], players[s])
+                except Exception as e:                  # a feature view must never break the replay
+                    dd["knowledge_error"] = repr(e)[:200]
             dd["t"] = int(t)
             v = dd["value"]
             dd["value_delta"] = _f(v - last_v[s]) if v is not None and s in last_v else None
