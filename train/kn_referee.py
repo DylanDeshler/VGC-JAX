@@ -35,6 +35,9 @@ from train import knowledge as KN
 from vgcjax.data import ids
 
 I32, F32 = jnp.int32, jnp.float32
+_id = lambda tab, n: tab.index(n) if n in tab else -1                              # noqa: E731
+_MV_GRASSYGLIDE = _id(ids.MOVES, "grassyglide")
+_AB_ARMORTAIL, _AB_QUEENLY, _AB_ILLUSION = (_id(ids.ABILITIES, n) for n in ("armortail", "queenlymajesty", "illusion"))
 
 
 def true_belief(st, p):
@@ -93,9 +96,21 @@ def engine_calcs(st, p, cfg, dex):
         # has no flag for them, so these pairs are counted apart (and kept out of the damage / immunity scores)
         ab_t = m.ability[so, bt].astype(I32)
         absorb = jnp.asarray(KN.AB_IMMUNE_TYPE)[jnp.clip(ab_t, 0, KN.N_AB - 1)] == P["mtype"].astype(I32)
+        ab_absorb = absorb
+        # priority blocks, also before getDamage (PS: Psychic Terrain onTryHit for a grounded target; Armor Tail /
+        # Queenly Majesty onFoeTryMove for the holder's side): the calc reads them as immune, the damage path cannot
+        terrain = st.field.terrain.astype(I32)
+        prio = (jnp.asarray(KN._T["move_priority"], I32)[jnp.clip(mv, 0, KN.N_MOVES - 1)] > 0) | (
+            (mv == _MV_GRASSYGLIDE) & (terrain == ids.COND_GRASSYTERRAIN))
+        side_ab = jnp.stack([m.ability[so, jnp.clip(act[so, q], 0, 3)].astype(I32) for q in range(2)])
+        side_alive = jnp.stack([alive(so, q) for q in range(2)])
+        guard = jnp.any(side_alive & ((side_ab == _AB_ARMORTAIL) | (side_ab == _AB_QUEENLY)))
+        block = prio & (guard | ((terrain == ids.COND_PSYCHICTERRAIN) & P["grounded"]))
+        # Illusion: the observer sees the disguise's species and types (hidden information, not a calc error)
+        absorb = absorb | block | (ab_t == _AB_ILLUSION)
         d = jnp.where(imm | fail, 0.0, dmg.astype(F32))
         return jnp.stack([jnp.clip(d.mean() / hp, 0.0, 2.0), jnp.mean(d >= hp), imm.astype(F32), valid.astype(F32),
-                          fail.astype(F32), absorb.astype(F32)])
+                          fail.astype(F32), absorb.astype(F32), ab_absorb.astype(F32)])
     n_alive_arr = jnp.stack(n_alive)
     S, I, J, K = [], [], [], []
     for side in (0, 1):                        # 0: observer's moves out, 1: the foe's moves in
@@ -105,9 +120,9 @@ def engine_calcs(st, p, cfg, dex):
                     S.append(side), I.append(i), J.append(j), K.append(k)
     S, I, J, K = (jnp.asarray(x, I32) for x in (S, I, J, K))
     side = jnp.where(S == 0, p, o)
-    r = jax.vmap(one)(side, I, J, K)                                               # [32, 6]
-    out = r[:16].reshape(2, 4, 2, 6)
-    inn = r[16:].reshape(2, 4, 2, 6)                                               # [foe slot i, move j, my slot k]
+    r = jax.vmap(one)(side, I, J, K)                                               # [32, 7]
+    out = r[:16].reshape(2, 4, 2, 7)
+    inn = r[16:].reshape(2, 4, 2, 7)                                               # [foe slot i, move j, my slot k]
     v = (inn[..., 3] > 0) & (inn[..., 4] == 0) & (inn[..., 5] == 0)
     best = jnp.where(v, inn[..., 0], -1.0).max(1)                                  # [foe i, my k]
     ko = jnp.where(v, inn[..., 1], 0.0).max(1)
@@ -127,7 +142,7 @@ def compare(st, obs, bel, p, cfg, dex):
     clean = (out[..., 3] > 0) & (out[..., 4] == 0) & (out[..., 5] == 0)
     return dict(eng_out=out[..., 0], eng_out_ko=out[..., 1], eng_out_imm=out[..., 2],
                 out_valid=clean.astype(F32), out_damaging=out[..., 3], out_fail=out[..., 4] * out[..., 3],
-                out_absorb=out[..., 5] * out[..., 3],
+                out_absorb=out[..., 5] * out[..., 3], out_ab_absorb=out[..., 6] * out[..., 3],
                 kt_out=kt.move[:, :, :2, 0], kb_out=kb.move[:, :, :2, 0], kt_out_ko=kt.move[:, :, :2, 1],
                 kb_out_ko=kb.move[:, :, :2, 1], kt_out_imm=kt.move[:, :, :2, 2],
                 eng_in=jnp.maximum(inn[..., 0], 0.0), eng_in_ko=inn[..., 1], in_valid=inn[..., 2],
@@ -172,8 +187,8 @@ def summarize(raw) -> dict:
     res["immune_agree_out"] = agree(r["kt_out_imm"], r["eng_out_imm"], vo)
     nd = max(float(r["out_damaging"].sum()), 1.0)
     res["out_fail_rate"] = float(r["out_fail"].sum()) / nd           # moves with no damage number (not immunity)
-    res["out_absorb_rate"] = float(r["out_absorb"].sum()) / nd       # ability absorbs (TryHit; not in getDamage)
-    ab = r["out_absorb"] > 0.5
+    res["out_blocked_rate"] = float(r["out_absorb"].sum()) / nd      # stopped before getDamage / Illusion targets
+    ab = r["out_ab_absorb"] > 0.5                                    # ability absorbs (Flash Fire, Volt Absorb ...)
     res["absorb_flagged_by_calc"] = float(np.mean(r["kt_out_imm"][ab] > 0.5)) if ab.any() else None
     return res
 
