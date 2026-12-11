@@ -55,5 +55,11 @@ def test_formula_error_small_on_true_boards():
     assert f["n"] > 200, res
     assert f["rel_med"] < 0.05 and f["within10"] > 0.85, res
     assert res["formula_in"]["rel_med"] < 0.05, res
-    assert res["ko_agree"]["formula_out"] > 0.95 and res["immune_agree_out"] > 0.97, res
+    assert res["ko_agree"]["formula_out"] > 0.95, res
+    # immunity: both flags implement PS's runImmunity (type chart, grounded, Scrappy / ignoreImmunity) on the same
+    # board, so they should agree exactly up to the calc's type-changing approximations (-ate, Weather Ball, ...)
+    assert res["immune_agree_out"] >= 0.99, res
+    # ability absorbs (Flash Fire, Volt Absorb ...): the calc marks them immune (PS: -immune at TryHit)
+    if res["absorb_flagged_by_calc"] is not None:
+        assert res["absorb_flagged_by_calc"] >= 0.99, res
     print(json.dumps(res, indent=1))

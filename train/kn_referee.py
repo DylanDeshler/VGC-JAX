@@ -16,7 +16,9 @@ HP, clipped at 2 like the features):
         move[..., 2])
   in    foe slot k's best true move into p's active slot i: 16 calcs, max over moves, vs knowledge own[b, 3k]
         (b = the active's brought index; KO: own[b, 3k + 1])
-Only damaging moves of present, alive actives count. Metrics: median / p90 absolute error (fraction of current HP),
+Only damaging moves of present, alive actives count. Pairs where the engine produces no damage number for a reason
+other than type immunity (a failing move) or the target's ability absorbs the move (TryHit, before getDamage: the
+damage path has no flag for it) are reported as their own rates and kept out of the damage / immunity scores. Metrics: median / p90 absolute error (fraction of current HP),
 relative error where the engine deals >= 5 % (median / p90 / fraction within 5 % and 10 %), KO agreement (P(KO) >= 0.5
 on both sides), immunity agreement.
 
@@ -54,7 +56,7 @@ def _damaging(mv):
 
 
 def engine_calcs(st, p, cfg, dex):
-    """(out [2 i, 4 j, 2 k] (frac, P(KO), immune, valid), inn [2 i, 2 k] (best frac, best P(KO), valid)) on the
+    """(out [2 i, 4 j, 2 k] (frac, P(KO), type immune, valid, failed, ability absorb), inn [2 i, 2 k] (best frac, best P(KO), valid)) on the
     true board st for observer p."""
     from vgcjax.agent import fastcalc as FC
     from vgcjax.battle import results as RS
@@ -79,12 +81,21 @@ def engine_calcs(st, p, cfg, dex):
         ally = alive(s, 1 - i).astype(I32)
         ntg = jnp.where(tg == ids.TARGET_ALLADJACENT, n_alive_arr[so] + ally, n_alive_arr[so])
         spread = jnp.isin(tg, jnp.asarray(KN.SPREAD_TARGETS)) & (ntg > 1)
-        dmg, tag = FC.damage_rolls(st, dex, cfg, mv, False, s * 4 + b, so * 4 + bt, spread)
+        P = FC.parts(st, dex, cfg, mv, False, s * 4 + b, so * 4 + bt, spread)
+        dmg, tag = FC.rolls(dex, cfg, mv, P)
         hp = jnp.maximum(m.hp[so, bt].astype(F32), 1.0)
         valid = alive(s, i) & alive(so, k) & _damaging(mv)
-        imm = tag != RS.NUM
-        d = jnp.where(imm, 0.0, dmg.astype(F32))
-        return jnp.stack([jnp.clip(d.mean() / hp, 0.0, 2.0), jnp.mean(d >= hp), imm.astype(F32), valid.astype(F32)])
+        # PS's type immunity inside getDamage (runImmunity: type chart, ungrounded vs Ground, Scrappy / ignoreImmunity;
+        # move_pipeline.damage_parts immune_t): rolls_damage & ~reach
+        imm = P["rolls_damage"] & ~P["reach"]
+        fail = (tag != RS.NUM) & ~imm                      # no damage number for another reason (fails / no formula)
+        # ability absorbs (Flash Fire, Volt Absorb, Levitate-like ...) act at TryHit, before getDamage: the damage path
+        # has no flag for them, so these pairs are counted apart (and kept out of the damage / immunity scores)
+        ab_t = m.ability[so, bt].astype(I32)
+        absorb = jnp.asarray(KN.AB_IMMUNE_TYPE)[jnp.clip(ab_t, 0, KN.N_AB - 1)] == P["mtype"].astype(I32)
+        d = jnp.where(imm | fail, 0.0, dmg.astype(F32))
+        return jnp.stack([jnp.clip(d.mean() / hp, 0.0, 2.0), jnp.mean(d >= hp), imm.astype(F32), valid.astype(F32),
+                          fail.astype(F32), absorb.astype(F32)])
     n_alive_arr = jnp.stack(n_alive)
     S, I, J, K = [], [], [], []
     for side in (0, 1):                        # 0: observer's moves out, 1: the foe's moves in
@@ -94,10 +105,10 @@ def engine_calcs(st, p, cfg, dex):
                     S.append(side), I.append(i), J.append(j), K.append(k)
     S, I, J, K = (jnp.asarray(x, I32) for x in (S, I, J, K))
     side = jnp.where(S == 0, p, o)
-    r = jax.vmap(one)(side, I, J, K)                                               # [32, 4]
-    out = r[:16].reshape(2, 4, 2, 4)
-    inn = r[16:].reshape(2, 4, 2, 4)                                               # [foe slot i, move j, my slot k]
-    v = inn[..., 3] > 0
+    r = jax.vmap(one)(side, I, J, K)                                               # [32, 6]
+    out = r[:16].reshape(2, 4, 2, 6)
+    inn = r[16:].reshape(2, 4, 2, 6)                                               # [foe slot i, move j, my slot k]
+    v = (inn[..., 3] > 0) & (inn[..., 4] == 0) & (inn[..., 5] == 0)
     best = jnp.where(v, inn[..., 0], -1.0).max(1)                                  # [foe i, my k]
     ko = jnp.where(v, inn[..., 1], 0.0).max(1)
     inn = jnp.stack([best.T, ko.T, v.any(1).T.astype(F32)], -1)                    # [my k, foe i, 3]
@@ -113,7 +124,10 @@ def compare(st, obs, bel, p, cfg, dex):
     b = jnp.clip(act, 0, 3)                                                        # own brought index per slot
     kin = lambda kn: jnp.stack([kn.own[b, 0], kn.own[b, 3]], -1)                   # noqa: E731  [my slot, foe slot]
     kin_ko = lambda kn: jnp.stack([kn.own[b, 1], kn.own[b, 4]], -1)                # noqa: E731
-    return dict(eng_out=out[..., 0], eng_out_ko=out[..., 1], eng_out_imm=out[..., 2], out_valid=out[..., 3],
+    clean = (out[..., 3] > 0) & (out[..., 4] == 0) & (out[..., 5] == 0)
+    return dict(eng_out=out[..., 0], eng_out_ko=out[..., 1], eng_out_imm=out[..., 2],
+                out_valid=clean.astype(F32), out_damaging=out[..., 3], out_fail=out[..., 4] * out[..., 3],
+                out_absorb=out[..., 5] * out[..., 3],
                 kt_out=kt.move[:, :, :2, 0], kb_out=kb.move[:, :, :2, 0], kt_out_ko=kt.move[:, :, :2, 1],
                 kb_out_ko=kb.move[:, :, :2, 1], kt_out_imm=kt.move[:, :, :2, 2],
                 eng_in=jnp.maximum(inn[..., 0], 0.0), eng_in_ko=inn[..., 1], in_valid=inn[..., 2],
@@ -154,7 +168,13 @@ def summarize(raw) -> dict:
                            total_out=agree(r["kb_out_ko"], r["eng_out_ko"], vo),
                            formula_in=agree(r["kt_in_ko"], r["eng_in_ko"], vi),
                            total_in=agree(r["kb_in_ko"], r["eng_in_ko"], vi))
+    # type immunity: the calc's flag vs PS's runImmunity flag from the engine's damage path, on the clean pairs
     res["immune_agree_out"] = agree(r["kt_out_imm"], r["eng_out_imm"], vo)
+    nd = max(float(r["out_damaging"].sum()), 1.0)
+    res["out_fail_rate"] = float(r["out_fail"].sum()) / nd           # moves with no damage number (not immunity)
+    res["out_absorb_rate"] = float(r["out_absorb"].sum()) / nd       # ability absorbs (TryHit; not in getDamage)
+    ab = r["out_absorb"] > 0.5
+    res["absorb_flagged_by_calc"] = float(np.mean(r["kt_out_imm"][ab] > 0.5)) if ab.any() else None
     return res
 
 
